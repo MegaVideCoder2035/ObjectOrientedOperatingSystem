@@ -1,0 +1,180 @@
+ROOT := $(abspath ..)
+TOOLCHAIN ?= $(ROOT)/toolchain/install
+CC := $(TOOLCHAIN)/bin/clang
+CXX := $(TOOLCHAIN)/bin/clang++
+LD := $(TOOLCHAIN)/bin/ld.lld
+OBJCOPY := $(TOOLCHAIN)/bin/llvm-objcopy
+
+BUILD := $(ROOT)/build/kernel
+ISO_ROOT := $(BUILD)/iso-root
+KERNEL := $(BUILD)/kernel.elf
+ISO := $(BUILD)/kernel.iso
+
+CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding -fno-builtin \
+	-fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-mmx \
+	-mno-sse2 -fno-exceptions -fno-rtti -fno-use-cxa-atexit -Wall -Wextra \
+	-Werror -O2 -g -I$(ROOT)/kernel/include
+ASFLAGS := -target x86_64-unknown-none-elf -ffreestanding -c -g
+LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/kernel/linker.ld
+
+.PHONY: all iso check run clean
+
+all: $(KERNEL)
+
+$(BUILD):
+	mkdir -p $@
+
+$(BUILD)/boot.o: $(ROOT)/kernel/boot.S | $(BUILD)
+	$(CC) $(ASFLAGS) $< -o $@
+
+$(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
+	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/kernel/include/ooos/memory.h \
+	$(ROOT)/kernel/include/ooos/message.h $(ROOT)/kernel/include/ooos/serial.h \
+	$(ROOT)/kernel/include/ooos/serialization.h $(ROOT)/kernel/include/ooos/service.h \
+	$(ROOT)/kernel/include/ooos/syscall.h $(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/serial.o: $(ROOT)/kernel/serial.cpp $(ROOT)/kernel/include/ooos/serial.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/cpu.o: $(ROOT)/kernel/cpu.cpp $(ROOT)/kernel/include/ooos/cpu.h \
+	$(ROOT)/kernel/include/ooos/serial.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/memory.o: $(ROOT)/kernel/memory.cpp $(ROOT)/kernel/include/ooos/memory.h \
+	$(ROOT)/kernel/include/ooos/boot_info.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/object.o: $(ROOT)/kernel/object.cpp $(ROOT)/kernel/include/ooos/object.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/process.o: $(ROOT)/kernel/process.cpp $(ROOT)/kernel/include/ooos/process.h \
+	$(ROOT)/kernel/include/ooos/object.h $(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/timer.o: $(ROOT)/kernel/timer.cpp $(ROOT)/kernel/include/ooos/timer.h \
+	$(ROOT)/kernel/include/ooos/serial.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/message.o: $(ROOT)/kernel/message.cpp $(ROOT)/kernel/include/ooos/message.h \
+	$(ROOT)/kernel/include/ooos/object.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/serialization.o: $(ROOT)/kernel/serialization.cpp \
+	$(ROOT)/kernel/include/ooos/serialization.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/service.o: $(ROOT)/kernel/service.cpp \
+	$(ROOT)/kernel/include/ooos/service.h $(ROOT)/kernel/include/ooos/message.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/filesystem.o: $(ROOT)/kernel/filesystem.cpp \
+	$(ROOT)/kernel/include/ooos/filesystem.h $(ROOT)/kernel/include/ooos/object.h \
+	$(ROOT)/kernel/include/ooos/service.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/compat_fs.o: $(ROOT)/kernel/compat_fs.cpp \
+	$(ROOT)/kernel/include/ooos/compat_fs.h $(ROOT)/kernel/include/ooos/object.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/folder_protocol.o: $(ROOT)/kernel/folder_protocol.cpp \
+	$(ROOT)/kernel/include/ooos/folder_protocol.h $(ROOT)/kernel/include/ooos/service.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vfs.o: $(ROOT)/kernel/vfs.cpp $(ROOT)/kernel/include/ooos/vfs.h \
+	$(ROOT)/kernel/include/ooos/filesystem.h $(ROOT)/kernel/include/ooos/service.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/service_manager.o: $(ROOT)/kernel/service_manager.cpp \
+	$(ROOT)/kernel/include/ooos/service_manager.h $(ROOT)/kernel/include/ooos/service.h \
+	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/folder_service.o: $(ROOT)/kernel/folder_service.cpp \
+	$(ROOT)/kernel/include/ooos/folder_service.h \
+	$(ROOT)/kernel/include/ooos/folder_protocol.h $(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/file_protocol.o: $(ROOT)/kernel/file_protocol.cpp \
+	$(ROOT)/kernel/include/ooos/file_protocol.h $(ROOT)/kernel/include/ooos/filesystem.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/file_service.o: $(ROOT)/kernel/file_service.cpp \
+	$(ROOT)/kernel/include/ooos/file_service.h $(ROOT)/kernel/include/ooos/file_protocol.h \
+	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(KERNEL): $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/serial.o $(BUILD)/cpu.o \
+	$(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o $(BUILD)/timer.o \
+	$(BUILD)/message.o $(BUILD)/serialization.o $(BUILD)/service.o \
+	$(BUILD)/filesystem.o $(BUILD)/compat_fs.o $(BUILD)/folder_protocol.o \
+	$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/folder_service.o \
+	$(BUILD)/file_protocol.o $(BUILD)/file_service.o \
+	$(ROOT)/kernel/linker.ld
+	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/serial.o \
+		$(BUILD)/cpu.o $(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o \
+		$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/serialization.o \
+		$(BUILD)/service.o $(BUILD)/filesystem.o $(BUILD)/compat_fs.o \
+		$(BUILD)/folder_protocol.o $(BUILD)/vfs.o $(BUILD)/service_manager.o \
+		$(BUILD)/folder_service.o $(BUILD)/file_protocol.o \
+		$(BUILD)/file_service.o -o $@
+	$(OBJCOPY) --only-keep-debug $@ $(BUILD)/kernel.debug
+
+$(ISO): $(KERNEL) $(ROOT)/kernel/grub.cfg
+	rm -rf $(ISO_ROOT)
+	mkdir -p $(ISO_ROOT)/boot/grub
+	cp $(KERNEL) $(ISO_ROOT)/boot/kernel.elf
+	cp $(ROOT)/kernel/grub.cfg $(ISO_ROOT)/boot/grub/grub.cfg
+	if command -v xorriso >/dev/null 2>&1; then \
+		grub-mkrescue -o $@ $(ISO_ROOT); \
+	else \
+		grub-mkimage -O i386-pc-eltorito -d /usr/lib/grub/i386-pc \
+			-p /boot/grub -c $(ISO_ROOT)/boot/grub/grub.cfg \
+			-o $(ISO_ROOT)/boot/grub/eltorito.img \
+			biosdisk iso9660 multiboot normal configfile; \
+		genisoimage -quiet -R -J -b boot/grub/eltorito.img \
+			-no-emul-boot -boot-load-size 4 -boot-info-table -o $@ $(ISO_ROOT); \
+	fi
+
+iso: $(ISO)
+
+check: $(KERNEL)
+	grub-file --is-x86-multiboot $<
+	@$(MAKE) --no-print-directory iso
+	@set -e; serial_log="$(BUILD)/qemu-serial.log"; \
+	rm -f "$$serial_log"; \
+	timeout 5s qemu-system-x86_64 -cdrom "$(ISO)" -display none \
+		-serial "file:$$serial_log" -no-reboot -no-shutdown >/dev/null 2>&1 || true; \
+	grep -F "OOOS: GDT and IDT installed" "$$serial_log"; \
+	grep -F "OOOS: physical memory allocator initialized" "$$serial_log"; \
+	grep -F "OOOS: memory mapping smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: message queue smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: serialization smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: service and folder smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: folder protocol smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: folder service smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: file service smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: dictionary filesystem smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: compatibility filesystem smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: VFS smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: boot service smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: process and object smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: kernel online" "$$serial_log"; \
+	grep -F "OOOS: native message poll dispatched" "$$serial_log"; \
+	grep -F "OOOS: native message send completed" "$$serial_log"; \
+	grep -F "OOOS: native message receive completed" "$$serial_log"; \
+	grep -F "OOOS: native message waiter awakened" "$$serial_log"; \
+	grep -F "OOOS: user process blocked in message wait" "$$serial_log"; \
+	grep -F "OOOS: user process exited" "$$serial_log"; \
+	grep -F "OOOS: user syscall dispatched" "$$serial_log"; \
+	grep -F "OOOS: user syscall returned to process" "$$serial_log"; \
+	grep -F "OOOS: user process context switched" "$$serial_log"; \
+	grep -F "OOOS: PIT timer initialized at 100 Hz" "$$serial_log"; \
+	grep -F "OOOS: timer preempted user process" "$$serial_log"; \
+	echo "QEMU boot check passed: $$serial_log"
+
+run: $(ISO)
+	qemu-system-x86_64 -cdrom $< -serial stdio -no-reboot -no-shutdown
+
+clean:
+	rm -rf $(BUILD)

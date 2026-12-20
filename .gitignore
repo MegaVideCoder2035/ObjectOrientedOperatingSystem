@@ -42,6 +42,7 @@
 [Bb]uild/
 [Bb]uild-*/
 cmake-build-*/
+toolchain/install/
 
 # CMake generated files
 CMakeFiles/
@@ -50,6 +51,10 @@ cmake_install.cmake
 Makefile
 install_manifest.txt
 compile_commands.json
+
+# The kernel build entry point is intentionally committed.
+!Makefile
+!kernel/Makefile
 
 # Temporary files
 *.tmp
@@ -66,3 +71,9 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
+
+# Auxiliary markdown files for AI
+ARCHITECTURE.md
+GUIDELINES.md
+PHILOSOPHY.md
+PLAN.md
