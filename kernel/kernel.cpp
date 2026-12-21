@@ -49,16 +49,18 @@ volatile uint16_t* const kVga =
 
 BootInfo ValidateBootInfo(uint32_t multiboot_magic,
                           uint32_t multiboot_info_address) {
-  if (multiboot_magic != kMultibootBootloaderMagic) {
-    Panic("invalid Multiboot magic");
-  }
-  if (multiboot_info_address == 0) {
-    Panic("missing Multiboot information");
+  const MultibootInfo* info = multiboot_info_address == 0
+                                  ? nullptr
+                                  : reinterpret_cast<const MultibootInfo*>(
+                                        static_cast<uintptr_t>(
+                                            multiboot_info_address));
+  const BootValidationStatus status =
+      ValidateBootInfoData(multiboot_magic, info);
+  if (status != BootValidationStatus::kOk) {
+    Panic(BootValidationFailureReason(status));
   }
 
-  return BootInfo{multiboot_magic,
-                  reinterpret_cast<const MultibootInfo*>(
-                      static_cast<uintptr_t>(multiboot_info_address))};
+  return BootInfo{multiboot_magic, info};
 }
 
 void ClearVga() {
@@ -538,6 +540,38 @@ bool RunVfsSmokeTest() {
          length == sizeof(content) && output[5] == 'e';
 }
 
+bool RunBootInfoSmokeTest() {
+  MultibootInfo valid_info{};
+  valid_info.flags = kMultibootFlagMemoryInfo;
+  valid_info.memory_upper_kib = 64 * 1024;
+
+  if (ValidateBootInfoData(0, &valid_info) !=
+      BootValidationStatus::kInvalidMagic) {
+    return false;
+  }
+  if (ValidateBootInfoData(kMultibootBootloaderMagic, nullptr) !=
+      BootValidationStatus::kMissingInfo) {
+    return false;
+  }
+
+  MultibootInfo missing_memory_flag = valid_info;
+  missing_memory_flag.flags = 0;
+  if (ValidateBootInfoData(kMultibootBootloaderMagic, &missing_memory_flag) !=
+      BootValidationStatus::kMissingMemoryInfo) {
+    return false;
+  }
+
+  MultibootInfo malformed_memory = valid_info;
+  malformed_memory.memory_upper_kib = 0;
+  if (ValidateBootInfoData(kMultibootBootloaderMagic, &malformed_memory) !=
+      BootValidationStatus::kMissingMemoryInfo) {
+    return false;
+  }
+
+  return ValidateBootInfoData(kMultibootBootloaderMagic, &valid_info) ==
+         BootValidationStatus::kOk;
+}
+
 bool RunBootServiceSmokeTest() {
   BootServiceManager manager;
   manager.Initialize();
@@ -736,8 +770,12 @@ bool UserRangeMapped(ProcessId process_id, uint64_t address, uint64_t length) {
   for (uint64_t page = address & ~(kPageSize - 1); page <= last;
        page += kPageSize) {
     uint64_t physical = 0;
-    if (!TranslatePageInAddressSpace(info.address_space_root, page,
-                                     &physical)) {
+    uint64_t flags = 0;
+    if (!TranslatePageInAddressSpace(info.address_space_root, page, &physical,
+                                     &flags)) {
+      return false;
+    }
+    if ((flags & kPageUser) == 0) {
       return false;
     }
     if (page > UINT64_MAX - kPageSize) break;
@@ -948,9 +986,13 @@ extern "C" void kmain(uint32_t multiboot_magic,
 
   WriteSerialLine("OOOS: C++20 kernel entry reached");
   WriteSerialLine("OOOS: Multiboot information validated");
-  if ((boot_info.multiboot_info->flags & 0x1U) != 0) {
+  if ((boot_info.multiboot_info->flags & kMultibootFlagMemoryInfo) != 0) {
     WriteSerialLine("OOOS: conventional memory information available");
   }
+  if (!RunBootInfoSmokeTest()) {
+    Panic("boot information smoke test failed");
+  }
+  WriteSerialLine("OOOS: boot information smoke test passed");
   InitializeCpuTables();
   InitializeMemory(boot_info);
   WriteSerialLine("OOOS: physical memory allocator initialized");

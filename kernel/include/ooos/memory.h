@@ -28,6 +28,10 @@ bool TranslatePage(uint64_t virtual_address, uint64_t* physical_address);
 bool TranslatePageInAddressSpace(uint64_t address_space_root,
                                  uint64_t virtual_address,
                                  uint64_t* physical_address);
+bool TranslatePageInAddressSpace(uint64_t address_space_root,
+                                 uint64_t virtual_address,
+                                 uint64_t* physical_address,
+                                 uint64_t* flags);
 uint64_t AvailablePageCount();
 
 }  // namespace ooos

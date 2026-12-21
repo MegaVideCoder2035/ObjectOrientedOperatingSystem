@@ -27,6 +27,10 @@ $(BUILD):
 $(BUILD)/boot.o: $(ROOT)/kernel/boot.S | $(BUILD)
 	$(CC) $(ASFLAGS) $< -o $@
 
+$(BUILD)/boot_info.o: $(ROOT)/kernel/boot_info.cpp \
+	$(ROOT)/kernel/include/ooos/boot_info.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
 	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/kernel/include/ooos/memory.h \
 	$(ROOT)/kernel/include/ooos/message.h $(ROOT)/kernel/include/ooos/serial.h \
@@ -104,14 +108,14 @@ $(BUILD)/file_service.o: $(ROOT)/kernel/file_service.cpp \
 	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(KERNEL): $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/serial.o $(BUILD)/cpu.o \
+$(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/serial.o $(BUILD)/cpu.o \
 	$(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o $(BUILD)/timer.o \
 	$(BUILD)/message.o $(BUILD)/serialization.o $(BUILD)/service.o \
 	$(BUILD)/filesystem.o $(BUILD)/compat_fs.o $(BUILD)/folder_protocol.o \
 	$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/folder_service.o \
 	$(BUILD)/file_protocol.o $(BUILD)/file_service.o \
 	$(ROOT)/kernel/linker.ld
-	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/kernel.o $(BUILD)/serial.o \
+	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/serial.o \
 		$(BUILD)/cpu.o $(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o \
 		$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/serialization.o \
 		$(BUILD)/service.o $(BUILD)/filesystem.o $(BUILD)/compat_fs.o \
@@ -147,6 +151,7 @@ check: $(KERNEL)
 		-serial "file:$$serial_log" -no-reboot -no-shutdown >/dev/null 2>&1 || true; \
 	grep -F "OOOS: GDT and IDT installed" "$$serial_log"; \
 	grep -F "OOOS: physical memory allocator initialized" "$$serial_log"; \
+	grep -F "OOOS: boot information smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: memory mapping smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: message queue smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: serialization smoke test passed" "$$serial_log"; \

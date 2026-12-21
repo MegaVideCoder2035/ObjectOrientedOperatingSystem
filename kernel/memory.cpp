@@ -155,7 +155,14 @@ bool TranslatePage(uint64_t virtual_address, uint64_t* physical_address) {
 
 bool TranslatePageInAddressSpace(uint64_t root, uint64_t virtual_address,
                                  uint64_t* physical_address) {
-  if (physical_address == nullptr) return false;
+  uint64_t flags = 0;
+  return TranslatePageInAddressSpace(root, virtual_address, physical_address,
+                                     &flags);
+}
+
+bool TranslatePageInAddressSpace(uint64_t root, uint64_t virtual_address,
+                                 uint64_t* physical_address, uint64_t* flags) {
+  if (physical_address == nullptr || flags == nullptr) return false;
   const uint64_t pml4_entry =
       reinterpret_cast<uint64_t*>(root)[(virtual_address >> 39) & 0x1FF];
   if ((pml4_entry & kPagePresent) == 0) return false;
@@ -163,15 +170,21 @@ bool TranslatePageInAddressSpace(uint64_t root, uint64_t virtual_address,
   if ((pdpt_entry & kPagePresent) == 0) return false;
   const uint64_t pd_entry = Table(pdpt_entry)[(virtual_address >> 21) & 0x1FF];
   if ((pd_entry & kPagePresent) == 0) return false;
+  uint64_t computed_flags = pml4_entry & (kPagePresent | kPageWritable | kPageUser);
+  computed_flags &= pdpt_entry & (kPagePresent | kPageWritable | kPageUser);
+  computed_flags &= pd_entry & (kPagePresent | kPageWritable | kPageUser);
   if ((pd_entry & kLargePageBit) != 0) {
     *physical_address = (pd_entry & 0x000FFFFFFFE00000ULL) |
                         (virtual_address & 0x1FFFFF);
+    *flags = computed_flags;
     return true;
   }
   const uint64_t pt_entry = Table(pd_entry)[(virtual_address >> 12) & 0x1FF];
   if ((pt_entry & kPagePresent) == 0) return false;
+  computed_flags &= pt_entry & (kPagePresent | kPageWritable | kPageUser);
   *physical_address = (pt_entry & kEntryAddressMask) |
                       (virtual_address & (kPageSize - 1));
+  *flags = computed_flags;
   return true;
 }
 
