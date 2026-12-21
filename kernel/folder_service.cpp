@@ -17,7 +17,10 @@ FolderProtocolStatus FolderService::Handle(const uint8_t* input,
       FolderProtocolStatus::kOk) {
     return FolderProtocolStatus::kMalformed;
   }
-  FolderReplyMessage reply{ServiceStatus::kInvalidMount, 0};
+  FolderReplyMessage reply{};
+  reply.version = kFolderProtocolVersion;
+  reply.request_id = request.request_id;
+  reply.status = ServiceStatus::kInvalidMount;
   switch (request.request) {
     case FolderRequest::kCreate:
       reply.status = filesystem_->CreateFolder(request.folder, request.name,

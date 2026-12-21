@@ -4,7 +4,9 @@
 #include "ooos/filesystem.h"
 #include "ooos/file_service.h"
 #include "ooos/folder_protocol.h"
+#include "core/runtime.h"
 #include "ooos/folder_service.h"
+#include "ooos/kernel_allocator.h"
 #include "ooos/memory.h"
 #include "ooos/message.h"
 #include "ooos/object.h"
@@ -113,6 +115,137 @@ bool RunMemorySmokeTest() {
   return translated_ok && unmapped && freed;
 }
 
+bool RunAddressSpaceSmokeTest() {
+  constexpr uint64_t kTestAddress = 0x8000000000ULL;
+  const uint64_t before = AvailablePageCount();
+  const uint64_t root = AllocateAddressSpace();
+  if (root == 0) return false;
+  const uint64_t page = AllocatePage();
+  if (page == 0) return false;
+  if (MapPageInAddressSpace(root, kTestAddress, page,
+                            kPageWritable | kPageUser) != MemoryStatus::kOk) {
+    return false;
+  }
+  if (FreePage(page) != MemoryStatus::kPageInUse) return false;
+  // Non-canonical and invalid-root mappings must be rejected.
+  if (MapPageInAddressSpace(root, 0x0000800000000000ULL, page,
+                            kPageWritable | kPageUser) !=
+          MemoryStatus::kInvalidAddress ||
+      MapPageInAddressSpace(0x1000, kTestAddress, page, kPageWritable) !=
+          MemoryStatus::kInvalidAddress ||
+      MapPageInAddressSpace(root, 0x100000000ULL, page, kPageWritable) !=
+          MemoryStatus::kInvalidAddress) {
+    return false;
+  }
+  if (UnmapPageInAddressSpace(root, kTestAddress) != MemoryStatus::kOk ||
+      FreePage(page) != MemoryStatus::kOk) {
+    return false;
+  }
+  if (DestroyAddressSpace(root) != MemoryStatus::kOk ||
+      DestroyAddressSpace(root) != MemoryStatus::kInvalidAddress ||
+      AvailablePageCount() != before) {
+    return false;
+  }
+  return true;
+}
+
+bool RunCoreRuntimeSmokeTest() {
+  const char source[] = "ab\0cd";
+  char buffer[16];
+  for (uint32_t index = 0; index < sizeof(buffer); ++index) buffer[index] = 'x';
+  if (memcpy(buffer, source, sizeof(source)) != buffer ||
+      buffer[0] != 'a' || buffer[2] != '\0' || buffer[4] != 'd') {
+    return false;
+  }
+  if (memset(buffer, 'z', 4) != buffer || buffer[3] != 'z' ||
+      buffer[4] != 'd') {
+    return false;
+  }
+  char overlap[8] = "abcdefg";
+  if (memmove(overlap + 2, overlap, 5) != overlap + 2 ||
+      memcmp(overlap, "ababcde", 8) != 0) {
+    return false;
+  }
+  if (memcmp("abc", "abd", 3) >= 0 || memchr("hello", 'l', 5) == nullptr ||
+      memchr("hello", 'x', 5) != nullptr) {
+    return false;
+  }
+  if (strlen("hello") != 5 || strnlen("hello", 3) != 3 ||
+      strcmp("abc", "abd") >= 0 || strncmp("abc", "abd", 2) != 0) {
+    return false;
+  }
+  char text[16];
+  if (strcpy(text, "hi") != text || strcmp(text, "hi") != 0) return false;
+  if (strncpy(text, "abc", 4) != text || text[3] != '\0') return false;
+  if (strcat(text, "de") != text || strcmp(text, "abcde") != 0) return false;
+  if (strncat(text, "fg", 1) != text || strcmp(text, "abcdef") != 0)
+    return false;
+  if (strchr(text, 'c') != text + 2 || strrchr(text, 'z') != nullptr ||
+      strstr(text, "cd") != text + 2 || strstr(text, "zz") != nullptr) {
+    return false;
+  }
+  return true;
+}
+
+bool RunKernelAllocatorSmokeTest() {
+  core::Allocator& allocator = KernelAllocator();
+  const uint64_t initial_free = allocator.FreeBytes();
+  if (initial_free == 0) return false;
+
+  // Medium requests use KiB chunks and restore free space when freed.
+  void* medium = KernelAllocate(10 * core::kKiB);
+  if (medium == nullptr || allocator.FreeBytes() != initial_free - 10 * core::kKiB)
+    return false;
+  static_cast<uint8_t*>(medium)[10 * core::kKiB - 1] = 0x5A;
+  if (KernelFree(medium, 10 * core::kKiB) != core::AllocatorStatus::kOk ||
+      allocator.FreeBytes() != initial_free) {
+    return false;
+  }
+  void* boundary = KernelAllocate(core::kKiBAllocationLimit - 1);
+  if (boundary == nullptr ||
+      KernelFree(boundary, core::kKiBAllocationLimit - 1) !=
+          core::AllocatorStatus::kOk ||
+      allocator.FreeBytes() != initial_free) {
+    return false;
+  }
+
+  // Large requests use MiB chunks.
+  void* large = KernelAllocate(core::kMiB);
+  if (large == nullptr ||
+      allocator.FreeBytes() != initial_free - core::kMiB) {
+    return false;
+  }
+  static_cast<uint8_t*>(large)[core::kMiB - 1] = 0xA5;
+  if (KernelFree(large, core::kMiB) != core::AllocatorStatus::kOk ||
+      allocator.FreeBytes() != initial_free ||
+      KernelAllocate(100 * core::kMiB) != nullptr) {
+    return false;
+  }
+
+  // Small requests use the ledger without rounding to chunk sizes.
+  void* small = KernelAllocate(100);
+  void* second = KernelAllocate(200);
+  if (small == nullptr || second == nullptr) return false;
+  memset(small, 0x11, 100);
+  memset(second, 0x22, 200);
+  if (KernelFree(small, 100) != core::AllocatorStatus::kOk ||
+      KernelFree(small, 100) != core::AllocatorStatus::kInvalidPointer ||
+      KernelFree(second, 200) != core::AllocatorStatus::kOk) {
+    return false;
+  }
+  void* blocks[8];
+  for (uint32_t index = 0; index < 8; ++index) {
+    blocks[index] = KernelAllocate(800);
+    if (blocks[index] == nullptr) return false;
+  }
+  if (allocator.DefragmentationCount() == 0) return false;
+  for (uint32_t index = 0; index < 8; ++index) {
+    if (KernelFree(blocks[index], 800) != core::AllocatorStatus::kOk)
+      return false;
+  }
+  return true;
+}
+
 bool RunMessageSmokeTest() {
   EndpointTable endpoints;
   endpoints.Initialize();
@@ -167,8 +300,9 @@ bool RunSerializationSmokeTest() {
       encoded_length != 13) {
     return false;
   }
+  ValueArena arena;
   Value decoded{};
-  if (DeserializeValue(encoded, encoded_length, &decoded) !=
+  if (DeserializeValue(encoded, encoded_length, &arena, &decoded) !=
           SerializationStatus::kOk ||
       decoded.type != ValueType::kInteger || decoded.integer != original.integer) {
     return false;
@@ -182,16 +316,110 @@ bool RunSerializationSmokeTest() {
     original.bytes[index] = text[index];
   if (SerializeValue(original, encoded, sizeof(encoded), &encoded_length) !=
           SerializationStatus::kOk ||
-      DeserializeValue(encoded, encoded_length, &decoded) !=
+      DeserializeValue(encoded, encoded_length, &arena, &decoded) !=
           SerializationStatus::kOk ||
       decoded.type != ValueType::kString || decoded.length != 5 ||
       decoded.bytes[4] != 'o') {
     return false;
   }
 
-  if (DeserializeValue(encoded, encoded_length - 1, &decoded) !=
+  if (DeserializeValue(encoded, encoded_length - 1, &arena, &decoded) !=
           SerializationStatus::kMalformed ||
       SerializeValue(original, encoded, 4, &encoded_length) !=
+          SerializationStatus::kBufferTooSmall) {
+    return false;
+  }
+
+  // Bounded list round trip.
+  Value list_values[2];
+  list_values[0].type = ValueType::kInteger;
+  list_values[0].integer = 7;
+  list_values[1].type = ValueType::kString;
+  list_values[1].length = 2;
+  list_values[1].bytes[0] = 'h';
+  list_values[1].bytes[1] = 'i';
+  Value list{};
+  list.type = ValueType::kList;
+  list.elements = list_values;
+  list.element_count = 2;
+  if (SerializeValue(list, encoded, sizeof(encoded), &encoded_length) !=
+          SerializationStatus::kOk ||
+      encoded_length != 25 ||
+      DeserializeValue(encoded, encoded_length, &arena, &decoded) !=
+          SerializationStatus::kOk ||
+      decoded.type != ValueType::kList || decoded.element_count != 2 ||
+      decoded.elements[0].integer != 7 ||
+      decoded.elements[1].type != ValueType::kString ||
+      decoded.elements[1].bytes[1] != 'i' ||
+      DeserializeValue(encoded, encoded_length - 1, &arena, &decoded) !=
+          SerializationStatus::kMalformed) {
+    return false;
+  }
+
+  // String-keyed map round trip and key-length rejection.
+  Value map_value{};
+  map_value.type = ValueType::kInteger;
+  map_value.integer = 42;
+  ValueMapEntry entry{};
+  entry.key_length = 3;
+  entry.key[0] = 'k';
+  entry.key[1] = 'e';
+  entry.key[2] = 'y';
+  entry.value = &map_value;
+  Value map{};
+  map.type = ValueType::kMap;
+  map.entries = &entry;
+  map.entry_count = 1;
+  if (SerializeValue(map, encoded, sizeof(encoded), &encoded_length) !=
+          SerializationStatus::kOk ||
+      DeserializeValue(encoded, encoded_length, &arena, &decoded) !=
+          SerializationStatus::kOk ||
+      decoded.type != ValueType::kMap || decoded.entry_count != 1 ||
+      decoded.entries[0].key_length != 3 || decoded.entries[0].key[0] != 'k' ||
+      decoded.entries[0].value->integer != 42) {
+    return false;
+  }
+  uint8_t malformed_map[kMaximumSerializedValueSize]{};
+  for (uint32_t index = 0; index < encoded_length; ++index)
+    malformed_map[index] = encoded[index];
+  malformed_map[5] = kMaximumKeyLength + 1;
+  if (DeserializeValue(malformed_map, encoded_length, &arena, &decoded) !=
+          SerializationStatus::kMalformed) {
+    return false;
+  }
+  entry.key_length = kMaximumKeyLength + 1;
+  if (SerializeValue(map, encoded, sizeof(encoded), &encoded_length) !=
+          SerializationStatus::kInvalidValue) {
+    return false;
+  }
+
+  // Limit checks: element count, nesting depth, and total size.
+  Value many[9];
+  list.elements = many;
+  list.element_count = kMaximumListElements + 1;
+  if (SerializeValue(list, encoded, sizeof(encoded), &encoded_length) !=
+          SerializationStatus::kInvalidValue) {
+    return false;
+  }
+  Value deep[kMaximumValueDepth + 1];
+  for (uint32_t index = 0; index < kMaximumValueDepth + 1; ++index) {
+    deep[index].type = ValueType::kList;
+    deep[index].element_count = index + 1 < kMaximumValueDepth + 1 ? 1 : 0;
+    deep[index].elements =
+        index + 1 < kMaximumValueDepth + 1 ? &deep[index + 1] : nullptr;
+  }
+  if (SerializeValue(deep[0], encoded, sizeof(encoded), &encoded_length) !=
+          SerializationStatus::kInvalidValue) {
+    return false;
+  }
+  Value integers[5];
+  for (uint32_t index = 0; index < 5; ++index) {
+    integers[index].type = ValueType::kInteger;
+    integers[index].integer = 0;
+  }
+  list.elements = integers;
+  list.element_count = 5;
+  if (SerializeValue(list, encoded, sizeof(encoded), &encoded_length) !=
           SerializationStatus::kBufferTooSmall) {
     return false;
   }
@@ -259,6 +487,8 @@ bool RunServiceSmokeTest() {
   uint8_t wire[kMaximumFolderMessageSize]{};
   uint32_t wire_length = 0;
   FolderRequestMessage request{};
+  request.version = kFolderProtocolVersion;
+  request.request_id = 1;
   request.request = FolderRequest::kCreate;
   request.folder = folders.Root();
   request.name_length = 6;
@@ -274,12 +504,18 @@ bool RunServiceSmokeTest() {
           ServiceStatus::kOk) {
     return false;
   }
-  FolderReplyMessage reply{ServiceStatus::kOk, child};
+  FolderReplyMessage reply{};
+  reply.version = kFolderProtocolVersion;
+  reply.request_id = request.request_id;
+  reply.status = ServiceStatus::kOk;
+  reply.folder = child;
   FolderReplyMessage decoded_reply{};
   if (EncodeFolderReply(reply, wire, sizeof(wire), &wire_length) !=
           FolderProtocolStatus::kOk ||
       DecodeFolderReply(wire, wire_length, &decoded_reply) !=
           FolderProtocolStatus::kOk ||
+      decoded_reply.version != kFolderProtocolVersion ||
+      decoded_reply.request_id != request.request_id ||
       decoded_reply.status != ServiceStatus::kOk ||
       decoded_reply.folder != child ||
       DecodeFolderRequest(wire, 2, &request) !=
@@ -299,6 +535,8 @@ bool RunFolderServiceSmokeTest() {
   uint32_t request_length = 0;
   uint32_t reply_length = 0;
   FolderRequestMessage request{};
+  request.version = kFolderProtocolVersion;
+  request.request_id = 11;
   request.request = FolderRequest::kCreate;
   request.folder = filesystem.Root();
   request.reply_endpoint = 0;
@@ -316,6 +554,8 @@ bool RunFolderServiceSmokeTest() {
   FolderReplyMessage reply{};
   if (DecodeFolderReply(reply_wire, reply_length, &reply) !=
           FolderProtocolStatus::kOk ||
+      reply.version != kFolderProtocolVersion ||
+      reply.request_id != request.request_id ||
       reply.status != ServiceStatus::kOk) {
     return false;
   }
@@ -356,6 +596,8 @@ bool RunFolderServiceSmokeTest() {
     return false;
   }
   FolderRequestMessage dispatch_request{};
+  dispatch_request.version = kFolderProtocolVersion;
+  dispatch_request.request_id = 22;
   dispatch_request.request = FolderRequest::kLookup;
   dispatch_request.folder = filesystem.Root();
   dispatch_request.reply_endpoint = reply_endpoint;
@@ -376,6 +618,7 @@ bool RunFolderServiceSmokeTest() {
           MessageStatus::kOk ||
       DecodeFolderReply(dispatch_reply.bytes, dispatch_reply.length,
                         &decoded_dispatch_reply) != FolderProtocolStatus::kOk ||
+      decoded_dispatch_reply.request_id != dispatch_request.request_id ||
       decoded_dispatch_reply.status != ServiceStatus::kOk ||
       decoded_dispatch_reply.folder != created) {
     return false;
@@ -401,6 +644,8 @@ bool RunFileServiceSmokeTest() {
   uint32_t request_length = 0;
   uint32_t reply_length = 0;
   FileRequestMessage request{};
+  request.version = kFileProtocolVersion;
+  request.request_id = 31;
   request.request = FileRequest::kCreate;
   const char name[] = "boot.log";
   request.payload_length = 8;
@@ -416,11 +661,15 @@ bool RunFileServiceSmokeTest() {
   FileReplyMessage reply{};
   if (DecodeFileReply(reply_wire, reply_length, &reply) !=
           FileProtocolStatus::kOk ||
+      reply.version != kFileProtocolVersion ||
+      reply.request_id != request.request_id ||
       reply.status != FileStatus::kOk) {
     return false;
   }
   const FileId file = reply.file;
   request = FileRequestMessage{};
+  request.version = kFileProtocolVersion;
+  request.request_id = 32;
   request.request = FileRequest::kWrite;
   request.object = file;
   request.payload_length = 5;
@@ -434,10 +683,13 @@ bool RunFileServiceSmokeTest() {
           FileProtocolStatus::kOk ||
       DecodeFileReply(reply_wire, reply_length, &reply) !=
           FileProtocolStatus::kOk ||
+      reply.request_id != request.request_id ||
       reply.status != FileStatus::kOk) {
     return false;
   }
   request = FileRequestMessage{};
+  request.version = kFileProtocolVersion;
+  request.request_id = 33;
   request.request = FileRequest::kRead;
   request.object = file;
   if (EncodeFileRequest(request, request_wire, sizeof(request_wire),
@@ -447,6 +699,7 @@ bool RunFileServiceSmokeTest() {
           FileProtocolStatus::kOk ||
       DecodeFileReply(reply_wire, reply_length, &reply) !=
           FileProtocolStatus::kOk ||
+      reply.request_id != request.request_id ||
       reply.status != FileStatus::kOk || reply.content_length != 5 ||
       reply.content[4] != 'o' ||
       DecodeFileRequest(request_wire, 2, &request) !=
@@ -642,7 +895,40 @@ bool RunProcessSmokeTest() {
     return false;
   }
   const ProcessId scheduled_second = scheduler.ScheduleNext();
-  return scheduled_second != 0 && scheduled_second != scheduled_first;
+  if (scheduled_second == 0 || scheduled_second == scheduled_first)
+    return false;
+
+  // Exited process teardown releases the address space, mappings, and slot.
+  const uint64_t pages_before = AvailablePageCount();
+  ProcessId temporary = 0;
+  ProcessInfo temporary_info{};
+  if (processes.Create(processes.RootProcess(), Privilege::kUser,
+                       &temporary) != ProcessStatus::kOk ||
+      !processes.Get(temporary, &temporary_info)) {
+    return false;
+  }
+  const uint64_t page = AllocatePage();
+  if (page == 0 ||
+      MapPageInAddressSpace(temporary_info.address_space_root,
+                            0x8000000000ULL, page,
+                            kPageWritable | kPageUser) != MemoryStatus::kOk ||
+      processes.SetState(temporary, ProcessState::kBlocked) !=
+          ProcessStatus::kOk ||
+      processes.SetState(temporary, ProcessState::kRunning) !=
+          ProcessStatus::kInvalidState ||
+      processes.SetState(temporary, ProcessState::kRunnable) !=
+          ProcessStatus::kOk ||
+      scheduler.Exit(temporary) != ProcessStatus::kOk ||
+      processes.SetState(temporary, ProcessState::kRunnable) !=
+          ProcessStatus::kInvalidState ||
+      processes.Destroy(temporary) != ProcessStatus::kOk ||
+      processes.Get(temporary, &temporary_info) ||
+      processes.Destroy(processes.RootProcess()) !=
+          ProcessStatus::kPrivilegeViolation ||
+      AvailablePageCount() != pages_before) {
+    return false;
+  }
+  return true;
 }
 
 [[noreturn]] void RunUserModeSmokeTest() {
@@ -856,6 +1142,9 @@ void ExitUserProcess(uint64_t* frame, ProcessId process_id) {
   frame[4] = next_context.ss;
   g_current_process = next_process;
   ActivateAddressSpace(next_info.address_space_root);
+  // Destroy the old address space only after switching away from it.
+  if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
+    Panic("unable to destroy user process");
   WriteSerialLine("OOOS: user process exited");
 }
 
@@ -996,10 +1285,26 @@ extern "C" void kmain(uint32_t multiboot_magic,
   InitializeCpuTables();
   InitializeMemory(boot_info);
   WriteSerialLine("OOOS: physical memory allocator initialized");
+  if (!InitializeKernelAllocator()) {
+    Panic("kernel allocator initialization failed");
+  }
+  WriteSerialLine("OOOS: kernel allocator initialized");
   if (!RunMemorySmokeTest()) {
     Panic("memory mapping smoke test failed");
   }
   WriteSerialLine("OOOS: memory mapping smoke test passed");
+  if (!RunAddressSpaceSmokeTest()) {
+    Panic("address space teardown smoke test failed");
+  }
+  WriteSerialLine("OOOS: address space teardown smoke test passed");
+  if (!RunCoreRuntimeSmokeTest()) {
+    Panic("core runtime smoke test failed");
+  }
+  WriteSerialLine("OOOS: core runtime smoke test passed");
+  if (!RunKernelAllocatorSmokeTest()) {
+    Panic("kernel allocator smoke test failed");
+  }
+  WriteSerialLine("OOOS: kernel allocator smoke test passed");
   if (!RunMessageSmokeTest()) {
     Panic("message queue smoke test failed");
   }

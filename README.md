@@ -20,13 +20,15 @@ Then build and validate the kernel:
 
 ```sh
 make
+make test
 make check
 make run
 ```
 
-`make` creates `build/kernel/kernel.iso`. `make check` validates the Multiboot
-image and boots it briefly in QEMU, checking the COM1 message emitted by the
-C++20 kernel entry point. `make run` starts QEMU and displays a boot message in
-the VGA text buffer. The bootstrap currently establishes identity-mapped 2 MiB
+`make` creates `build/kernel/kernel.iso`. `make test` builds and runs host unit
+tests for the shared `core/` runtime and allocator. `make check` validates the
+Multiboot image and boots it briefly in QEMU, checking the COM1 message emitted
+by the C++20 kernel entry point. `make run` starts QEMU and displays a boot
+message in the VGA text buffer. The bootstrap currently establishes identity-mapped 2 MiB
 pages and enters long mode before calling `kmain`; this is deliberately a
 small foundation for adding interrupts, memory management, and drivers.

@@ -14,6 +14,23 @@ bool IsLive(const ProcessInfo& process) {
          process.state != ProcessState::kExited;
 }
 
+bool ValidTransition(ProcessState from, ProcessState to) {
+  switch (from) {
+    case ProcessState::kRunnable:
+      return to == ProcessState::kRunning || to == ProcessState::kBlocked ||
+             to == ProcessState::kExited;
+    case ProcessState::kRunning:
+      return to == ProcessState::kRunnable || to == ProcessState::kBlocked ||
+             to == ProcessState::kExited;
+    case ProcessState::kBlocked:
+      return to == ProcessState::kRunnable || to == ProcessState::kExited;
+    case ProcessState::kEmpty:
+    case ProcessState::kExited:
+      return false;
+  }
+  return false;
+}
+
 }  // namespace
 
 void ProcessTable::Initialize() {
@@ -48,13 +65,8 @@ ProcessStatus ProcessTable::Create(ProcessId parent_id, Privilege privilege,
   }
   if (free_slot == kMaximumProcesses) return ProcessStatus::kTableFull;
 
-  const uint64_t address_space_root = AllocatePage();
+  const uint64_t address_space_root = AllocateAddressSpace();
   if (address_space_root == 0) return ProcessStatus::kOutOfMemory;
-  uint64_t* page_table = reinterpret_cast<uint64_t*>(address_space_root);
-  for (uint32_t entry = 0; entry < 512; ++entry) page_table[entry] = 0;
-  // Keep the supervisor's identity-mapped kernel view while user mappings are
-  // added in separate top-level entries.
-  page_table[0] = kernel_pml4[0];
 
   ProcessInfo info{next_process_id_++, parent_id, privilege,
                    ProcessState::kRunnable, address_space_root, {}};
@@ -66,10 +78,27 @@ ProcessStatus ProcessTable::Create(ProcessId parent_id, Privilege privilege,
 ProcessStatus ProcessTable::SetState(ProcessId process_id, ProcessState state) {
   for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
     if (slots_[index].occupied && slots_[index].info.id == process_id) {
-      if (state == ProcessState::kEmpty) return ProcessStatus::kInvalidState;
+      if (!ValidTransition(slots_[index].info.state, state))
+        return ProcessStatus::kInvalidState;
       slots_[index].info.state = state;
       return ProcessStatus::kOk;
     }
+  }
+  return ProcessStatus::kInvalidProcess;
+}
+
+ProcessStatus ProcessTable::Destroy(ProcessId process_id) {
+  if (process_id == root_process_id_) return ProcessStatus::kPrivilegeViolation;
+  for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
+    if (!slots_[index].occupied || slots_[index].info.id != process_id) continue;
+    if (slots_[index].info.state != ProcessState::kExited)
+      return ProcessStatus::kInvalidState;
+    if (DestroyAddressSpace(slots_[index].info.address_space_root) !=
+        MemoryStatus::kOk) {
+      return ProcessStatus::kTeardownFailed;
+    }
+    slots_[index] = Slot{ProcessInfo{}, false};
+    return ProcessStatus::kOk;
   }
   return ProcessStatus::kInvalidProcess;
 }
@@ -128,7 +157,11 @@ ProcessStatus Scheduler::Enqueue(ProcessId process_id) {
     if (queue_[index] == process_id) return ProcessStatus::kOk;
   }
   queue_[queue_size_++] = process_id;
-  return process_table_->SetState(process_id, ProcessState::kRunnable);
+  if (process.state == ProcessState::kRunnable) return ProcessStatus::kOk;
+  const ProcessStatus status =
+      process_table_->SetState(process_id, ProcessState::kRunnable);
+  if (status != ProcessStatus::kOk) --queue_size_;
+  return status;
 }
 
 ProcessStatus Scheduler::Block(ProcessId process_id) {

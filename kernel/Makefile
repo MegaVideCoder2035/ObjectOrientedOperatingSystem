@@ -13,7 +13,7 @@ ISO := $(BUILD)/kernel.iso
 CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding -fno-builtin \
 	-fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-mmx \
 	-mno-sse2 -fno-exceptions -fno-rtti -fno-use-cxa-atexit -Wall -Wextra \
-	-Werror -O2 -g -I$(ROOT)/kernel/include
+	-Werror -O2 -g -I$(ROOT)/kernel/include -I$(ROOT)/core/include
 ASFLAGS := -target x86_64-unknown-none-elf -ffreestanding -c -g
 LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/kernel/linker.ld
 
@@ -32,10 +32,21 @@ $(BUILD)/boot_info.o: $(ROOT)/kernel/boot_info.cpp \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
-	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/kernel/include/ooos/memory.h \
+	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/kernel/include/ooos/kernel_allocator.h \
+	$(ROOT)/kernel/include/ooos/memory.h \
 	$(ROOT)/kernel/include/ooos/message.h $(ROOT)/kernel/include/ooos/serial.h \
 	$(ROOT)/kernel/include/ooos/serialization.h $(ROOT)/kernel/include/ooos/service.h \
 	$(ROOT)/kernel/include/ooos/syscall.h $(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/runtime.o: $(ROOT)/core/runtime.cpp $(ROOT)/core/include/core/runtime.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/allocator.o: $(ROOT)/core/allocator.cpp $(ROOT)/core/include/core/allocator.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/kernel_allocator.o: $(ROOT)/kernel/kernel_allocator.cpp \
+	$(ROOT)/kernel/include/ooos/kernel_allocator.h $(ROOT)/core/include/core/allocator.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/serial.o: $(ROOT)/kernel/serial.cpp $(ROOT)/kernel/include/ooos/serial.h | $(BUILD)
@@ -113,7 +124,8 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 	$(BUILD)/message.o $(BUILD)/serialization.o $(BUILD)/service.o \
 	$(BUILD)/filesystem.o $(BUILD)/compat_fs.o $(BUILD)/folder_protocol.o \
 	$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/folder_service.o \
-	$(BUILD)/file_protocol.o $(BUILD)/file_service.o \
+	$(BUILD)/file_protocol.o $(BUILD)/file_service.o $(BUILD)/runtime.o \
+	$(BUILD)/allocator.o $(BUILD)/kernel_allocator.o \
 	$(ROOT)/kernel/linker.ld
 	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/serial.o \
 		$(BUILD)/cpu.o $(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o \
@@ -121,7 +133,8 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 		$(BUILD)/service.o $(BUILD)/filesystem.o $(BUILD)/compat_fs.o \
 		$(BUILD)/folder_protocol.o $(BUILD)/vfs.o $(BUILD)/service_manager.o \
 		$(BUILD)/folder_service.o $(BUILD)/file_protocol.o \
-		$(BUILD)/file_service.o -o $@
+		$(BUILD)/file_service.o $(BUILD)/runtime.o $(BUILD)/allocator.o \
+		$(BUILD)/kernel_allocator.o -o $@
 	$(OBJCOPY) --only-keep-debug $@ $(BUILD)/kernel.debug
 
 $(ISO): $(KERNEL) $(ROOT)/kernel/grub.cfg
@@ -153,6 +166,9 @@ check: $(KERNEL)
 	grep -F "OOOS: physical memory allocator initialized" "$$serial_log"; \
 	grep -F "OOOS: boot information smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: memory mapping smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: address space teardown smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: core runtime smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: kernel allocator smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: message queue smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: serialization smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: service and folder smoke test passed" "$$serial_log"; \

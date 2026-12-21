@@ -7,8 +7,11 @@
 
 namespace ooos {
 
+// Wire format and prototype limits are documented in
+// docs/protocols/file_protocol.md.
 constexpr uint32_t kMaximumFileProtocolPayload = 48;
 constexpr uint32_t kMaximumFileMessageSize = 64;
+constexpr uint8_t kFileProtocolVersion = 1;
 
 enum class FileRequest : uint8_t { kCreate = 1, kLookup = 2, kRead = 3, kWrite = 4 };
 
@@ -18,6 +21,8 @@ struct FileRequestMessage {
   uint32_t reply_endpoint;
   uint32_t payload_length;
   uint8_t payload[kMaximumFileProtocolPayload];
+  uint8_t version;
+  uint32_t request_id;
 };
 
 struct FileReplyMessage {
@@ -25,6 +30,8 @@ struct FileReplyMessage {
   FileId file;
   uint32_t content_length;
   uint8_t content[kMaximumFileProtocolPayload];
+  uint8_t version;
+  uint32_t request_id;
 };
 
 enum class FileProtocolStatus { kOk, kBufferTooSmall, kMalformed, kInvalidRequest };

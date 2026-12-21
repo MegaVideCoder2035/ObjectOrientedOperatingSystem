@@ -16,7 +16,10 @@ FileProtocolStatus FileService::Handle(ObjectId requester, const uint8_t* input,
   if (DecodeFileRequest(input, input_length, &request) !=
       FileProtocolStatus::kOk)
     return FileProtocolStatus::kMalformed;
-  FileReplyMessage reply{FileStatus::kInvalidContent, 0, 0, {}};
+  FileReplyMessage reply{};
+  reply.version = kFileProtocolVersion;
+  reply.request_id = request.request_id;
+  reply.status = FileStatus::kInvalidContent;
   switch (request.request) {
     case FileRequest::kCreate: {
       if (request.payload_length == 0 ||

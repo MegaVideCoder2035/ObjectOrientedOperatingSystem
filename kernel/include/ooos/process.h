@@ -18,6 +18,7 @@ enum class ProcessStatus {
   kOutOfMemory,
   kInvalidProcess,
   kInvalidState,
+  kTeardownFailed,
 };
 
 struct ProcessInfo {
@@ -44,6 +45,9 @@ class ProcessTable {
   ProcessStatus Create(ProcessId parent_id, Privilege privilege,
                        ProcessId* process_id);
   ProcessStatus SetState(ProcessId process_id, ProcessState state);
+  // Destroys an exited process's address space and releases its table slot.
+  // The root kernel process and non-exited processes are rejected.
+  ProcessStatus Destroy(ProcessId process_id);
   bool Get(ProcessId process_id, ProcessInfo* process) const;
   bool IsParent(ProcessId parent_id, ProcessId child_id) const;
   ProcessStatus SetUserContext(ProcessId process_id,

@@ -16,8 +16,17 @@ constexpr uint64_t kEntryAddressMask = 0x000FFFFFFFFFF000ULL;
 constexpr uint64_t kLargePageBit = 1ULL << 7;
 
 alignas(4096) uint64_t page_bitmap[kBitmapWords];
+// Per-page ownership metadata for allocated pages. Page-table pages cannot be
+// returned to the allocator directly, and pages with active mappings must be
+// unmapped or destroyed before they can be freed.
+uint8_t page_is_table[kMaxPages];
+uint16_t page_map_count[kMaxPages];
 uint64_t available_pages = 0;
 bool Aligned(uint64_t value) { return (value & (kPageSize - 1)) == 0; }
+bool Canonical(uint64_t address) {
+  const uint64_t upper = address >> 47;
+  return upper == 0 || upper == 0x1FFFF;
+}
 bool Used(uint32_t page) {
   return (page_bitmap[page / 64] & (1ULL << (page % 64))) != 0;
 }
@@ -25,6 +34,33 @@ void SetUsed(uint32_t page, bool used) {
   const uint64_t bit = 1ULL << (page % 64);
   if (used) page_bitmap[page / 64] |= bit;
   else page_bitmap[page / 64] &= ~bit;
+}
+void ClearPageMetadata(uint32_t page) {
+  page_is_table[page] = 0;
+  page_map_count[page] = 0;
+}
+void ReleaseUsedPage(uint64_t address) {
+  if (!Aligned(address) || address >= kMaxPhysicalAddress) return;
+  const uint32_t page = static_cast<uint32_t>(address / kPageSize);
+  if (page >= kMaxPages || !Used(page)) return;
+  SetUsed(page, false);
+  ClearPageMetadata(page);
+  ++available_pages;
+}
+void ReleaseUserPage(uint64_t address) {
+  if (!Aligned(address) || address >= kMaxPhysicalAddress) return;
+  const uint32_t page = static_cast<uint32_t>(address / kPageSize);
+  if (page >= kMaxPages || !Used(page) || page_is_table[page] != 0 ||
+      page_map_count[page] != 0) {
+    return;
+  }
+  ReleaseUsedPage(address);
+}
+bool ValidAddressSpaceRoot(uint64_t root) {
+  if (!Aligned(root) || root == 0 || root >= kMaxPhysicalAddress) return false;
+  if (root == reinterpret_cast<uint64_t>(kernel_pml4)) return true;
+  const uint32_t page = static_cast<uint32_t>(root / kPageSize);
+  return page < kMaxPages && Used(page) && page_is_table[page] != 0;
 }
 void MarkRange(uint64_t begin, uint64_t end, bool used) {
   begin = (begin + kPageSize - 1) & ~(kPageSize - 1);
@@ -45,10 +81,8 @@ uint64_t* Table(uint64_t entry) {
 uint64_t* GetTable(uint64_t* parent, uint32_t index, uint64_t flags,
                    MemoryStatus* status) {
   if ((parent[index] & kPagePresent) == 0) {
-    const uint64_t page = AllocatePage();
+    const uint64_t page = AllocatePageTable();
     if (page == 0) { *status = MemoryStatus::kOutOfMemory; return nullptr; }
-    uint64_t* table = reinterpret_cast<uint64_t*>(page);
-    for (uint32_t entry = 0; entry < 512; ++entry) table[entry] = 0;
     parent[index] = page | kPagePresent | kPageWritable | (flags & kPageUser);
   } else if ((parent[index] & kLargePageBit) != 0) {
     *status = MemoryStatus::kInvalidAddress;
@@ -62,6 +96,9 @@ uint64_t* GetTable(uint64_t* parent, uint32_t index, uint64_t flags,
 void InitializeMemory(const BootInfo& boot_info) {
   for (uint32_t word = 0; word < kBitmapWords; ++word) {
     page_bitmap[word] = UINT64_MAX;
+  }
+  for (uint32_t page = 0; page < kMaxPages; ++page) {
+    ClearPageMetadata(page);
   }
   available_pages = 0;
   const uint64_t memory_end =
@@ -81,12 +118,31 @@ uint64_t AllocatePage() {
       const uint32_t page = word * 64 + bit;
       if (page < kMaxPages && !Used(page)) {
         SetUsed(page, true);
+        ClearPageMetadata(page);
         --available_pages;
         return static_cast<uint64_t>(page) * kPageSize;
       }
     }
   }
   return 0;
+}
+
+uint64_t AllocatePageTable() {
+  const uint64_t address = AllocatePage();
+  if (address == 0) return 0;
+  uint64_t* table = reinterpret_cast<uint64_t*>(address);
+  for (uint32_t entry = 0; entry < 512; ++entry) table[entry] = 0;
+  page_is_table[address / kPageSize] = 1;
+  return address;
+}
+
+uint64_t AllocateAddressSpace() {
+  const uint64_t root = AllocatePageTable();
+  if (root == 0) return 0;
+  uint64_t* pml4 = reinterpret_cast<uint64_t*>(root);
+  // Share only the kernel identity-mapping entry; user entries start clear.
+  pml4[0] = kernel_pml4[0];
+  return root;
 }
 
 MemoryStatus FreePage(uint64_t address) {
@@ -97,7 +153,11 @@ MemoryStatus FreePage(uint64_t address) {
   }
   const uint32_t page = static_cast<uint32_t>(address / kPageSize);
   if (!Used(page)) return MemoryStatus::kInvalidAddress;
+  if (page_is_table[page] != 0 || page_map_count[page] != 0) {
+    return MemoryStatus::kPageInUse;
+  }
   SetUsed(page, false);
+  ClearPageMetadata(page);
   ++available_pages;
   return MemoryStatus::kOk;
 }
@@ -110,8 +170,14 @@ MemoryStatus MapPage(uint64_t virtual_address, uint64_t physical_address,
 
 MemoryStatus MapPageInAddressSpace(uint64_t root, uint64_t virtual_address,
                                    uint64_t physical_address, uint64_t flags) {
-  if (!Aligned(virtual_address) || !Aligned(physical_address) ||
+  if (!ValidAddressSpaceRoot(root) || !Canonical(virtual_address) ||
+      !Aligned(virtual_address) || !Aligned(physical_address) ||
       physical_address >= kMaxPhysicalAddress) return MemoryStatus::kInvalidAddress;
+  // Non-kernel address spaces share the kernel identity mapping in pml4[0].
+  if (root != reinterpret_cast<uint64_t>(kernel_pml4) &&
+      ((virtual_address >> 39) & 0x1FF) == 0) {
+    return MemoryStatus::kInvalidAddress;
+  }
   MemoryStatus status = MemoryStatus::kOk;
   uint64_t* pml4 = reinterpret_cast<uint64_t*>(root);
   uint64_t* pdpt = GetTable(pml4, (virtual_address >> 39) & 0x1FF, flags, &status);
@@ -124,13 +190,27 @@ MemoryStatus MapPageInAddressSpace(uint64_t root, uint64_t virtual_address,
   if ((pt[index] & kPagePresent) != 0) return MemoryStatus::kAlreadyMapped;
   pt[index] = physical_address | kPagePresent |
               (flags & (kPageWritable | kPageUser));
+  const uint32_t physical_page = static_cast<uint32_t>(physical_address / kPageSize);
+  if (physical_page < kMaxPages && page_map_count[physical_page] != UINT16_MAX) {
+    ++page_map_count[physical_page];
+  }
   __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
   return MemoryStatus::kOk;
 }
 
 MemoryStatus UnmapPage(uint64_t virtual_address) {
-  if (!Aligned(virtual_address)) return MemoryStatus::kInvalidAddress;
-  uint64_t* pml4 = kernel_pml4;
+  return UnmapPageInAddressSpace(reinterpret_cast<uint64_t>(kernel_pml4),
+                                 virtual_address);
+}
+
+MemoryStatus UnmapPageInAddressSpace(uint64_t root, uint64_t virtual_address) {
+  if (!ValidAddressSpaceRoot(root) || !Canonical(virtual_address) ||
+      !Aligned(virtual_address)) return MemoryStatus::kInvalidAddress;
+  if (root != reinterpret_cast<uint64_t>(kernel_pml4) &&
+      ((virtual_address >> 39) & 0x1FF) == 0) {
+    return MemoryStatus::kInvalidAddress;
+  }
+  uint64_t* pml4 = reinterpret_cast<uint64_t*>(root);
   const uint64_t pml4_entry = pml4[(virtual_address >> 39) & 0x1FF];
   if ((pml4_entry & kPagePresent) == 0) return MemoryStatus::kNotMapped;
   uint64_t* pdpt = Table(pml4_entry);
@@ -143,8 +223,65 @@ MemoryStatus UnmapPage(uint64_t virtual_address) {
   uint64_t* pt = Table(pd_entry);
   const uint32_t index = (virtual_address >> 12) & 0x1FF;
   if ((pt[index] & kPagePresent) == 0) return MemoryStatus::kNotMapped;
+  const uint64_t physical = pt[index] & kEntryAddressMask;
+  const uint32_t physical_page = static_cast<uint32_t>(physical / kPageSize);
+  if (physical_page < kMaxPages && page_map_count[physical_page] > 0) {
+    --page_map_count[physical_page];
+  }
   pt[index] = 0;
   __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
+  return MemoryStatus::kOk;
+}
+
+MemoryStatus DestroyAddressSpace(uint64_t root) {
+  // The kernel address space is shared and must never be destroyed.
+  if (!ValidAddressSpaceRoot(root) ||
+      root == reinterpret_cast<uint64_t>(kernel_pml4)) {
+    return MemoryStatus::kInvalidAddress;
+  }
+  uint64_t* pml4 = reinterpret_cast<uint64_t*>(root);
+  for (uint32_t pml4_index = 1; pml4_index < 512; ++pml4_index) {
+    if ((pml4[pml4_index] & kPagePresent) == 0) continue;
+    const uint64_t pdpt_address = pml4[pml4_index] & kEntryAddressMask;
+    uint64_t* pdpt = Table(pml4[pml4_index]);
+    for (uint32_t pdpt_index = 0; pdpt_index < 512; ++pdpt_index) {
+      if ((pdpt[pdpt_index] & kPagePresent) == 0) continue;
+      if ((pdpt[pdpt_index] & kLargePageBit) != 0) {
+        pdpt[pdpt_index] = 0;
+        continue;
+      }
+      const uint64_t pd_address = pdpt[pdpt_index] & kEntryAddressMask;
+      uint64_t* pd = Table(pdpt[pdpt_index]);
+      for (uint32_t pd_index = 0; pd_index < 512; ++pd_index) {
+        if ((pd[pd_index] & kPagePresent) == 0) continue;
+        if ((pd[pd_index] & kLargePageBit) != 0) {
+          pd[pd_index] = 0;
+          continue;
+        }
+        const uint64_t pt_address = pd[pd_index] & kEntryAddressMask;
+        uint64_t* pt = Table(pd[pd_index]);
+        for (uint32_t pt_index = 0; pt_index < 512; ++pt_index) {
+          if ((pt[pt_index] & kPagePresent) == 0) continue;
+          const uint64_t entry = pt[pt_index];
+          const uint64_t physical = entry & kEntryAddressMask;
+          const uint32_t physical_page =
+              static_cast<uint32_t>(physical / kPageSize);
+          if (physical_page < kMaxPages && page_map_count[physical_page] > 0) {
+            --page_map_count[physical_page];
+          }
+          if ((entry & kPageUser) != 0) ReleaseUserPage(physical);
+          pt[pt_index] = 0;
+        }
+        ReleaseUsedPage(pt_address);
+        pd[pd_index] = 0;
+      }
+      ReleaseUsedPage(pd_address);
+      pdpt[pdpt_index] = 0;
+    }
+    ReleaseUsedPage(pdpt_address);
+    pml4[pml4_index] = 0;
+  }
+  ReleaseUsedPage(root);
   return MemoryStatus::kOk;
 }
 
@@ -162,7 +299,8 @@ bool TranslatePageInAddressSpace(uint64_t root, uint64_t virtual_address,
 
 bool TranslatePageInAddressSpace(uint64_t root, uint64_t virtual_address,
                                  uint64_t* physical_address, uint64_t* flags) {
-  if (physical_address == nullptr || flags == nullptr) return false;
+  if (physical_address == nullptr || flags == nullptr ||
+      !ValidAddressSpaceRoot(root) || !Canonical(virtual_address)) return false;
   const uint64_t pml4_entry =
       reinterpret_cast<uint64_t*>(root)[(virtual_address >> 39) & 0x1FF];
   if ((pml4_entry & kPagePresent) == 0) return false;
