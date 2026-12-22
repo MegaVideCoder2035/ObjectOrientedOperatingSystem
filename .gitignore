@@ -71,11 +71,3 @@ vcpkg_installed/
 # test output & cache
 Testing/
 .cache/
-
-# Auxiliary markdown files for AI
-.agents/
-.agents/*
-ARCHITECTURE.md
-GUIDELINES.md
-PHILOSOPHY.md
-PLAN.md

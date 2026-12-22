@@ -1,0 +1,428 @@
+#include <cstdint>
+#include <cstdlib>
+
+#include "ooos/syscall_handler.h"
+#include "test_harness.h"
+
+namespace {
+
+using ooos::EndpointId;
+using ooos::Handle;
+using ooos::HandleMemory;
+using ooos::MessageMemory;
+using ooos::MessageStatus;
+using ooos::MessageUserCopy;
+using ooos::NativeMessages;
+using ooos::NativeSyscall;
+using ooos::ObjectId;
+using ooos::Privilege;
+using ooos::ProcessId;
+using ooos::ProcessStatus;
+using ooos::ProcessTable;
+using ooos::SyscallHandler;
+using ooos::SyscallOutcome;
+using ooos::UserRangeCheck;
+
+struct TestAllocator {
+  uint32_t allocations;
+  uint32_t frees;
+  bool fail;
+};
+
+void* TestAllocate(void* context, uint64_t size) {
+  TestAllocator* allocator = static_cast<TestAllocator*>(context);
+  if (allocator->fail) return nullptr;
+  void* memory = std::malloc(static_cast<size_t>(size));
+  if (memory == nullptr) return nullptr;
+  ++allocator->allocations;
+  return memory;
+}
+
+void TestFree(void* context, void* memory, uint64_t size) {
+  (void)size;
+  TestAllocator* allocator = static_cast<TestAllocator*>(context);
+  ++allocator->frees;
+  std::free(memory);
+}
+
+bool CopyBytes(void* context, ObjectId process, uint64_t address,
+               const uint8_t* bytes, uint32_t length) {
+  (void)context;
+  (void)process;
+  uint8_t* destination =
+      reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(address));
+  for (uint32_t index = 0; index < length; ++index) {
+    destination[index] = bytes[index];
+  }
+  return true;
+}
+
+bool CopyU32(void* context, ObjectId process, uint64_t address,
+             uint32_t value) {
+  (void)context;
+  (void)process;
+  *reinterpret_cast<uint32_t*>(static_cast<uintptr_t>(address)) = value;
+  return true;
+}
+
+// The test range checker rejects one chosen bad address and accepts all real
+// host pointers used as user buffers.
+struct TestRange {
+  uint64_t rejected_address;
+  bool reject_all;
+};
+
+bool RangeMapped(void* context, ObjectId process, uint64_t address,
+                 uint64_t length) {
+  (void)process;
+  (void)length;
+  TestRange* range = static_cast<TestRange*>(context);
+  if (range->reject_all) return false;
+  if (address == range->rejected_address) return false;
+  return true;
+}
+
+constexpr uint64_t kBadAddress = 0x1000ULL;
+
+struct Fixture {
+  ProcessTable processes;
+  NativeMessages messages;
+  SyscallHandler handler;
+  TestAllocator allocator;
+  TestRange range;
+  ProcessId owner;
+  ProcessId sender;
+};
+
+int Initialize(Fixture* fixture) {
+  fixture->processes.Initialize();
+  fixture->messages.Initialize(
+      MessageMemory{&fixture->allocator, TestAllocate, TestFree},
+      HandleMemory{&fixture->allocator, TestAllocate, TestFree},
+      MessageUserCopy{nullptr, CopyBytes, CopyU32});
+  fixture->range.rejected_address = kBadAddress;
+  fixture->range.reject_all = false;
+  fixture->handler.Initialize(
+      &fixture->processes, &fixture->messages,
+      UserRangeCheck{&fixture->range, RangeMapped});
+  if (fixture->processes.Create(fixture->processes.RootProcess(),
+                                Privilege::kUser, &fixture->owner) !=
+      ProcessStatus::kOk) {
+    return 1;
+  }
+  if (fixture->processes.Create(fixture->processes.RootProcess(),
+                                Privilege::kUser, &fixture->sender) !=
+      ProcessStatus::kOk) {
+    return 1;
+  }
+  return 0;
+}
+
+void Shutdown(Fixture* fixture) {
+  fixture->messages.Shutdown();
+}
+
+void SetRegisters(uint64_t* registers, uint64_t call, uint64_t arg0,
+                  uint64_t arg1 = 0, uint64_t arg2 = 0, uint64_t arg3 = 0) {
+  for (uint32_t index = 0; index < 15; ++index) registers[index] = 0;
+  registers[14] = call;  // rax
+  registers[8] = arg0;   // rdi
+  registers[9] = arg1;   // rsi
+  registers[12] = arg2;  // rdx
+  registers[5] = arg3;   // r10
+}
+
+SyscallOutcome Invoke(Fixture* fixture, ProcessId caller, NativeSyscall call,
+                      uint64_t arg0 = 0, uint64_t arg1 = 0, uint64_t arg2 = 0,
+                      uint64_t arg3 = 0) {
+  uint64_t registers[15];
+  SetRegisters(registers, static_cast<uint64_t>(call), arg0, arg1, arg2, arg3);
+  return fixture->handler.Dispatch(caller, registers);
+}
+
+int UnknownSyscallNumber() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  uint64_t registers[15];
+  SetRegisters(registers, 99, 0);
+  const SyscallOutcome outcome = fixture.handler.Dispatch(fixture.owner,
+                                                        registers);
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidSyscallNumber);
+  OOOS_CHECK(!outcome.blocked);
+  OOOS_CHECK(outcome.wakes.Count() == 0);
+  const SyscallOutcome null_outcome =
+      fixture.handler.Dispatch(fixture.owner, nullptr);
+  OOOS_CHECK(null_outcome.status == MessageStatus::kInvalidMessage);
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
+int MalformedBuffers() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  Handle receive_handle = 0;
+  EndpointId endpoint = 0;
+  OOOS_CHECK(fixture.messages.CreateEndpoint(fixture.owner, true,
+                                             &receive_handle, &endpoint) ==
+             MessageStatus::kOk);
+  Handle send_handle = 0;
+  OOOS_CHECK(fixture.messages.OpenSendHandle(fixture.sender, Privilege::kUser,
+                                             endpoint, &send_handle) ==
+             MessageStatus::kOk);
+  OOOS_CHECK(receive_handle == 0 && send_handle == 0);
+
+  uint8_t payload[4] = {1, 2, 3, 4};
+  // A Send length over the limit is rejected before any copy.
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.sender, NativeSyscall::kSend, send_handle,
+      reinterpret_cast<uint64_t>(payload), ooos::kMaximumMessageSize + 1);
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  // A Send buffer outside user memory is rejected.
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kSend, send_handle,
+                   kBadAddress, 1);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  // The rejected send did not queue a message.
+  uint32_t ready = 1;
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kPoll, receive_handle,
+                   reinterpret_cast<uint64_t>(&ready));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && ready == 0);
+
+  // Receive validates the length output first, then a non-zero buffer.
+  uint32_t length = 0;
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kReceive,
+                   receive_handle, reinterpret_cast<uint64_t>(payload), 4,
+                   kBadAddress);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kReceive,
+                   receive_handle, kBadAddress, 4,
+                   reinterpret_cast<uint64_t>(&length));
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  // Zero capacity skips the buffer check but still requires the length output.
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kReceive,
+                   receive_handle, 0, 0, reinterpret_cast<uint64_t>(&length));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && outcome.blocked);
+
+  // Poll validates its ready output.
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kPoll,
+                   receive_handle, kBadAddress);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+
+  // CreateEndpoint and OpenSendHandle validate their handle outputs.
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kCreateEndpoint, 1,
+                   kBadAddress);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kOpenSendHandle,
+                   endpoint, kBadAddress);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  OOOS_CHECK(fixture.messages.Handles().Find(fixture.owner)->NextHandle() == 1);
+  OOOS_CHECK(
+      fixture.messages.Handles().Find(fixture.sender)->NextHandle() == 1);
+
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
+int StaleHandles() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  Handle receive_handle = 0;
+  EndpointId endpoint = 0;
+  OOOS_CHECK(fixture.messages.CreateEndpoint(fixture.owner, true,
+                                             &receive_handle, &endpoint) ==
+             MessageStatus::kOk);
+  Handle send_handle = 0;
+  OOOS_CHECK(fixture.messages.OpenSendHandle(fixture.sender, Privilege::kUser,
+                                             endpoint, &send_handle) ==
+             MessageStatus::kOk);
+  uint8_t payload[2] = {7, 8};
+  uint8_t buffer[4] = {};
+  uint32_t length = 0;
+
+  // A handle number that was never allocated.
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.sender, NativeSyscall::kSend, 999,
+      reinterpret_cast<uint64_t>(payload), 2);
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidHandle);
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kPoll, 999,
+                   reinterpret_cast<uint64_t>(&length));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidHandle);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kReceive, 999,
+                   reinterpret_cast<uint64_t>(buffer), 4,
+                   reinterpret_cast<uint64_t>(&length));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidHandle);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kWait, 999);
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidHandle);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kClose, 999);
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidHandle);
+
+  // Wrong rights are reported as permission denied.
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kSend,
+                   receive_handle, reinterpret_cast<uint64_t>(payload), 2);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kReceive,
+                   send_handle, reinterpret_cast<uint64_t>(buffer), 4,
+                   reinterpret_cast<uint64_t>(&length));
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+
+  // Close works once, then the same handle number stays closed.
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kClose, send_handle);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kClose, send_handle);
+  OOOS_CHECK(outcome.status == MessageStatus::kClosedHandle);
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kSend, send_handle,
+                   reinterpret_cast<uint64_t>(payload), 2);
+  OOOS_CHECK(outcome.status == MessageStatus::kClosedHandle);
+
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
+int NormalAndBlockingFlow() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  Handle receive_handle = 0;
+  EndpointId endpoint = 0;
+  OOOS_CHECK(fixture.messages.CreateEndpoint(fixture.owner, true,
+                                             &receive_handle, &endpoint) ==
+             MessageStatus::kOk);
+  OOOS_CHECK(receive_handle == 0);
+
+  // CreateEndpoint writes the new handle to user memory.
+  uint32_t created_handle = 0xFFFFFFFFu;
+  SyscallOutcome outcome =
+      Invoke(&fixture, fixture.owner, NativeSyscall::kCreateEndpoint, 1,
+             reinterpret_cast<uint64_t>(&created_handle));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(created_handle == 1);
+
+  // OpenSendHandle writes the new handle to user memory.
+  uint32_t opened_handle = 0xFFFFFFFFu;
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kOpenSendHandle,
+                   endpoint, reinterpret_cast<uint64_t>(&opened_handle));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(opened_handle == 0);
+
+  uint8_t payload[3] = {4, 5, 6};
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kSend,
+                   opened_handle, reinterpret_cast<uint64_t>(payload), 3);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && !outcome.blocked);
+
+  uint32_t ready = 0;
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kPoll,
+                   receive_handle, reinterpret_cast<uint64_t>(&ready));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && ready == 1);
+
+  uint8_t buffer[8] = {};
+  uint32_t length = 0;
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kReceive,
+                   receive_handle, reinterpret_cast<uint64_t>(buffer), 8,
+                   reinterpret_cast<uint64_t>(&length));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && !outcome.blocked);
+  OOOS_CHECK(length == 3 && buffer[0] == 4 && buffer[2] == 6);
+
+  // Wait on an empty endpoint blocks and is woken by Send.
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kWait,
+                   receive_handle);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && outcome.blocked);
+  const uint8_t second_payload[2] = {9, 10};
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kSend,
+                   opened_handle,
+                   reinterpret_cast<uint64_t>(second_payload), 2);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && !outcome.blocked);
+  OOOS_CHECK(outcome.wakes.Count() == 1 &&
+             outcome.wakes.At(0).process == fixture.owner &&
+             outcome.wakes.At(0).status == MessageStatus::kOk);
+
+  // Receive takes the queued message.
+  length = 0;
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kReceive,
+                   receive_handle, reinterpret_cast<uint64_t>(buffer), 8,
+                   reinterpret_cast<uint64_t>(&length));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && !outcome.blocked);
+  OOOS_CHECK(length == 2 && buffer[1] == 10);
+
+  // An empty endpoint makes Receive block. The sender copies into the saved
+  // buffer and length addresses through the copy adapter.
+  uint8_t blocked_buffer[8] = {};
+  uint32_t blocked_length = 0;
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kReceive,
+                   receive_handle,
+                   reinterpret_cast<uint64_t>(blocked_buffer), 8,
+                   reinterpret_cast<uint64_t>(&blocked_length));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && outcome.blocked);
+  const uint8_t third_payload[2] = {11, 12};
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kSend,
+                   opened_handle,
+                   reinterpret_cast<uint64_t>(third_payload), 2);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && !outcome.blocked);
+  OOOS_CHECK(outcome.wakes.Count() == 1 &&
+             outcome.wakes.At(0).process == fixture.owner &&
+             outcome.wakes.At(0).status == MessageStatus::kOk);
+  OOOS_CHECK(blocked_length == 2 && blocked_buffer[0] == 11 &&
+             blocked_buffer[1] == 12);
+
+  // A full sender channel makes Send block.
+  static uint8_t full[ooos::kMaximumMessageSize];
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kSend,
+                   opened_handle, reinterpret_cast<uint64_t>(full),
+                   ooos::kMaximumMessageSize);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && !outcome.blocked);
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kSend,
+                   opened_handle, reinterpret_cast<uint64_t>(payload), 3);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && outcome.blocked);
+
+  // Close closes the send handle only.
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kClose,
+                   opened_handle);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
+int OpenSendHandlePrivilege() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  Handle receive_handle = 0;
+  EndpointId private_endpoint = 0;
+  OOOS_CHECK(fixture.messages.CreateEndpoint(fixture.owner, false,
+                                             &receive_handle,
+                                             &private_endpoint) ==
+             MessageStatus::kOk);
+
+  uint32_t opened_handle = 0xFFFFFFFFu;
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.sender, NativeSyscall::kOpenSendHandle,
+      private_endpoint, reinterpret_cast<uint64_t>(&opened_handle));
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  OOOS_CHECK(opened_handle == 0xFFFFFFFFu);
+
+  // The root process has kernel privilege and can open a send handle for a
+  // private endpoint.
+  const ProcessId root = fixture.processes.RootProcess();
+  outcome = Invoke(&fixture, root, NativeSyscall::kOpenSendHandle,
+                   private_endpoint, reinterpret_cast<uint64_t>(&opened_handle));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(opened_handle == 0);
+
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
+}  // namespace
+
+int main() {
+  const TestCase tests[] = {
+      {"syscall_handler.unknown_syscall_number", UnknownSyscallNumber},
+      {"syscall_handler.malformed_buffers", MalformedBuffers},
+      {"syscall_handler.stale_handles", StaleHandles},
+      {"syscall_handler.normal_and_blocking_flow", NormalAndBlockingFlow},
+      {"syscall_handler.open_send_handle_privilege", OpenSendHandlePrivilege},
+  };
+  return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
+}

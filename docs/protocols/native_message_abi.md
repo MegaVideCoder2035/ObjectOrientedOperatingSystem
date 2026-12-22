@@ -1,117 +1,274 @@
-# Native Message ABI (prototype)
+# Native Message ABI (version 1)
 
-Status: prototype. This document records the current kernel behavior in
-`kernel/include/ooos/message.h`, `kernel/include/ooos/syscall.h`, and
-`kernel/kernel.cpp`. It is not a frozen ABI. Milestone 4 of `.agents/PLAN.md`
-still requires capability handles, endpoint rights, a waiter queue, explicit
-receive capacity, and a stable error table.
+Status: version 1 is implemented for endpoint creation, send handles, send,
+receive, poll, wait, close, blocking send, blocking receive, process teardown,
+and the kernel-only process launch contract. The implementation status is listed
+at the end of this document.
 
 ## Syscall entry
 
-The user process enters the kernel with the `syscall` instruction. The current
-stub in `kernel/boot.S` saves registers and passes them to `SyscallDispatch`.
-The syscall number is in `rax`, arguments are in `rdi`, `rsi`, and `rdx`, and
-the result is written back in `rax`.
+A user process enters the kernel with software interrupt `int 0x80`. The
+assembly stub in `kernel/boot.S` saves registers and passes them to
+`SyscallDispatch`.
+
+- `rax` selects the syscall.
+- Arguments are in `rdi`, `rsi`, `rdx`, `r10`, `r8`, `r9`, in that order.
+- `rax` holds the result when the kernel returns.
+
+Every syscall uses one return format: `rax` holds a status value. `0` (`kOk`)
+means success. A non-zero value is an error from the table below. Auxiliary
+results, such as a ready flag or received length, go to caller-provided user
+memory. The kernel validates every user pointer and length before it writes.
 
 | Value | Operation | Arguments |
 |---|---|---|
 | 1 | `Yield` | none |
-| 2 | `Send` | `rdi` = endpoint, `rsi` = user buffer address, `rdx` = length |
-| 3 | `Receive` | `rdi` = endpoint, `rsi` = user `Message` address |
-| 4 | `Poll` | `rdi` = endpoint |
-| 5 | `Wait` | `rdi` = endpoint |
-| 6 | `Close` | `rdi` = endpoint |
+| 2 | `Send` | `rdi` = handle, `rsi` = buffer address, `rdx` = length |
+| 3 | `Receive` | `rdi` = handle, `rsi` = buffer address, `rdx` = capacity, `r10` = output length address (u32) |
+| 4 | `Poll` | `rdi` = handle, `rsi` = output ready flag address (u32) |
+| 5 | `Wait` | `rdi` = handle |
+| 6 | `Close` | `rdi` = handle |
 | 7 | `Exit` | none |
+| 8 | `CreateEndpoint` | `rdi` = public flag (nonzero means public to userspace), `rsi` = output handle address (u32) |
+| 9 | `OpenSendHandle` | `rdi` = endpoint ID, `rsi` = output handle address (u32) |
 
-Unknown syscall numbers return the value of `MessageStatus::kInvalidMessage`.
+An unknown syscall number returns `kInvalidSyscallNumber`.
 
-## Endpoints and messages
+`CreateEndpoint` creates an endpoint owned by the caller and returns its
+receive handle. The handle has the `receive`, `wait`, and `close` rights.
+`OpenSendHandle` creates a send handle for an open endpoint. It succeeds only
+when the endpoint is public to userspace or the caller has kernel privilege.
+The handle has the `send`, `wait`, and `close` rights.
 
-Endpoints are currently identified by a raw index from 0 to 15. This is a
-prototype limitation: the index is not a process-scoped capability handle.
-`EndpointTable::Create()` assigns an unused slot and records its owner.
-`Close()` rejects a non-owner with `kPermissionDenied`. `CloseOwned()` closes
-all endpoints of an exiting process.
+`Yield`, `Close`, and `Exit` stay as syscalls. `PHILOSOPHY.md` item 5 is not a
+strict limit. Prefer a new message protocol over a new syscall. Add a syscall
+only to send or manage messages.
 
-Each endpoint has a queue of 4 messages. One message holds:
+## Handles
 
-- `sender`: `ObjectId` (32-bit unsigned) of the sending process.
-- `length`: 32-bit unsigned byte count.
-- `bytes`: up to 64 bytes.
+A handle is a process-scoped unsigned 32-bit integer, like a Unix file
+descriptor. Handles have these rules:
 
-`Send` copies the user bytes into the queue. It rejects a null buffer or a
-length over 64 with `kInvalidMessage`, and rejects a full queue with
-`kQueueFull`. `Send` does not block. The kernel checks that the user buffer is
-mapped with user permission; otherwise it returns `kPermissionDenied`.
+- A handle number is local to one process. Another process cannot use it.
+- Handles cannot be sent in messages. They are not object IDs.
+- The kernel stores each handle's endpoint and rights in a per-process table.
+- The table grows dynamically with kernel allocation. The process sets no
+  fixed maximum at compile time.
+- Handle numbers are never reused. After a close, the old number stays closed
+  for the life of the process.
+- A new process starts with no handles unless the process launcher gives it
+  initial handles. See "Process launch contract".
 
-`Receive` copies the oldest message from the queue into the user `Message`
-buffer. The kernel currently checks only that the `Message` structure fits in a
-user-mapped range. It rejects a non-owner with `kPermissionDenied` and an empty
-queue with `kQueueEmpty`. The current implementation copies the in-kernel C++
-`Message` structure layout. A stable ABI must replace this with an explicit
-wire layout.
+Each handle carries a rights set:
 
-`Receive` returns message length and sender identity through the `Message`
-structure. A stable ABI must make both explicit fields returned through
-validated user buffers.
+| Right | Meaning |
+|---|---|
+| `send` | The holder can send messages to the endpoint. |
+| `receive` | The holder can receive messages from the endpoint. |
+| `close` | The holder can close this handle. |
+| `wait` | The holder can use `Poll` and `Wait` on this handle. |
 
-## Poll and Wait
+Each syscall checks only the right it needs: `Send` checks `send`, `Receive`
+checks `receive`, `Close` checks `close`, and `Poll` and `Wait` check `wait`.
+`Receive` also requires a receive handle.
 
-`Poll` is non-blocking. On success it writes `1` to `rax` when the endpoint has
-a queued message and `0` when the endpoint is empty. On error it returns the
-message error value.
+A handle error has a separate value:
 
-`Wait` checks for a queued message. If one exists, it returns `1`. If the queue
-is empty, it records the caller as the endpoint waiter and blocks the caller
-through the scheduler. A later successful `Send` to that endpoint wakes the
-waiter and clears the waiter slot.
+- `kInvalidHandle`: the number was never allocated by this process.
+- `kClosedHandle`: the number was allocated and then closed.
+- `kPermissionDenied`: the handle lacks the required right.
 
-Current prototype limits:
+## Endpoints, ownership, and rights
 
-- One waiter per endpoint. A second waiter replaces the stored waiter.
-- The waiter does not re-check the queue after wakeup in the same call path.
-- `Wait` does not distinguish a timeout or cancellation.
-- `Wait` and `Poll` share the same non-blocking check before blocking.
-- There is no explicit receive capacity argument; the caller must provide a
-  full `Message` structure.
+An endpoint is a message queue object with one receiver. The endpoint owner is
+the process that created it. An endpoint identifier encodes a table slot and a
+slot generation, so a closed endpoint identifier stays stale after the slot is
+reused.
+
+- Only the endpoint owner creates the receive handle. It has the `receive`,
+  `wait`, and `close` rights.
+- A process creates its own send handle for an endpoint only if the endpoint is
+  public to userspace, or the process has kernel privilege. A send handle has
+  the `send`, `wait`, and `close` rights.
+- Closing a receive handle closes the endpoint. Closing a send handle closes
+  only that process's handle. It does not close the endpoint.
+- A process can revoke its own access by closing its handle, like a Unix file
+  descriptor.
+- On process exit, the kernel frees every handle and endpoint the process owns.
+
+## Channels and blocking
+
+Each endpoint is a group of Go-like channels. Every sender connects to the
+single reader by its own channel. Queue space is reserved per sender, so one
+sender cannot fill another sender's space.
+
+- Each sender channel holds at most 64 KiB of queued messages. One message
+  payload may use the full channel. Each message is charged at least its node
+  header size, so zero-length messages also use space.
+- Message storage can grow dynamically. One endpoint buffer is at most 64 MiB.
+  The limit is a maximum, not a fixed allocation size.
+- If a sender's channel is full, `Send` copies the payload into a pending
+  send record and blocks the caller. The sender resumes with `kOk` when its
+  message is queued, or with `kEndpointClosed` when the endpoint closes.
+- Many writers can wait on one endpoint. Each waiting sender has one pending
+  send. Only one reader can wait. The endpoint has one receiving process.
+- Wakeup order is round-robin, as in the scheduler: waiting senders are
+  promoted in arrival order. After the reader receives a message, each waiting
+  sender whose pending message fits in its channel is queued and woken.
+- `Poll` never blocks. `Wait` returns `kOk` when an event is ready, or blocks
+  until an event or error happens.
+- `Wait` does not have a timeout in version 1. A sender implements a timeout
+  with a non-blocking send and a sleep, or with a higher-level message
+  protocol.
+- When the reader closes the endpoint, each waiting writer gets the
+  `kEndpointClosed` error. Queued messages are freed.
+- `Receive` blocks when no queued message fits in the caller's buffer. When a
+  fitting message arrives, the kernel copies the payload into the saved buffer
+  in the receiver address space, writes the length, and wakes the receiver
+  with `kOk`. The receiver also wakes with `kEndpointClosed` when the endpoint
+  closes. If another queued message fits, `Receive` receives the first fitting
+  message in round-robin order. The lower message layer still returns
+  `kBufferTooSmall` without consuming the message when only the immediate
+  round-robin next message is too large.
+
+## Message wire layout
+
+Messages are byte sequences. The kernel transports bytes. It does not depend on
+C++ structure layout, padding, or native endianness.
+
+- Low-level requests use a simple layout: a little-endian u32 length, then the
+  payload bytes.
+- Higher-level requests use the bounded serialization format from
+  `kernel/include/ooos/serialization.h` and
+  `kernel/include/ooos/serialization.cpp` for the JSON-like value model.
+- Sender identity is not in the wire layout. The endpoint separates senders
+  into distinct channels.
+- Protocol documents define payload fields, version bytes, and request IDs on
+  top of this layout.
+
+`Receive` copies the message payload into the caller buffer, checks the
+capacity, and writes the byte count to the output length address. It never
+writes beyond the caller buffer.
 
 ## Errors
 
-The result value is the numeric `MessageStatus` value:
+The result value is a stable numeric status value:
 
 | Value | Name | Meaning |
 |---|---|---|
-| 0 | `kOk` | operation succeeded |
-| 1 | `kInvalidEndpoint` | endpoint is unused or out of range |
-| 2 | `kInvalidMessage` | bad buffer, bad length, or unknown syscall |
-| 3 | `kQueueFull` | endpoint queue is full or no endpoint slot is free |
-| 4 | `kQueueEmpty` | receive found no message |
-| 5 | `kBufferTooSmall` | reserved; not used by the current message ABI |
-| 6 | `kPermissionDenied` | caller does not own the endpoint or buffer is not user-mapped |
-
-`Poll`, `Wait`, and `Receive` use the return value directly; `Send` and
-`Close` return status values. `Yield` switches process context without setting
-a result. A stable ABI must define which values are returned in `rax` and
-whether any error is also delivered as an event.
+| 0 | `kOk` | Operation succeeded. |
+| 1 | `kInvalidEndpoint` | Endpoint is unused or out of range (kernel-internal prototype value). |
+| 2 | `kInvalidMessage` | Bad argument, bad rights, or bad buffer. |
+| 3 | `kQueueFull` | Non-blocking lower-layer full-queue result. The syscall `Send` blocks instead. |
+| 4 | `kQueueEmpty` | Non-blocking lower-layer empty-queue result. The syscall `Receive` blocks instead. |
+| 5 | `kBufferTooSmall` | Non-blocking lower-layer small-buffer result. The syscall `Receive` blocks instead. |
+| 6 | `kPermissionDenied` | Missing right, non-owner, or non-public endpoint. |
+| 7 | `kInvalidHandle` | Handle number was never allocated by this process. |
+| 8 | `kClosedHandle` | Handle number was allocated and then closed. |
+| 9 | `kEndpointClosed` | The receiver closed the endpoint. |
+| 10 | `kInvalidSyscallNumber` | Syscall number is unknown. |
+| 11 | `kOutOfMemory` | Kernel allocation failed. |
 
 ## Lifetime and teardown
 
-`Exit` closes every endpoint owned by the exiting process, removes the process
-from the scheduler, switches to the next process, and destroys the old address
-space. Closing an endpoint clears its queue and waiter. A stable ABI must also
-define behavior for messages queued to a closed endpoint and for waiters whose
-endpoint or process disappears.
+- A process closes a handle with `Close`. A closed handle number is never
+  reused.
+- Closing the receive handle closes the endpoint. All send handles to that
+  endpoint become closed, and blocked senders wake with `kEndpointClosed`.
+- `Exit` frees every handle and endpoint of the exiting process, removes the
+  process from the scheduler, switches to the next process, and destroys the
+  old address space.
+- A process can hold a handle only to an endpoint that is still open. Opening
+  a send handle to a closed endpoint fails.
 
-## Open decisions
+## Process launch contract
 
-The following decisions are still open and belong in a future version of this
-document:
+Version 1 has no user process-launch syscall. Only kernel code launches a
+process. The kernel launcher follows this contract:
 
-- Endpoint handles scoped to a process instead of raw endpoint indexes.
-- Rights for send, receive, close, and wait.
-- Maximum queue capacity, maximum message size, and back-pressure.
-- Multiple waiters or a stable error for multiple waiters.
-- Explicit receive capacity and length arguments.
-- Cancellation, timeout, and close-while-blocked behavior.
-- Version and request ID fields for service payloads.
-- A stable wire layout for the receive result.
+1. The launcher creates the process record and maps the child image, stack,
+   and data pages in the child address space.
+2. The launcher may create initial handles in the child handle table. It owns
+   the endpoints, or creates send handles for the child. Handle numbers start
+   at 0 in creation order. Every initial handle must still be open at launch.
+3. The launcher calls the process launcher with the child process, entry point,
+   stack top, and startup info address. The launcher writes the startup info
+   block through a memory writer. The kernel writer switches to the child
+   address space.
+4. The launch routine sets the first user context and enqueues the process.
+   The first run starts at the entry point with the stack top.
+
+The startup info block is little-endian:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | Version (1). |
+| 4 | 4 | Initial handle count. |
+| 8 | 4 * count | Initial handle numbers, in handle order (0, 1, 2, ...). |
+
+The block size is `8 + 4 * handle_count` bytes. The whole block must be in
+writable user memory of the child.
+
+First-run register state:
+
+- All 15 general registers start at zero, except `rdi`.
+- `rdi` holds the startup info block address.
+- `rip` holds the entry point and `rsp` holds the stack top.
+- `cs` is `0x23`, `ss` is `0x2B`, and `rflags` is `0x202` (interrupts enabled).
+
+Launch errors:
+
+- `kInvalidProcess`: unknown process, zero entry point, or zero stack top.
+- `kInvalidStartupInfo`: zero startup info address, missing writer, or a failed
+  write to child memory.
+- `kInvalidState`: the process is not new and runnable, it was already
+  launched, or an initial handle was closed before launch.
+
+A failed launch leaves the process without a valid context and not enqueued.
+The launcher must close the child handles and destroy the process record.
+
+## Implementation status
+
+Implemented:
+
+- Handle table with dynamic growth, never-reused handle numbers, per-handle
+  rights, separate bad-handle errors, and host tests
+  (`tests/unit/kernel/handle_test.cpp`).
+- Separate per-process handle tables indexed by process ID
+  (`ProcessHandleTables` in `kernel/include/ooos/handle.h`).
+- Endpoint table with public flag, slot generations, per-sender channels,
+  64 KiB per-sender space, 64 MiB endpoint limit, and dynamic message storage
+  (`kernel/message.cpp`, `tests/unit/kernel/message_test.cpp`).
+- `NativeMessages` connects handles to endpoints: `CreateEndpoint`,
+  `OpenSendHandle`, `Send`, `Receive`, `Poll`, `Wait`, `CloseHandle`, and
+  `DestroyProcess` (`kernel/native_messages.cpp`,
+  `tests/unit/kernel/native_messages_test.cpp`).
+- Handle-based syscalls 1-9 in `kernel/kernel.cpp`, including the new
+  `CreateEndpoint` and `OpenSendHandle` syscalls, uniform status returns,
+  explicit receive capacity, and `kInvalidSyscallNumber`.
+- Blocking `Send` with a sender waitlist, round-robin promotion, and
+  `kEndpointClosed` delivery to waiting senders.
+- Blocking `Receive` with kernel copy into the receiver address space.
+- Full saved user register context per process, so a blocked syscall resumes
+  with the correct general registers and `rax` result.
+- Host tests for blocked send promotion, close waking waiting senders, blocked
+  receive delivery, and sender exit while blocked.
+- A QEMU user-mode smoke exchange that includes a blocking `Receive`
+  completed by a sender in another process.
+- Kernel-only process launch contract with the startup info block, first-run
+  register state, and initial handle handoff
+  (`kernel/include/ooos/process_launch.h`,
+  `tests/unit/kernel/process_launch_test.cpp`).
+- Extracted syscall handler with host tests for malformed buffers, stale
+  handles, unknown syscall numbers, and normal and blocking flow
+  (`kernel/include/ooos/syscall_handler.h`,
+  `tests/unit/kernel/syscall_handler_test.cpp`).
+- QEMU user-mode smoke checks for malformed length, malformed buffer,
+  never-allocated handle, closed handle, and unknown syscall number. The user
+  program checks each `rax` result and stops on a mismatch. The boot check
+  searches for the serial rejection markers.
+- This specification.
+
+Not yet implemented:
+
+- None for the version 1 native message ABI.

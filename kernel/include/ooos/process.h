@@ -19,6 +19,7 @@ enum class ProcessStatus {
   kInvalidProcess,
   kInvalidState,
   kTeardownFailed,
+  kInvalidStartupInfo,
 };
 
 struct ProcessInfo {
@@ -28,6 +29,9 @@ struct ProcessInfo {
   ProcessState state;
   uint64_t address_space_root;
   struct UserContext {
+    // General registers in the syscall and timer frame order (r15 at index 0
+    // through rax at index 14).
+    uint64_t registers[15];
     uint64_t rip;
     uint64_t cs;
     uint64_t rflags;

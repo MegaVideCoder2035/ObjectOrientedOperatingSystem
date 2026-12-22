@@ -34,9 +34,12 @@ struct InterruptFrame {
 
 void InitializeCpuTables();
 void ActivateAddressSpace(uint64_t address_space_root);
+// Enters user mode with all general registers zero except rdi, which holds
+// `initial_rdi` (the startup info block address).
 extern "C" [[noreturn]] void EnterUserMode(uint64_t address_space_root,
                                              uint64_t entry_point,
-                                             uint64_t stack_pointer);
+                                             uint64_t stack_pointer,
+                                             uint64_t initial_rdi);
 
 }  // namespace ooos
 

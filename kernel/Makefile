@@ -34,9 +34,12 @@ $(BUILD)/boot_info.o: $(ROOT)/kernel/boot_info.cpp \
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
 	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/kernel/include/ooos/kernel_allocator.h \
 	$(ROOT)/kernel/include/ooos/memory.h \
-	$(ROOT)/kernel/include/ooos/message.h $(ROOT)/kernel/include/ooos/serial.h \
+	$(ROOT)/kernel/include/ooos/message.h $(ROOT)/kernel/include/ooos/process_launch.h \
+	$(ROOT)/kernel/include/ooos/serial.h \
 	$(ROOT)/kernel/include/ooos/serialization.h $(ROOT)/kernel/include/ooos/service.h \
-	$(ROOT)/kernel/include/ooos/syscall.h $(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
+	$(ROOT)/kernel/include/ooos/syscall.h \
+	$(ROOT)/kernel/include/ooos/syscall_handler.h \
+	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/runtime.o: $(ROOT)/core/runtime.cpp $(ROOT)/core/include/core/runtime.h | $(BUILD)
@@ -67,12 +70,35 @@ $(BUILD)/process.o: $(ROOT)/kernel/process.cpp $(ROOT)/kernel/include/ooos/proce
 	$(ROOT)/kernel/include/ooos/object.h $(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/process_launch.o: $(ROOT)/kernel/process_launch.cpp \
+	$(ROOT)/kernel/include/ooos/process_launch.h \
+	$(ROOT)/kernel/include/ooos/process.h $(ROOT)/kernel/include/ooos/handle.h \
+	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/syscall_handler.o: $(ROOT)/kernel/syscall_handler.cpp \
+	$(ROOT)/kernel/include/ooos/syscall_handler.h \
+	$(ROOT)/kernel/include/ooos/native_messages.h \
+	$(ROOT)/kernel/include/ooos/handle.h $(ROOT)/kernel/include/ooos/message.h \
+	$(ROOT)/kernel/include/ooos/process.h $(ROOT)/kernel/include/ooos/syscall.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/timer.o: $(ROOT)/kernel/timer.cpp $(ROOT)/kernel/include/ooos/timer.h \
 	$(ROOT)/kernel/include/ooos/serial.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/message.o: $(ROOT)/kernel/message.cpp $(ROOT)/kernel/include/ooos/message.h \
 	$(ROOT)/kernel/include/ooos/object.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/handle.o: $(ROOT)/kernel/handle.cpp $(ROOT)/kernel/include/ooos/handle.h \
+	$(ROOT)/kernel/include/ooos/message.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/native_messages.o: $(ROOT)/kernel/native_messages.cpp \
+	$(ROOT)/kernel/include/ooos/native_messages.h \
+	$(ROOT)/kernel/include/ooos/handle.h \
+	$(ROOT)/kernel/include/ooos/message.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/serialization.o: $(ROOT)/kernel/serialization.cpp \
@@ -120,8 +146,10 @@ $(BUILD)/file_service.o: $(ROOT)/kernel/file_service.cpp \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/serial.o $(BUILD)/cpu.o \
-	$(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o $(BUILD)/timer.o \
-	$(BUILD)/message.o $(BUILD)/serialization.o $(BUILD)/service.o \
+	$(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o $(BUILD)/process_launch.o \
+	$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o \
+	$(BUILD)/native_messages.o $(BUILD)/syscall_handler.o \
+	$(BUILD)/serialization.o $(BUILD)/service.o \
 	$(BUILD)/filesystem.o $(BUILD)/compat_fs.o $(BUILD)/folder_protocol.o \
 	$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/folder_service.o \
 	$(BUILD)/file_protocol.o $(BUILD)/file_service.o $(BUILD)/runtime.o \
@@ -129,7 +157,10 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 	$(ROOT)/kernel/linker.ld
 	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/serial.o \
 		$(BUILD)/cpu.o $(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o \
-		$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/serialization.o \
+		$(BUILD)/process_launch.o \
+		$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o $(BUILD)/native_messages.o \
+		$(BUILD)/syscall_handler.o \
+		$(BUILD)/serialization.o \
 		$(BUILD)/service.o $(BUILD)/filesystem.o $(BUILD)/compat_fs.o \
 		$(BUILD)/folder_protocol.o $(BUILD)/vfs.o $(BUILD)/service_manager.o \
 		$(BUILD)/folder_service.o $(BUILD)/file_protocol.o \
@@ -192,6 +223,11 @@ check: $(KERNEL)
 	grep -F "OOOS: user process context switched" "$$serial_log"; \
 	grep -F "OOOS: PIT timer initialized at 100 Hz" "$$serial_log"; \
 	grep -F "OOOS: timer preempted user process" "$$serial_log"; \
+	grep -F "OOOS: syscall rejected invalid message" "$$serial_log"; \
+	grep -F "OOOS: syscall rejected permission" "$$serial_log"; \
+	grep -F "OOOS: syscall rejected invalid handle" "$$serial_log"; \
+	grep -F "OOOS: syscall rejected closed handle" "$$serial_log"; \
+	grep -F "OOOS: syscall rejected unknown syscall" "$$serial_log"; \
 	echo "QEMU boot check passed: $$serial_log"
 
 run: $(ISO)

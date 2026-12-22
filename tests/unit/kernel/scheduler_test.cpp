@@ -1,0 +1,230 @@
+#include <cstdint>
+
+#include "ooos/process.h"
+#include "test_harness.h"
+
+namespace {
+
+using ooos::Privilege;
+using ooos::ProcessId;
+using ooos::ProcessInfo;
+using ooos::ProcessState;
+using ooos::ProcessStatus;
+using ooos::ProcessTable;
+using ooos::Scheduler;
+
+bool CreateUser(ProcessTable* processes, ProcessId* id) {
+  return processes->Create(processes->RootProcess(), Privilege::kUser, id) ==
+         ProcessStatus::kOk;
+}
+
+int RootAndCreate() {
+  ProcessTable processes;
+  processes.Initialize();
+  const ProcessId root = processes.RootProcess();
+  ProcessInfo info{};
+  OOOS_CHECK(root != 0);
+  OOOS_CHECK(processes.Get(root, &info));
+  OOOS_CHECK(info.parent_id == 0);
+  OOOS_CHECK(info.privilege == Privilege::kKernel);
+  OOOS_CHECK(info.state == ProcessState::kRunning);
+  OOOS_CHECK(processes.Get(root, nullptr) == false);
+  OOOS_CHECK(!processes.Get(9999, &info));
+
+  // A user parent cannot create a kernel process.
+  ProcessId user = 0;
+  OOOS_CHECK(CreateUser(&processes, &user));
+  ProcessId invalid = 0;
+  OOOS_CHECK(processes.Create(user, Privilege::kKernel, &invalid) ==
+             ProcessStatus::kPrivilegeViolation);
+  // Unknown parent and null output are rejected.
+  OOOS_CHECK(processes.Create(9999, Privilege::kUser, &invalid) ==
+             ProcessStatus::kInvalidParent);
+  OOOS_CHECK(processes.Create(root, Privilege::kUser, nullptr) ==
+             ProcessStatus::kInvalidProcess);
+  // Kernel children are allowed under the root kernel process.
+  ProcessId kernel_child = 0;
+  OOOS_CHECK(processes.Create(root, Privilege::kKernel, &kernel_child) ==
+             ProcessStatus::kOk);
+  OOOS_CHECK(processes.Get(kernel_child, &info));
+  OOOS_CHECK(info.privilege == Privilege::kKernel);
+  OOOS_CHECK(info.state == ProcessState::kRunnable);
+  OOOS_CHECK(info.address_space_root != 0);
+  OOOS_CHECK(processes.IsParent(root, user));
+  OOOS_CHECK(!processes.IsParent(user, root));
+  OOOS_CHECK(!processes.IsParent(root, 9999));
+  OOOS_CHECK(user != kernel_child);
+  return 0;
+}
+
+int TableFull() {
+  ProcessTable processes;
+  processes.Initialize();
+  ProcessId last = 0;
+  for (uint32_t index = 1; index < ProcessTable::kMaximumProcesses; ++index) {
+    OOOS_CHECK(CreateUser(&processes, &last));
+  }
+  ProcessId overflow = 0;
+  OOOS_CHECK(processes.Create(processes.RootProcess(), Privilege::kUser,
+                              &overflow) == ProcessStatus::kTableFull);
+  return 0;
+}
+
+int StateTransitions() {
+  ProcessTable processes;
+  processes.Initialize();
+  ProcessId process = 0;
+  OOOS_CHECK(CreateUser(&processes, &process));
+  // Runnable to blocked and back.
+  OOOS_CHECK(processes.SetState(process, ProcessState::kBlocked) ==
+             ProcessStatus::kOk);
+  OOOS_CHECK(processes.SetState(process, ProcessState::kRunning) ==
+             ProcessStatus::kInvalidState);
+  OOOS_CHECK(processes.SetState(process, ProcessState::kRunnable) ==
+             ProcessStatus::kOk);
+  // Runnable to running and back.
+  OOOS_CHECK(processes.SetState(process, ProcessState::kRunning) ==
+             ProcessStatus::kOk);
+  OOOS_CHECK(processes.SetState(process, ProcessState::kBlocked) ==
+             ProcessStatus::kOk);
+  OOOS_CHECK(processes.SetState(process, ProcessState::kExited) ==
+             ProcessStatus::kOk);
+  // An exited process rejects every transition.
+  OOOS_CHECK(processes.SetState(process, ProcessState::kRunnable) ==
+             ProcessStatus::kInvalidState);
+  OOOS_CHECK(processes.SetState(process, ProcessState::kExited) ==
+             ProcessStatus::kInvalidState);
+  OOOS_CHECK(processes.SetState(9999, ProcessState::kRunnable) ==
+             ProcessStatus::kInvalidProcess);
+  return 0;
+}
+
+int UserContext() {
+  ProcessTable processes;
+  processes.Initialize();
+  ProcessId process = 0;
+  OOOS_CHECK(CreateUser(&processes, &process));
+  ProcessInfo::UserContext context{};
+  OOOS_CHECK(!processes.GetUserContext(process, &context));
+  OOOS_CHECK(!processes.GetUserContext(process, nullptr));
+  ProcessInfo::UserContext value{};
+  value.rip = 0x8000000000ULL;
+  value.cs = 0x23;
+  value.rflags = 0x202;
+  value.rsp = 0x8000002000ULL;
+  value.ss = 0x2B;
+  value.registers[14] = 0x42;
+  value.valid = true;
+  OOOS_CHECK(processes.SetUserContext(process, value) == ProcessStatus::kOk);
+  OOOS_CHECK(processes.GetUserContext(process, &context));
+  OOOS_CHECK(context.rip == value.rip && context.rsp == value.rsp &&
+             context.cs == value.cs && context.valid);
+  OOOS_CHECK(context.registers[14] == 0x42);
+  OOOS_CHECK(processes.SetUserContext(9999, value) ==
+             ProcessStatus::kInvalidProcess);
+  return 0;
+}
+
+int RoundRobin() {
+  ProcessTable processes;
+  processes.Initialize();
+  Scheduler scheduler;
+  scheduler.Initialize(&processes);
+  ProcessId first = 0;
+  ProcessId second = 0;
+  OOOS_CHECK(CreateUser(&processes, &first));
+  OOOS_CHECK(CreateUser(&processes, &second));
+  OOOS_CHECK(scheduler.Enqueue(first) == ProcessStatus::kOk);
+  OOOS_CHECK(scheduler.Enqueue(second) == ProcessStatus::kOk);
+  // Enqueue is idempotent.
+  OOOS_CHECK(scheduler.Enqueue(first) == ProcessStatus::kOk);
+
+  OOOS_CHECK(scheduler.ScheduleNext() == first);
+  OOOS_CHECK(scheduler.CurrentProcess() == first);
+  ProcessInfo info{};
+  OOOS_CHECK(processes.Get(first, &info));
+  OOOS_CHECK(info.state == ProcessState::kRunning);
+
+  // The running process is skipped until it becomes runnable again.
+  OOOS_CHECK(scheduler.ScheduleNext() == second);
+  OOOS_CHECK(processes.SetState(first, ProcessState::kRunnable) ==
+             ProcessStatus::kOk);
+  OOOS_CHECK(scheduler.ScheduleNext() == first);
+  return 0;
+}
+
+int BlockWakeAndExit() {
+  ProcessTable processes;
+  processes.Initialize();
+  Scheduler scheduler;
+  scheduler.Initialize(&processes);
+  ProcessId first = 0;
+  ProcessId second = 0;
+  OOOS_CHECK(CreateUser(&processes, &first));
+  OOOS_CHECK(CreateUser(&processes, &second));
+  OOOS_CHECK(scheduler.Enqueue(first) == ProcessStatus::kOk);
+  OOOS_CHECK(scheduler.Enqueue(second) == ProcessStatus::kOk);
+  OOOS_CHECK(scheduler.ScheduleNext() == first);
+
+  // Block removes the running process from the queue.
+  OOOS_CHECK(scheduler.Block(first) == ProcessStatus::kOk);
+  ProcessInfo info{};
+  OOOS_CHECK(processes.Get(first, &info));
+  OOOS_CHECK(info.state == ProcessState::kBlocked);
+  OOOS_CHECK(scheduler.Enqueue(first) == ProcessStatus::kInvalidState);
+  OOOS_CHECK(scheduler.ScheduleNext() == second);
+
+  // Wake reinserts the blocked process as runnable.
+  OOOS_CHECK(scheduler.Wake(first) == ProcessStatus::kOk);
+  OOOS_CHECK(processes.Get(first, &info));
+  OOOS_CHECK(info.state == ProcessState::kRunnable);
+  OOOS_CHECK(scheduler.Wake(first) == ProcessStatus::kInvalidState);
+  OOOS_CHECK(scheduler.Wake(9999) == ProcessStatus::kInvalidProcess);
+
+  // Exit removes the process from the queue and sets it exited.
+  OOOS_CHECK(scheduler.Exit(second) == ProcessStatus::kOk);
+  OOOS_CHECK(processes.Get(second, &info));
+  OOOS_CHECK(info.state == ProcessState::kExited);
+  OOOS_CHECK(scheduler.Enqueue(second) == ProcessStatus::kInvalidState);
+  OOOS_CHECK(scheduler.Exit(second) == ProcessStatus::kInvalidState);
+  OOOS_CHECK(scheduler.Block(second) == ProcessStatus::kInvalidState);
+
+  // Only the woken, runnable process remains schedulable.
+  OOOS_CHECK(scheduler.ScheduleNext() == first);
+  return 0;
+}
+
+int Destroy() {
+  ProcessTable processes;
+  processes.Initialize();
+  ProcessId process = 0;
+  OOOS_CHECK(CreateUser(&processes, &process));
+  // A live process cannot be destroyed.
+  OOOS_CHECK(processes.Destroy(process) == ProcessStatus::kInvalidState);
+  // The root process cannot be destroyed.
+  OOOS_CHECK(processes.Destroy(processes.RootProcess()) ==
+             ProcessStatus::kPrivilegeViolation);
+  OOOS_CHECK(processes.SetState(process, ProcessState::kExited) ==
+             ProcessStatus::kOk);
+  OOOS_CHECK(processes.Destroy(process) == ProcessStatus::kOk);
+  ProcessInfo info{};
+  OOOS_CHECK(!processes.Get(process, &info));
+  OOOS_CHECK(processes.Destroy(process) == ProcessStatus::kInvalidProcess);
+  OOOS_CHECK(processes.Destroy(9999) == ProcessStatus::kInvalidProcess);
+  return 0;
+}
+
+}  // namespace
+
+int main() {
+  const TestCase tests[] = {
+      {"scheduler.root_and_create", RootAndCreate},
+      {"scheduler.table_full", TableFull},
+      {"scheduler.state_transitions", StateTransitions},
+      {"scheduler.user_context", UserContext},
+      {"scheduler.round_robin", RoundRobin},
+      {"scheduler.block_wake_and_exit", BlockWakeAndExit},
+      {"scheduler.destroy", Destroy},
+  };
+  return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
+}

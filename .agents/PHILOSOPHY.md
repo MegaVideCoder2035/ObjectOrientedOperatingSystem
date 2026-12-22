@@ -1,0 +1,94 @@
+# Object Oriented Operating System - OOOS
+
+1. The operating system kernal and userspace is to be written in C++20. 
+   Google Code Style is to be used as the default code style https://google.github.io/styleguide/cppguide.html
+   Everything is to be covered by automatic unit and integration tests as much as possible.
+   In particular, COM1 logging is to be used as the standard means of debugging.
+
+2. Every entity - process, file, device et cetera - is to be considered an object with fields,
+   which can be public and private, and can exchange messages with other objects.
+   That is, object are to be understood in Erlang or Smalltalk fashion.
+
+3. Messages are strings of bytes.
+
+4. Receiving a message or having your message received constitute an event. Processes can poll for events without locking,
+   or wait on them and sleep until something happens.
+
+5. Number of distinct systemcalls is minimized. The message systemcalls are sending, receiving, polling, and waiting. Yield, close, exit, and similar primitive operations are also allowed as separate systemcalls. Prefer a new message protocol over a new systemcall. Add a systemcall only to send or manage messages.
+
+Example: to create a file inside folder process sends special message to the folder,
+first indicating the ID of request kind, then length of the folder name, then the name.
+After that the process waits for reponse and reads it. If sucessful, it contains only one zero byte.
+If not, it contains 0xFF and then the error message length, then the error message.
+
+6. Some processes have userspace access level, and others have kernel space access level.
+   Among those with kernel space access are drivers. Each driver is more or less a separate programm
+   that is responsible for a device or a class of devices. They communicate through messages with the kernel
+   and with the userspace programs if necessary. Thus, exokernel architecture is enforced.
+
+Example: for each filesystem kind there's a driver process that knows how to parse this filesystem.
+When, a userspace sends request for mounting a new drive (the request is sent to a folder where mount is to take place,
+thus there's a VFS tree which allows to mount many real file systems), the request is translated into queries to the specific FS driver.
+
+Example: When an userspace applications sends a request to open a window to the window manager process,
+the window manager translates it into queries to the VGA driver process.
+
+   Exokernel separation is a requirement: device drivers and kernel services
+   that are not part of the small kernel mechanism are separate kernel modules,
+   never compiled into the kernel implementation. Modules live in `module/`,
+   are built as ELF or PE executables, and are loaded by the kernel from a
+   filesystem. Essential modules are stored in EROFS; optional modules may be
+   stored on another mounted filesystem.
+
+7. All mounted drives are to be organized into a VFS.
+
+   EROFS (Essential Read-Only Filesystem) is an OOOS boot subsystem and the
+   first filesystem mounted in the VFS. It contains essential boot modules and
+   their dependencies. The kernel mounts EROFS before starting other services
+   or mounting other filesystems; other filesystems are then mounted through
+   the VFS.
+
+8. From the point of view of its fields an object is JSON-like dictionary (binary encoded).
+   That is, either an integer, or string, or a list of objects, or a hash-map (with string) keys of objects.
+
+9. Public fields of an object are visible to every process.
+   Private fields are visible to the object itself, if it is a process, and to kernel access level object processes.
+
+10. Objects have parents except for the main kernel thread which is the root of object hierarchy tree.
+
+11. Fields can be changed by the object itself, if the object is a process, and by every process and is a parent of the object.
+    That is unless the field has been marked as immutable.
+
+Example: file contents and size are mutable fields, driver's type - an immutable one.
+
+12. If a process has kernel access level, then its parent has it too.
+
+13. In higher level applications and utilities, JSON-like binary format is used in messaging on top of simply sending raw bytes.
+
+14. Sending messages channels are to be buffered sufficiently well as to allows to swift exchange.
+
+15. Basic synchronizations primitives as objects should be accessible to allow for coordination between processes.
+
+16. Native filesystem format which treats files as JSON-like binary dicts is to be used as main filesystem.
+    Yet compatibility with other filesystem is also to be achieved through putting whole file content in single field.
+
+17. Access permission system is to store permissions in fields of files as objects.
+
+18. There is to be modular window system based on message exchange and events.
+    Instead of desktop or desktops tiling is to be used.
+
+19. ELF is to be used as main executable format, PE (EXE) - as secondary.
+
+20. Moderate POSIX compatibily is desirable, but not stricly necessary.
+    It is to be implemented as a C/C++ wrapper on top of the native API.
+
+21. Some WinAPI compatibily is desirable, but not strictly necessary.
+
+22. Kernel modules and device drivers belong under `module/`. Userspace
+    application source belongs under `userspace/`. Modules and applications
+    use the executable formats and loading rules defined by the architecture.
+
+23. The future tiling window manager supports terminal-emulator and graphical
+    windows. Creating a terminal window starts a shell in that window.
+
+

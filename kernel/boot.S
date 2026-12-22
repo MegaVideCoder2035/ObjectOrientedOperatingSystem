@@ -264,17 +264,39 @@ timer_interrupt_stub:
     iretq
 
 .global EnterUserMode
+# Arguments: rdi = address space root, rsi = entry, rdx = stack, rcx = initial rdi.
 EnterUserMode:
-    movq %rdi, %cr3
+    movq %rdi, %rax
+    movq %rsi, %r8
+    movq %rdx, %r9
+    movq %rcx, %rsi
+    movq %rax, %cr3
     movw $0x2B, %ax
     movw %ax, %ds
     movw %ax, %es
     pushq $0x2B
-    pushq %rdx
+    pushq %r9
     pushfq
     orq $0x200, (%rsp)
     pushq $0x23
-    pushq %rsi
+    pushq %r8
+    # The launch contract starts every general register at zero except rdi,
+    # which points to the startup info block.
+    movq %rsi, %rdi
+    xorq %rax, %rax
+    xorq %rbx, %rbx
+    xorq %rcx, %rcx
+    xorq %rdx, %rdx
+    xorq %rsi, %rsi
+    xorq %rbp, %rbp
+    xorq %r8, %r8
+    xorq %r9, %r9
+    xorq %r10, %r10
+    xorq %r11, %r11
+    xorq %r12, %r12
+    xorq %r13, %r13
+    xorq %r14, %r14
+    xorq %r15, %r15
     iretq
 
 .section .rodata

@@ -44,19 +44,21 @@ FolderProtocolStatus FolderService::Dispatch(EndpointTable* endpoints,
   if (endpoints == nullptr || filesystem_ == nullptr) {
     return FolderProtocolStatus::kInvalidRequest;
   }
-  Message message{};
-  if (endpoints->Receive(service_endpoint, owner, &message) !=
-      MessageStatus::kOk) {
+  uint8_t request_wire[kMaximumFolderMessageSize]{};
+  uint32_t request_length = 0;
+  if (endpoints->Receive(service_endpoint, owner, request_wire,
+                         sizeof(request_wire), &request_length,
+                         nullptr) != MessageStatus::kOk) {
     return FolderProtocolStatus::kInvalidRequest;
   }
   uint8_t reply_wire[kMaximumFolderMessageSize]{};
   uint32_t reply_length = 0;
   const FolderProtocolStatus status =
-      Handle(message.bytes, message.length, reply_wire, sizeof(reply_wire),
+      Handle(request_wire, request_length, reply_wire, sizeof(reply_wire),
              &reply_length);
   if (status != FolderProtocolStatus::kOk) return status;
   FolderRequestMessage request{};
-  if (DecodeFolderRequest(message.bytes, message.length, &request) !=
+  if (DecodeFolderRequest(request_wire, request_length, &request) !=
       FolderProtocolStatus::kOk) {
     return FolderProtocolStatus::kInvalidRequest;
   }

@@ -44,8 +44,11 @@ ServiceStatus BootServiceManager::Start(ObjectId owner, EndpointTable* endpoints
   if (endpoints == nullptr) return ServiceStatus::kInvalidMount;
   EndpointId folder_endpoint = 0;
   EndpointId filesystem_endpoint = 0;
-  if (endpoints->Create(owner, &folder_endpoint) != MessageStatus::kOk ||
-      endpoints->Create(owner, &filesystem_endpoint) != MessageStatus::kOk) {
+  // Boot service endpoints are public to userspace so clients can open send
+  // handles for them.
+  if (endpoints->Create(owner, true, &folder_endpoint) != MessageStatus::kOk ||
+      endpoints->Create(owner, true, &filesystem_endpoint) !=
+          MessageStatus::kOk) {
     return ServiceStatus::kTableFull;
   }
   return Start(owner, folder_endpoint, filesystem_endpoint);

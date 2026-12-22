@@ -1,0 +1,55 @@
+#ifndef OOOS_KERNEL_SYSCALL_HANDLER_H_
+#define OOOS_KERNEL_SYSCALL_HANDLER_H_
+
+#include <stdint.h>
+
+#include "ooos/handle.h"
+#include "ooos/message.h"
+#include "ooos/native_messages.h"
+#include "ooos/object.h"
+#include "ooos/process.h"
+#include "ooos/syscall.h"
+
+namespace ooos {
+
+// Checks that a user range is mapped and user-accessible. The kernel adapter
+// uses UserRangeMapped. Host tests supply their own check.
+struct UserRangeCheck {
+  void* context;
+  bool (*mapped)(void* context, ObjectId process, uint64_t address,
+                 uint64_t length);
+};
+
+// Result of one native message syscall. The kernel applies the wakes, then
+// blocks the caller when `blocked` is true. `status` is the value for rax.
+struct SyscallOutcome {
+  MessageStatus status;
+  bool blocked;
+  WakeList wakes;
+};
+
+// Handles native message syscalls 2-6, 8, and 9. `Yield` (1) and `Exit` (7)
+// are control flow and stay in the kernel. All user buffers are checked with
+// the range callback before the kernel reads or writes them. See
+// docs/protocols/native_message_abi.md.
+class SyscallHandler {
+ public:
+  SyscallHandler() = default;
+  void Initialize(ProcessTable* processes, NativeMessages* messages,
+                  const UserRangeCheck& range_check);
+
+  // `registers` is the saved user frame in stub order: rax at index 14, rdi
+  // at index 8, rsi at index 9, rdx at index 12, r10 at index 5.
+  SyscallOutcome Dispatch(ObjectId caller, const uint64_t* registers);
+
+ private:
+  bool Mapped(ObjectId process, uint64_t address, uint64_t length) const;
+
+  ProcessTable* processes_ = nullptr;
+  NativeMessages* messages_ = nullptr;
+  UserRangeCheck range_check_{nullptr, nullptr};
+};
+
+}  // namespace ooos
+
+#endif  // OOOS_KERNEL_SYSCALL_HANDLER_H_

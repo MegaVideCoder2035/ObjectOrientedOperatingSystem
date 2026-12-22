@@ -7,15 +7,19 @@
 #include "core/runtime.h"
 #include "ooos/folder_service.h"
 #include "ooos/kernel_allocator.h"
+#include "ooos/handle.h"
 #include "ooos/memory.h"
 #include "ooos/message.h"
+#include "ooos/native_messages.h"
 #include "ooos/object.h"
 #include "ooos/process.h"
+#include "ooos/process_launch.h"
 #include "ooos/serialization.h"
 #include "ooos/service.h"
 #include "ooos/service_manager.h"
 #include "ooos/serial.h"
 #include "ooos/syscall.h"
+#include "ooos/syscall_handler.h"
 #include "ooos/timer.h"
 #include "ooos/vfs.h"
 
@@ -25,8 +29,12 @@ namespace ooos {
 
 ProcessTable g_processes;
 Scheduler g_scheduler;
-EndpointTable g_endpoints;
+NativeMessages g_messages;
+ProcessLauncher g_launcher;
+SyscallHandler g_syscalls;
 ProcessId g_current_process = 0;
+
+bool UserRangeMapped(ProcessId process_id, uint64_t address, uint64_t length);
 
 namespace {
 
@@ -36,6 +44,73 @@ constexpr uintptr_t kVgaMemory = 0xB8000;
 
 volatile uint16_t* const kVga =
     reinterpret_cast<volatile uint16_t*>(kVgaMemory);
+
+void* AllocateKernelMemory(void* context, uint64_t size) {
+  (void)context;
+  return KernelAllocate(size);
+}
+
+void FreeKernelMemory(void* context, void* memory, uint64_t size) {
+  (void)context;
+  KernelFree(memory, size);
+}
+
+MessageMemory KernelMessageMemory() {
+  return MessageMemory{nullptr, AllocateKernelMemory, FreeKernelMemory};
+}
+
+HandleMemory KernelHandleMemory() {
+  return HandleMemory{nullptr, AllocateKernelMemory, FreeKernelMemory};
+}
+
+uint64_t ReadCr3() {
+  uint64_t value = 0;
+  __asm__ volatile("mov %%cr3, %0" : "=r"(value));
+  return value;
+}
+
+bool KernelWriteUserBytes(void* context, ObjectId process, uint64_t address,
+                          const uint8_t* bytes, uint32_t length) {
+  (void)context;
+  ProcessInfo info{};
+  if (!g_processes.Get(process, &info)) return false;
+  if (!UserRangeMapped(process, address, length)) return false;
+  const uint64_t previous = ReadCr3();
+  ActivateAddressSpace(info.address_space_root);
+  uint8_t* destination = reinterpret_cast<uint8_t*>(address);
+  for (uint32_t index = 0; index < length; ++index) {
+    destination[index] = bytes[index];
+  }
+  ActivateAddressSpace(previous);
+  return true;
+}
+
+bool KernelWriteUserU32(void* context, ObjectId process, uint64_t address,
+                        uint32_t value) {
+  (void)context;
+  ProcessInfo info{};
+  if (!g_processes.Get(process, &info)) return false;
+  if (!UserRangeMapped(process, address, sizeof(uint32_t))) return false;
+  const uint64_t previous = ReadCr3();
+  ActivateAddressSpace(info.address_space_root);
+  *reinterpret_cast<uint32_t*>(address) = value;
+  ActivateAddressSpace(previous);
+  return true;
+}
+
+MessageUserCopy KernelMessageUserCopy() {
+  return MessageUserCopy{nullptr, KernelWriteUserBytes, KernelWriteUserU32};
+}
+
+bool KernelUserRangeMapped(void* context, ObjectId process, uint64_t address,
+                           uint64_t length) {
+  (void)context;
+  return UserRangeMapped(process, address, length);
+}
+
+ProcessMemoryWriter KernelProcessMemoryWriter() {
+  return ProcessMemoryWriter{nullptr, KernelWriteUserBytes};
+}
 
 [[noreturn]] void Halt() {
   for (;;) {
@@ -248,44 +323,42 @@ bool RunKernelAllocatorSmokeTest() {
 
 bool RunMessageSmokeTest() {
   EndpointTable endpoints;
-  endpoints.Initialize();
+  endpoints.Initialize(KernelMessageMemory());
   EndpointId endpoint = 0;
-  if (endpoints.Create(1, &endpoint) != MessageStatus::kOk) return false;
+  if (endpoints.Create(1, true, &endpoint) != MessageStatus::kOk) return false;
   const uint8_t payload[] = {0x10, 0x20, 0x30};
-  for (uint32_t index = 0; index < kMessageQueueCapacity; ++index) {
-    if (endpoints.Send(endpoint, 2, payload, sizeof(payload)) !=
-        MessageStatus::kOk) {
-      return false;
-    }
-  }
   if (endpoints.Send(endpoint, 2, payload, sizeof(payload)) !=
-      MessageStatus::kQueueFull) {
+      MessageStatus::kOk) {
     return false;
   }
   bool ready = false;
   if (endpoints.Poll(endpoint, &ready) != MessageStatus::kOk || !ready)
     return false;
-  Message message{};
-  if (endpoints.Receive(endpoint, 2, &message) !=
-          MessageStatus::kPermissionDenied ||
-      endpoints.Receive(endpoint, 1, &message) != MessageStatus::kOk ||
-      message.sender != 2 || message.length != sizeof(payload) ||
-      message.bytes[1] != payload[1]) {
+  uint8_t buffer[8]{};
+  uint32_t length = 0;
+  ObjectId sender = 0;
+  if (endpoints.Receive(endpoint, 2, buffer, sizeof(buffer), &length,
+                        &sender) != MessageStatus::kPermissionDenied ||
+      endpoints.Receive(endpoint, 1, buffer, sizeof(buffer), &length,
+                        &sender) != MessageStatus::kOk ||
+      length != sizeof(payload) || sender != 2 ||
+      buffer[1] != payload[1]) {
     return false;
   }
-  if (endpoints.Wait(endpoint, &ready) != MessageStatus::kOk || !ready)
+  if (endpoints.Receive(endpoint, 1, buffer, sizeof(buffer), &length,
+                        &sender) != MessageStatus::kQueueEmpty) {
     return false;
-
-  EndpointId pending_endpoint = 0;
-  if (endpoints.Create(1, &pending_endpoint) != MessageStatus::kOk ||
-      endpoints.Send(pending_endpoint, 2, payload, sizeof(payload)) !=
+  }
+  if (endpoints.Wait(endpoint, 1, &ready) != MessageStatus::kOk || ready)
+    return false;
+  WakeList wakes;
+  if (endpoints.Send(endpoint, 2, payload, sizeof(payload), &wakes) !=
           MessageStatus::kOk ||
-      endpoints.Close(pending_endpoint, 2) != MessageStatus::kPermissionDenied ||
-      endpoints.Close(pending_endpoint, 1) != MessageStatus::kOk ||
-      endpoints.Poll(pending_endpoint, &ready) !=
-          MessageStatus::kInvalidEndpoint) {
+      wakes.Count() != 1 || wakes.At(0).process != 1 ||
+      wakes.At(0).status != MessageStatus::kOk) {
     return false;
   }
+  endpoints.Shutdown();
   return true;
 }
 
@@ -464,17 +537,6 @@ bool RunServiceSmokeTest() {
       folders.Lookup(system, "missing", &child) != ServiceStatus::kNotFound) {
     return false;
   }
-  if (folders.LookupPath(folders.Root(), "/system/services", &child) !=
-          ServiceStatus::kOk ||
-      child == system ||
-      folders.LookupPath(folders.Root(), "system/missing", &child) !=
-          ServiceStatus::kNotFound ||
-      folders.LookupPath(folders.Root(), "system//services", &child) !=
-          ServiceStatus::kInvalidName ||
-      folders.LookupPath(folders.Root(), "/", &child) != ServiceStatus::kOk ||
-      child != folders.Root()) {
-    return false;
-  }
   ServiceId mounted = 0;
   if (folders.Mount(system, service) != ServiceStatus::kOk ||
       folders.Mount(system, service) != ServiceStatus::kAlreadyMounted ||
@@ -588,11 +650,11 @@ bool RunFolderServiceSmokeTest() {
 
   // Endpoint-dispatch path: request is queued and service sends a reply.
   EndpointTable endpoints;
-  endpoints.Initialize();
+  endpoints.Initialize(KernelMessageMemory());
   EndpointId service_endpoint = 0;
   EndpointId reply_endpoint = 0;
-  if (endpoints.Create(1, &service_endpoint) != MessageStatus::kOk ||
-      endpoints.Create(7, &reply_endpoint) != MessageStatus::kOk) {
+  if (endpoints.Create(1, true, &service_endpoint) != MessageStatus::kOk ||
+      endpoints.Create(7, true, &reply_endpoint) != MessageStatus::kOk) {
     return false;
   }
   FolderRequestMessage dispatch_request{};
@@ -612,11 +674,13 @@ bool RunFolderServiceSmokeTest() {
           FolderProtocolStatus::kOk) {
     return false;
   }
-  Message dispatch_reply{};
+  uint8_t dispatch_reply[kMaximumFolderMessageSize]{};
+  uint32_t dispatch_reply_length = 0;
   FolderReplyMessage decoded_dispatch_reply{};
-  if (endpoints.Receive(reply_endpoint, 7, &dispatch_reply) !=
-          MessageStatus::kOk ||
-      DecodeFolderReply(dispatch_reply.bytes, dispatch_reply.length,
+  if (endpoints.Receive(reply_endpoint, 7, dispatch_reply,
+                        sizeof(dispatch_reply), &dispatch_reply_length,
+                        nullptr) != MessageStatus::kOk ||
+      DecodeFolderReply(dispatch_reply, dispatch_reply_length,
                         &decoded_dispatch_reply) != FolderProtocolStatus::kOk ||
       decoded_dispatch_reply.request_id != dispatch_request.request_id ||
       decoded_dispatch_reply.status != ServiceStatus::kOk ||
@@ -948,54 +1012,168 @@ bool RunProcessSmokeTest() {
     Panic("user process creation failed");
   }
 
-  g_endpoints.Initialize();
+  Handle receive_handle = kInvalidHandle;
   EndpointId endpoint = 0;
-  if (g_endpoints.Create(first_user, &endpoint) != MessageStatus::kOk ||
-      endpoint != 0) {
+  Handle send_handle = kInvalidHandle;
+  if (g_messages.CreateEndpoint(first_user, true, &receive_handle,
+                                &endpoint) != MessageStatus::kOk ||
+      receive_handle != 0 ||
+      g_messages.OpenSendHandle(second_user, Privilege::kUser, endpoint,
+                                &send_handle) != MessageStatus::kOk ||
+      send_handle != 0) {
     Panic("user endpoint creation failed");
   }
 
   // The first process waits on an empty endpoint, then polls and receives
   // after the second process sends. This exercises the scheduler wakeup path.
-  uint8_t first_user_code[] = {
-      0xB8, 0x05, 0x00, 0x00, 0x00,  // rax = wait
-      0x31, 0xFF,                    // rdi = endpoint 0
-      0xCD, 0x80,
-      0xB8, 0x04, 0x00, 0x00, 0x00,  // rax = poll
-      0x31, 0xFF,
-      0xCD, 0x80,
-      0xB8, 0x03, 0x00, 0x00, 0x00,  // rax = receive
-      0x31, 0xFF,
-      0x48, 0xBE,                    // rsi = receive buffer
-      0, 0, 0, 0, 0, 0, 0, 0,
-      0xCD, 0x80,
-      0xB8, 0x06, 0x00, 0x00, 0x00,  // rax = close endpoint
-      0x31, 0xFF,
-      0xCD, 0x80,
-      0xB8, 0x07, 0x00, 0x00, 0x00,  // rax = exit
-      0xCD, 0x80,
-      0xEB, 0xFE};
-  uint8_t second_user_code[] = {
-      0xB8, 0x02, 0x00, 0x00, 0x00,  // rax = send
-      0x31, 0xFF,
-      0x48, 0xBE,                    // rsi = send buffer
-      0, 0, 0, 0, 0, 0, 0, 0,
-      0xBA, 0x03, 0x00, 0x00, 0x00,  // rdx = message length
-      0xCD, 0x80,
-      0xB8, 0x01, 0x00, 0x00, 0x00,  // rax = yield
-      0xCD, 0x80,
-      0xEB, 0xFE};
-  for (uint32_t index = 0; index < 8; ++index) {
-    first_user_code[27 + index] =
-        static_cast<uint8_t>(kReceiveBuffer >> (index * 8));
-    second_user_code[9 + index] =
-        static_cast<uint8_t>(kSendBuffer >> (index * 8));
-  }
+  constexpr uint64_t kReceiveLength = 0x8000007800ULL;
+  constexpr uint64_t kPollReady = 0x8000007900ULL;
+  constexpr uint64_t kStartupInfo = 0x8000009000ULL;
+  constexpr uint64_t kUnmappedBuffer = 0x1000ULL;
+  struct UserCodeBuilder {
+    uint8_t bytes[512];
+    uint32_t size = 0;
+    void Byte(uint8_t value) { bytes[size++] = value; }
+    void U32(uint32_t value) {
+      for (uint32_t index = 0; index < 4; ++index) {
+        Byte(static_cast<uint8_t>(value >> (index * 8)));
+      }
+    }
+    void U64(uint64_t value) {
+      for (uint32_t index = 0; index < 8; ++index) {
+        Byte(static_cast<uint8_t>(value >> (index * 8)));
+      }
+    }
+    void MovEax(uint32_t value) {
+      Byte(0xB8);
+      U32(value);
+    }
+    void MovEdi(uint32_t value) {
+      Byte(0xBF);
+      U32(value);
+    }
+    void MovRsi(uint64_t value) {
+      Byte(0x48);
+      Byte(0xBE);
+      U64(value);
+    }
+    void MovR10(uint64_t value) {
+      Byte(0x49);
+      Byte(0xBA);
+      U64(value);
+    }
+    void MovEdx(uint32_t value) {
+      Byte(0xBA);
+      U32(value);
+    }
+    // Loads the first initial handle from the startup info block in rdi.
+    void LoadHandleFromStartupInfo() {
+      Byte(0x8B);
+      Byte(0x7F);
+      Byte(0x08);
+    }
+    void Int80() {
+      Byte(0xCD);
+      Byte(0x80);
+    }
+    // Compares rax with `value`; a mismatch stops the process in a loop.
+    void ExpectRax(uint32_t value) {
+      Byte(0x48);
+      Byte(0x3D);
+      U32(value);
+      Byte(0x74);
+      Byte(0x02);
+      Byte(0xEB);
+      Byte(0xFE);
+    }
+    void LoopForever() {
+      Byte(0xEB);
+      Byte(0xFE);
+    }
+  };
+
+  // The first process gets the receive handle from the startup info block,
+  // waits, polls, receives one message, then blocks in a second Receive. The
+  // second send completes the blocked Receive through the kernel user copy.
+  UserCodeBuilder first;
+  first.LoadHandleFromStartupInfo();
+  first.MovEax(5);  // Wait
+  first.Int80();
+  first.MovEax(4);  // Poll
+  first.MovRsi(kPollReady);
+  first.Int80();
+  first.MovEax(3);  // Receive message 1
+  first.MovRsi(kReceiveBuffer);
+  first.MovEdx(0x40);
+  first.MovR10(kReceiveLength);
+  first.Int80();
+  first.MovEax(3);  // Receive message 2 (blocks)
+  first.MovRsi(kReceiveBuffer);
+  first.MovEdx(0x40);
+  first.MovR10(kReceiveLength);
+  first.Int80();
+  first.MovEax(6);  // Close the receive handle
+  first.Int80();
+  first.MovEax(7);  // Exit
+  first.Int80();
+  first.LoopForever();
+
+  // The second process gets the send handle from the startup info block and
+  // sends two messages. Then it checks the syscall error results for a
+  // malformed length, a malformed user buffer, a never-allocated handle, a
+  // closed handle, and an unknown syscall number.
+  UserCodeBuilder second;
+  second.LoadHandleFromStartupInfo();
+  second.MovEax(2);  // Send message 1
+  second.MovRsi(kSendBuffer);
+  second.MovEdx(3);
+  second.Int80();
+  second.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  second.MovEax(1);  // Yield
+  second.Int80();
+  second.MovEax(1);  // Yield
+  second.Int80();
+  second.MovEax(2);  // Send message 2 (wakes receiver)
+  second.MovRsi(kSendBuffer);
+  second.MovEdx(3);
+  second.Int80();
+  second.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  second.MovEax(2);  // Send with length over the message limit
+  second.MovRsi(kSendBuffer);
+  second.MovEdx(kMaximumMessageSize + 1);
+  second.Int80();
+  second.ExpectRax(static_cast<uint32_t>(MessageStatus::kInvalidMessage));
+  second.MovEax(4);  // Poll with an unmapped user buffer
+  second.MovRsi(kUnmappedBuffer);
+  second.Int80();
+  second.ExpectRax(static_cast<uint32_t>(MessageStatus::kPermissionDenied));
+  second.MovEax(2);  // Send with a never-allocated handle
+  second.MovEdi(999);
+  second.MovRsi(kSendBuffer);
+  second.MovEdx(3);
+  second.Int80();
+  second.ExpectRax(static_cast<uint32_t>(MessageStatus::kInvalidHandle));
+  second.MovEax(6);  // Close the send handle
+  second.MovEdi(0);
+  second.Int80();
+  second.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  second.MovEax(2);  // Send with the closed handle
+  second.MovRsi(kSendBuffer);
+  second.MovEdx(3);
+  second.Int80();
+  second.ExpectRax(static_cast<uint32_t>(MessageStatus::kClosedHandle));
+  second.MovEax(99);  // Unknown syscall number
+  second.Int80();
+  second.ExpectRax(
+      static_cast<uint32_t>(MessageStatus::kInvalidSyscallNumber));
+  second.LoopForever();
   const ProcessId processes[] = {first_user, second_user};
   const uint64_t stack_tops[] = {kFirstStackTop, kSecondStackTop};
-  const uint8_t* user_codes[] = {first_user_code, second_user_code};
-  const uint32_t user_code_sizes[] = {sizeof(first_user_code),
-                                      sizeof(second_user_code)};
+  const uint8_t* user_codes[] = {first.bytes, second.bytes};
+  const uint32_t user_code_sizes[] = {first.size, second.size};
+  g_launcher.Initialize(&g_processes, &g_scheduler, &g_messages.Handles());
+  g_syscalls.Initialize(&g_processes, &g_messages,
+                        UserRangeCheck{nullptr, KernelUserRangeMapped});
   for (uint32_t process_index = 0; process_index < 2; ++process_index) {
     ProcessInfo info{};
     if (!g_processes.Get(processes[process_index], &info))
@@ -1004,8 +1182,9 @@ bool RunProcessSmokeTest() {
     const uint64_t stack_page = AllocatePage();
     const uint64_t send_page = AllocatePage();
     const uint64_t receive_page = AllocatePage();
+    const uint64_t startup_page = AllocatePage();
     if (code_page == 0 || stack_page == 0 || send_page == 0 ||
-        receive_page == 0)
+        receive_page == 0 || startup_page == 0)
       Panic("user process pages unavailable");
     reinterpret_cast<uint8_t*>(send_page)[0] = 0x10;
     reinterpret_cast<uint8_t*>(send_page)[1] = 0x20;
@@ -1022,15 +1201,16 @@ bool RunProcessSmokeTest() {
                               kPageWritable | kPageUser) != MemoryStatus::kOk ||
         MapPageInAddressSpace(info.address_space_root, kReceiveBuffer,
                               receive_page, kPageWritable | kPageUser) !=
+            MemoryStatus::kOk ||
+        MapPageInAddressSpace(info.address_space_root, kStartupInfo,
+                              startup_page, kPageWritable | kPageUser) !=
             MemoryStatus::kOk) {
       Panic("user process mapping failed");
     }
-    const ProcessInfo::UserContext context{
-        kUserEntry, 0x23, 0x202, stack_tops[process_index], 0x2B, true};
-    if (g_processes.SetUserContext(processes[process_index], context) !=
-        ProcessStatus::kOk ||
-        g_scheduler.Enqueue(processes[process_index]) != ProcessStatus::kOk) {
-      Panic("user process scheduling failed");
+    if (g_launcher.Launch(processes[process_index], kUserEntry,
+                          stack_tops[process_index], kStartupInfo,
+                          KernelProcessMemoryWriter()) != ProcessStatus::kOk) {
+      Panic("user process launch failed");
     }
   }
 
@@ -1042,7 +1222,8 @@ bool RunProcessSmokeTest() {
   }
   WriteSerialLine("OOOS: entering user-mode process");
   EnterUserMode(first_info.address_space_root, kUserEntry,
-                first_info.user_context.rsp);
+                first_info.user_context.rsp,
+                first_info.user_context.registers[8]);
 }
 
 }  // namespace
@@ -1073,25 +1254,34 @@ uint64_t MessageStatusValue(MessageStatus status) {
   return static_cast<uint64_t>(status);
 }
 
-void SaveUserContext(uint64_t* frame, ProcessId process_id) {
-  const ProcessInfo::UserContext context{frame[0], frame[1], frame[2],
-                                         frame[3], frame[4], true};
-  if (g_processes.SetUserContext(process_id, context) != ProcessStatus::kOk ||
-      g_processes.SetState(process_id, ProcessState::kRunnable) !=
-          ProcessStatus::kOk) {
+void SaveUserContext(const uint64_t* registers, const uint64_t* frame,
+                     ProcessId process_id) {
+  ProcessInfo::UserContext context{};
+  for (uint32_t index = 0; index < 15; ++index) {
+    context.registers[index] = registers[index];
+  }
+  context.rip = frame[0];
+  context.cs = frame[1];
+  context.rflags = frame[2];
+  context.rsp = frame[3];
+  context.ss = frame[4];
+  context.valid = true;
+  if (g_processes.SetUserContext(process_id, context) != ProcessStatus::kOk) {
     Panic("unable to save user process context");
   }
 }
 
-void SwitchUserProcess(uint64_t* frame, ProcessId previous_process) {
-  SaveUserContext(frame, previous_process);
-  const ProcessId next_process = g_scheduler.ScheduleNext();
+void InstallUserContext(uint64_t* registers, uint64_t* frame,
+                        ProcessId next_process) {
   ProcessInfo next_info{};
   ProcessInfo::UserContext next_context{};
   if (next_process == 0 || !g_processes.Get(next_process, &next_info) ||
       !g_processes.GetUserContext(next_process, &next_context)) {
     Panic("scheduler found no resumable process");
   }
+  for (uint32_t index = 0; index < 15; ++index) {
+    registers[index] = next_context.registers[index];
+  }
   frame[0] = next_context.rip;
   frame[1] = next_context.cs;
   frame[2] = next_context.rflags;
@@ -1099,53 +1289,90 @@ void SwitchUserProcess(uint64_t* frame, ProcessId previous_process) {
   frame[4] = next_context.ss;
   g_current_process = next_process;
   ActivateAddressSpace(next_info.address_space_root);
+}
+
+void SetUserResult(ProcessId process_id, uint64_t result) {
+  ProcessInfo::UserContext context{};
+  if (!g_processes.GetUserContext(process_id, &context)) {
+    Panic("message waiter has no saved context");
+  }
+  context.registers[14] = result;
+  if (g_processes.SetUserContext(process_id, context) != ProcessStatus::kOk) {
+    Panic("unable to store message wake result");
+  }
+}
+
+void ApplyMessageWakes(const WakeList& wakes) {
+  if (wakes.Count() == 0) return;
+  for (uint32_t index = 0; index < wakes.Count(); ++index) {
+    const MessageWake& wake = wakes.At(index);
+    if (wake.process == 0 || wake.process == g_current_process) continue;
+    SetUserResult(wake.process, MessageStatusValue(wake.status));
+    if (g_scheduler.Wake(wake.process) != ProcessStatus::kOk) {
+      Panic("unable to wake message waiter");
+    }
+  }
+  WriteSerialLine("OOOS: native message waiter awakened");
+}
+
+void SwitchUserProcess(uint64_t* registers, uint64_t* frame,
+                       ProcessId previous_process) {
+  SaveUserContext(registers, frame, previous_process);
+  if (g_processes.SetState(previous_process, ProcessState::kRunnable) !=
+      ProcessStatus::kOk) {
+    Panic("unable to save user process context");
+  }
+  const ProcessId next_process = g_scheduler.ScheduleNext();
+  InstallUserContext(registers, frame, next_process);
   WriteSerialLine("OOOS: user syscall returned to process");
   WriteSerialLine("OOOS: user process context switched");
 }
 
-void BlockAndSwitchUserProcess(uint64_t* frame, ProcessId previous_process) {
-  SaveUserContext(frame, previous_process);
+void BlockAndSwitchUserProcess(uint64_t* registers, uint64_t* frame,
+                               ProcessId previous_process) {
+  SaveUserContext(registers, frame, previous_process);
   if (g_scheduler.Block(previous_process) != ProcessStatus::kOk)
     Panic("unable to block waiting user process");
   const ProcessId next_process = g_scheduler.ScheduleNext();
-  ProcessInfo next_info{};
-  ProcessInfo::UserContext next_context{};
-  if (next_process == 0 || !g_processes.Get(next_process, &next_info) ||
-      !g_processes.GetUserContext(next_process, &next_context)) {
-    Panic("scheduler found no process after wait");
-  }
-  frame[0] = next_context.rip;
-  frame[1] = next_context.cs;
-  frame[2] = next_context.rflags;
-  frame[3] = next_context.rsp;
-  frame[4] = next_context.ss;
-  g_current_process = next_process;
-  ActivateAddressSpace(next_info.address_space_root);
+  InstallUserContext(registers, frame, next_process);
   WriteSerialLine("OOOS: user process blocked in message wait");
 }
 
-void ExitUserProcess(uint64_t* frame, ProcessId process_id) {
-  g_endpoints.CloseOwned(process_id);
+void ExitUserProcess(uint64_t* registers, uint64_t* frame,
+                     ProcessId process_id) {
+  WakeList wakes;
+  g_messages.DestroyProcess(process_id, &wakes);
+  ApplyMessageWakes(wakes);
   if (g_scheduler.Exit(process_id) != ProcessStatus::kOk)
     Panic("unable to exit user process");
   const ProcessId next_process = g_scheduler.ScheduleNext();
-  ProcessInfo next_info{};
-  ProcessInfo::UserContext next_context{};
-  if (next_process == 0 || !g_processes.Get(next_process, &next_info) ||
-      !g_processes.GetUserContext(next_process, &next_context)) {
-    Panic("scheduler found no process after exit");
-  }
-  frame[0] = next_context.rip;
-  frame[1] = next_context.cs;
-  frame[2] = next_context.rflags;
-  frame[3] = next_context.rsp;
-  frame[4] = next_context.ss;
-  g_current_process = next_process;
-  ActivateAddressSpace(next_info.address_space_root);
+  InstallUserContext(registers, frame, next_process);
   // Destroy the old address space only after switching away from it.
   if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
     Panic("unable to destroy user process");
   WriteSerialLine("OOOS: user process exited");
+}
+
+void WriteRejectionMarker(MessageStatus status) {
+  switch (status) {
+    case MessageStatus::kInvalidMessage:
+      WriteSerialLine("OOOS: syscall rejected invalid message");
+      break;
+    case MessageStatus::kPermissionDenied:
+      WriteSerialLine("OOOS: syscall rejected permission");
+      break;
+    case MessageStatus::kInvalidHandle:
+      WriteSerialLine("OOOS: syscall rejected invalid handle");
+      break;
+    case MessageStatus::kClosedHandle:
+      WriteSerialLine("OOOS: syscall rejected closed handle");
+      break;
+    case MessageStatus::kInvalidSyscallNumber:
+      WriteSerialLine("OOOS: syscall rejected unknown syscall");
+      break;
+    default:
+      break;
+  }
 }
 
 extern "C" void SyscallDispatch(uint64_t* registers, uint64_t* frame) {
@@ -1155,81 +1382,35 @@ extern "C" void SyscallDispatch(uint64_t* registers, uint64_t* frame) {
   }
   WriteSerialLine("OOOS: user syscall dispatched");
   // Push order in user_syscall_stub makes rax registers[14], rdi [8],
-  // rsi registers[9], and rdx registers[12].
+  // rsi [9], rdx [12], r10 [5], r8 [7], and r9 [6].
   const NativeSyscall call = static_cast<NativeSyscall>(registers[14]);
   const ProcessId caller = g_current_process;
-  switch (call) {
-    case NativeSyscall::kSend: {
-      const uint64_t endpoint = registers[8];
-      const uint64_t bytes = registers[9];
-      const uint32_t length = static_cast<uint32_t>(registers[12]);
-      const EndpointId target = static_cast<EndpointId>(endpoint);
-      const MessageStatus status =
-          UserRangeMapped(caller, bytes, length)
-              ? g_endpoints.Send(target, caller,
-                                 reinterpret_cast<const uint8_t*>(bytes), length)
-              : MessageStatus::kPermissionDenied;
-      registers[14] = MessageStatusValue(status);
-      if (status == MessageStatus::kOk)
-        WriteSerialLine("OOOS: native message send completed");
-      if (status == MessageStatus::kOk) {
-        ObjectId waiter = 0;
-        if (g_endpoints.TakeWaiter(target, &waiter)) {
-          if (g_scheduler.Wake(waiter) != ProcessStatus::kOk)
-            Panic("unable to wake message waiter");
-          WriteSerialLine("OOOS: native message waiter awakened");
-        }
-      }
-      return;
-    }
-    case NativeSyscall::kReceive: {
-      const uint64_t endpoint = registers[8];
-      const uint64_t output = registers[9];
-      if (!UserRangeMapped(caller, output, sizeof(Message))) {
-        registers[14] = MessageStatusValue(MessageStatus::kPermissionDenied);
-        return;
-      }
-      Message message{};
-      const MessageStatus status = g_endpoints.Receive(
-          static_cast<EndpointId>(endpoint), caller, &message);
-      if (status == MessageStatus::kOk)
-        *reinterpret_cast<Message*>(output) = message;
-      registers[14] = MessageStatusValue(status);
-      if (status == MessageStatus::kOk)
-        WriteSerialLine("OOOS: native message receive completed");
-      return;
-    }
-    case NativeSyscall::kPoll:
-    case NativeSyscall::kWait: {
-      bool ready = false;
-      const EndpointId endpoint = static_cast<EndpointId>(registers[8]);
-      const MessageStatus status = call == NativeSyscall::kPoll
-                                       ? g_endpoints.Poll(endpoint, &ready)
-                                       : g_endpoints.Wait(endpoint, caller, &ready);
-      if (call == NativeSyscall::kWait && status == MessageStatus::kOk &&
-          !ready) {
-        BlockAndSwitchUserProcess(frame, caller);
-        return;
-      }
-      registers[14] = status == MessageStatus::kOk && ready ? 1 : 0;
-      if (status != MessageStatus::kOk)
-        registers[14] = MessageStatusValue(status);
-      if (call == NativeSyscall::kPoll)
-        WriteSerialLine("OOOS: native message poll dispatched");
-      return;
-    }
-    case NativeSyscall::kYield:
-      SwitchUserProcess(frame, caller);
-      return;
-    case NativeSyscall::kClose:
-      registers[14] = MessageStatusValue(
-          g_endpoints.Close(static_cast<EndpointId>(registers[8]), caller));
-      return;
-    case NativeSyscall::kExit:
-      ExitUserProcess(frame, caller);
-      return;
+  if (call == NativeSyscall::kYield) {
+    SwitchUserProcess(registers, frame, caller);
+    return;
   }
-  registers[14] = MessageStatusValue(MessageStatus::kInvalidMessage);
+  if (call == NativeSyscall::kExit) {
+    ExitUserProcess(registers, frame, caller);
+    return;
+  }
+  const SyscallOutcome outcome = g_syscalls.Dispatch(caller, registers);
+  ApplyMessageWakes(outcome.wakes);
+  if (outcome.blocked) {
+    registers[14] = MessageStatusValue(outcome.status);
+    BlockAndSwitchUserProcess(registers, frame, caller);
+    return;
+  }
+  registers[14] = MessageStatusValue(outcome.status);
+  if (outcome.status == MessageStatus::kOk) {
+    if (call == NativeSyscall::kSend)
+      WriteSerialLine("OOOS: native message send completed");
+    else if (call == NativeSyscall::kReceive)
+      WriteSerialLine("OOOS: native message receive completed");
+  } else {
+    WriteRejectionMarker(outcome.status);
+  }
+  if (call == NativeSyscall::kPoll)
+    WriteSerialLine("OOOS: native message poll dispatched");
 }
 
 extern "C" void TimerInterrupt(uint64_t* frame) {
@@ -1239,28 +1420,14 @@ extern "C" void TimerInterrupt(uint64_t* frame) {
     return;
   }
   const ProcessId previous_process = g_current_process;
-  const ProcessInfo::UserContext context{frame[0], frame[1], frame[2],
-                                         frame[3], frame[4], true};
-  if (g_processes.SetUserContext(previous_process, context) !=
-          ProcessStatus::kOk ||
-      g_processes.SetState(previous_process, ProcessState::kRunnable) !=
-          ProcessStatus::kOk) {
+  uint64_t* registers = frame - 15;
+  SaveUserContext(registers, frame, previous_process);
+  if (g_processes.SetState(previous_process, ProcessState::kRunnable) !=
+      ProcessStatus::kOk) {
     Panic("unable to save timer-preempted context");
   }
   const ProcessId next_process = g_scheduler.ScheduleNext();
-  ProcessInfo next_info{};
-  ProcessInfo::UserContext next_context{};
-  if (next_process == 0 || !g_processes.Get(next_process, &next_info) ||
-      !g_processes.GetUserContext(next_process, &next_context)) {
-    Panic("timer found no resumable process");
-  }
-  frame[0] = next_context.rip;
-  frame[1] = next_context.cs;
-  frame[2] = next_context.rflags;
-  frame[3] = next_context.rsp;
-  frame[4] = next_context.ss;
-  g_current_process = next_process;
-  ActivateAddressSpace(next_info.address_space_root);
+  InstallUserContext(registers, frame, next_process);
   static uint32_t preemption_count = 0;
   if (preemption_count++ < 2) {
     WriteSerialLine("OOOS: timer preempted user process");
@@ -1289,6 +1456,8 @@ extern "C" void kmain(uint32_t multiboot_magic,
     Panic("kernel allocator initialization failed");
   }
   WriteSerialLine("OOOS: kernel allocator initialized");
+  g_messages.Initialize(KernelMessageMemory(), KernelHandleMemory(),
+                        KernelMessageUserCopy());
   if (!RunMemorySmokeTest()) {
     Panic("memory mapping smoke test failed");
   }

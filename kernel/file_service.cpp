@@ -69,19 +69,23 @@ FileProtocolStatus FileService::Dispatch(EndpointTable* endpoints,
   if (endpoints == nullptr || filesystem_ == nullptr) {
     return FileProtocolStatus::kInvalidRequest;
   }
-  Message message{};
-  if (endpoints->Receive(service_endpoint, owner, &message) != MessageStatus::kOk) {
+  uint8_t request_wire[kMaximumFileMessageSize]{};
+  uint32_t request_length = 0;
+  ObjectId requester = 0;
+  if (endpoints->Receive(service_endpoint, owner, request_wire,
+                         sizeof(request_wire), &request_length,
+                         &requester) != MessageStatus::kOk) {
     return FileProtocolStatus::kInvalidRequest;
   }
   uint8_t reply_wire[kMaximumFileMessageSize]{};
   uint32_t reply_length = 0;
   const FileProtocolStatus status =
-      Handle(message.sender, message.bytes, message.length, reply_wire,
+      Handle(requester, request_wire, request_length, reply_wire,
              sizeof(reply_wire), &reply_length);
   if (status != FileProtocolStatus::kOk) return status;
 
   FileRequestMessage request{};
-  if (DecodeFileRequest(message.bytes, message.length, &request) !=
+  if (DecodeFileRequest(request_wire, request_length, &request) !=
       FileProtocolStatus::kOk) {
     return FileProtocolStatus::kInvalidRequest;
   }

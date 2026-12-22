@@ -5,9 +5,9 @@
 
 namespace ooos {
 
-// Native syscall ABI: rax selects the operation, followed by rdi/rsi/rdx.
-// Prototype limits and error values are documented in
-// docs/protocols/native_message_abi.md.
+// Native syscall ABI: rax selects the operation. Arguments follow in rdi,
+// rsi, rdx, r10, r8, r9. The result status is in rax. Limits and error values
+// are documented in docs/protocols/native_message_abi.md.
 enum class NativeSyscall : uint64_t {
   kYield = 1,
   kSend = 2,
@@ -16,6 +16,8 @@ enum class NativeSyscall : uint64_t {
   kWait = 5,
   kClose = 6,
   kExit = 7,
+  kCreateEndpoint = 8,
+  kOpenSendHandle = 9,
 };
 
 }  // namespace ooos

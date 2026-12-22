@@ -1,0 +1,149 @@
+#include "ooos/syscall_handler.h"
+
+#include <stdint.h>
+
+namespace ooos {
+namespace {
+
+constexpr uint32_t kRaxIndex = 14;
+constexpr uint32_t kRdiIndex = 8;
+constexpr uint32_t kRsiIndex = 9;
+constexpr uint32_t kRdxIndex = 12;
+constexpr uint32_t kR10Index = 5;
+
+}  // namespace
+
+void SyscallHandler::Initialize(ProcessTable* processes,
+                                NativeMessages* messages,
+                                const UserRangeCheck& range_check) {
+  processes_ = processes;
+  messages_ = messages;
+  range_check_ = range_check;
+}
+
+bool SyscallHandler::Mapped(ObjectId process, uint64_t address,
+                            uint64_t length) const {
+  if (range_check_.mapped == nullptr) return false;
+  return range_check_.mapped(range_check_.context, process, address, length);
+}
+
+SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
+                                      const uint64_t* registers) {
+  SyscallOutcome outcome{MessageStatus::kInvalidMessage, false, {}};
+  if (registers == nullptr) return outcome;
+  if (messages_ == nullptr) {
+    outcome.status = MessageStatus::kInvalidMessage;
+    return outcome;
+  }
+
+  const NativeSyscall call = static_cast<NativeSyscall>(registers[kRaxIndex]);
+  switch (call) {
+    case NativeSyscall::kSend: {
+      const Handle handle = static_cast<Handle>(registers[kRdiIndex]);
+      const uint64_t bytes = registers[kRsiIndex];
+      const uint32_t length = static_cast<uint32_t>(registers[kRdxIndex]);
+      MessageStatus status = MessageStatus::kOk;
+      if (length > kMaximumMessageSize) {
+        status = MessageStatus::kInvalidMessage;
+      } else if (!Mapped(caller, bytes, length)) {
+        status = MessageStatus::kPermissionDenied;
+      } else {
+        status = messages_->Send(
+            caller, handle, reinterpret_cast<const uint8_t*>(bytes), length,
+            &outcome.wakes, &outcome.blocked);
+      }
+      outcome.status = status;
+      return outcome;
+    }
+    case NativeSyscall::kReceive: {
+      const Handle handle = static_cast<Handle>(registers[kRdiIndex]);
+      const uint64_t buffer = registers[kRsiIndex];
+      const uint32_t capacity = static_cast<uint32_t>(registers[kRdxIndex]);
+      const uint64_t out_length = registers[kR10Index];
+      MessageStatus status = MessageStatus::kOk;
+      if (!Mapped(caller, out_length, sizeof(uint32_t))) {
+        status = MessageStatus::kPermissionDenied;
+      } else if (capacity != 0 && !Mapped(caller, buffer, capacity)) {
+        status = MessageStatus::kPermissionDenied;
+      } else {
+        status = messages_->Receive(
+            caller, handle, reinterpret_cast<uint8_t*>(buffer), capacity,
+            reinterpret_cast<uint32_t*>(out_length), nullptr, &outcome.wakes,
+            &outcome.blocked);
+      }
+      outcome.status = status;
+      return outcome;
+    }
+    case NativeSyscall::kPoll: {
+      const Handle handle = static_cast<Handle>(registers[kRdiIndex]);
+      const uint64_t ready_output = registers[kRsiIndex];
+      MessageStatus status = MessageStatus::kOk;
+      if (!Mapped(caller, ready_output, sizeof(uint32_t))) {
+        status = MessageStatus::kPermissionDenied;
+      } else {
+        bool ready = false;
+        status = messages_->Poll(caller, handle, &ready);
+        if (status == MessageStatus::kOk) {
+          *reinterpret_cast<uint32_t*>(ready_output) = ready ? 1u : 0u;
+        }
+      }
+      outcome.status = status;
+      return outcome;
+    }
+    case NativeSyscall::kWait: {
+      const Handle handle = static_cast<Handle>(registers[kRdiIndex]);
+      bool ready = false;
+      const MessageStatus status = messages_->Wait(caller, handle, &ready);
+      outcome.status = status;
+      if (status == MessageStatus::kOk && !ready) outcome.blocked = true;
+      return outcome;
+    }
+    case NativeSyscall::kCreateEndpoint: {
+      const bool public_endpoint = registers[kRdiIndex] != 0;
+      const uint64_t out_handle = registers[kRsiIndex];
+      MessageStatus status = MessageStatus::kOk;
+      if (!Mapped(caller, out_handle, sizeof(uint32_t))) {
+        status = MessageStatus::kPermissionDenied;
+      } else {
+        Handle handle = kInvalidHandle;
+        status = messages_->CreateEndpoint(caller, public_endpoint, &handle);
+        if (status == MessageStatus::kOk) {
+          *reinterpret_cast<uint32_t*>(out_handle) = handle;
+        }
+      }
+      outcome.status = status;
+      return outcome;
+    }
+    case NativeSyscall::kOpenSendHandle: {
+      const EndpointId endpoint = static_cast<EndpointId>(registers[kRdiIndex]);
+      const uint64_t out_handle = registers[kRsiIndex];
+      ProcessInfo info{};
+      MessageStatus status = MessageStatus::kOk;
+      if (processes_ == nullptr || !processes_->Get(caller, &info)) {
+        status = MessageStatus::kPermissionDenied;
+      } else if (!Mapped(caller, out_handle, sizeof(uint32_t))) {
+        status = MessageStatus::kPermissionDenied;
+      } else {
+        Handle handle = kInvalidHandle;
+        status = messages_->OpenSendHandle(caller, info.privilege, endpoint,
+                                           &handle);
+        if (status == MessageStatus::kOk) {
+          *reinterpret_cast<uint32_t*>(out_handle) = handle;
+        }
+      }
+      outcome.status = status;
+      return outcome;
+    }
+    case NativeSyscall::kClose: {
+      const Handle handle = static_cast<Handle>(registers[kRdiIndex]);
+      outcome.status = messages_->CloseHandle(caller, handle, &outcome.wakes);
+      return outcome;
+    }
+    default:
+      break;
+  }
+  outcome.status = MessageStatus::kInvalidSyscallNumber;
+  return outcome;
+}
+
+}  // namespace ooos
