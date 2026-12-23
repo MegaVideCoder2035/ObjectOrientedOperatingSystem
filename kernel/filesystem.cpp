@@ -77,7 +77,8 @@ FileStatus DictionaryFileSystem::Lookup(FolderId parent, const char* name,
 }
 
 FileStatus DictionaryFileSystem::Read(FileId file, ObjectId requester,
-                                       uint8_t* output, uint32_t capacity,
+                                       uint32_t offset, uint8_t* output,
+                                       uint32_t capacity,
                                        uint32_t* length) const {
   if (file == 0 || file > kMaximumFiles || !entries_[file - 1].occupied)
     return FileStatus::kNotFound;
@@ -85,24 +86,40 @@ FileStatus DictionaryFileSystem::Read(FileId file, ObjectId requester,
     return FileStatus::kInvalidContent;
   const Entry& entry = entries_[file - 1];
   if (requester == 0) return FileStatus::kPermissionDenied;
-  *length = entry.size;
-  if (capacity < entry.size) return FileStatus::kBufferTooSmall;
-  for (uint32_t index = 0; index < entry.size; ++index)
-    output[index] = entry.content[index];
+  if (offset >= entry.size) {
+    *length = 0;
+    return FileStatus::kOk;
+  }
+  uint32_t available = entry.size - offset;
+  if (available > capacity) available = capacity;
+  for (uint32_t index = 0; index < available; ++index)
+    output[index] = entry.content[offset + index];
+  *length = available;
   return FileStatus::kOk;
 }
 
 FileStatus DictionaryFileSystem::Write(FileId file, ObjectId requester,
-                                        const uint8_t* input, uint32_t length) {
+                                        uint32_t offset, const uint8_t* input,
+                                        uint32_t length) {
   if (file == 0 || file > kMaximumFiles || !entries_[file - 1].occupied)
     return FileStatus::kNotFound;
-  if (input == nullptr || length > kMaximumFileContent)
-    return FileStatus::kInvalidContent;
   Entry& entry = entries_[file - 1];
   if (requester != entry.owner) return FileStatus::kPermissionDenied;
+  if (input == nullptr && length != 0) return FileStatus::kInvalidContent;
+  if (offset > kMaximumFileContent || length > kMaximumFileContent - offset)
+    return FileStatus::kInvalidContent;
+  if (offset == 0 && length == 0) {
+    entry.size = 0;
+    return FileStatus::kOk;
+  }
+  if (length == 0) return FileStatus::kOk;
+  if (offset > entry.size) {
+    for (uint32_t index = entry.size; index < offset; ++index)
+      entry.content[index] = 0;
+  }
   for (uint32_t index = 0; index < length; ++index)
-    entry.content[index] = input[index];
-  entry.size = length;
+    entry.content[offset + index] = input[index];
+  if (offset + length > entry.size) entry.size = offset + length;
   return FileStatus::kOk;
 }
 

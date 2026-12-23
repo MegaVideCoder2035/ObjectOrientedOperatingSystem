@@ -109,9 +109,19 @@ $(BUILD)/service.o: $(ROOT)/kernel/service.cpp \
 	$(ROOT)/kernel/include/ooos/service.h $(ROOT)/kernel/include/ooos/message.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/filesystem.o: $(ROOT)/kernel/filesystem.cpp \
-	$(ROOT)/kernel/include/ooos/filesystem.h $(ROOT)/kernel/include/ooos/object.h \
+$(BUILD)/vfs_namespace.o: $(ROOT)/kernel/vfs_namespace.cpp \
+	$(ROOT)/kernel/include/ooos/vfs_namespace.h \
 	$(ROOT)/kernel/include/ooos/service.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/mount_table.o: $(ROOT)/kernel/mount_table.cpp \
+	$(ROOT)/kernel/include/ooos/mount_table.h \
+	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/filesystem.o: $(ROOT)/kernel/filesystem.cpp \
+	$(ROOT)/kernel/include/ooos/filesystem.h \
+	$(ROOT)/kernel/include/ooos/filesystem_driver.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/compat_fs.o: $(ROOT)/kernel/compat_fs.cpp \
@@ -123,12 +133,30 @@ $(BUILD)/folder_protocol.o: $(ROOT)/kernel/folder_protocol.cpp \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/vfs.o: $(ROOT)/kernel/vfs.cpp $(ROOT)/kernel/include/ooos/vfs.h \
-	$(ROOT)/kernel/include/ooos/filesystem.h $(ROOT)/kernel/include/ooos/service.h | $(BUILD)
+	$(ROOT)/kernel/include/ooos/filesystem.h \
+	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
+	$(ROOT)/kernel/include/ooos/mount_table.h \
+	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/service_process.o: $(ROOT)/kernel/service_process.cpp \
+	$(ROOT)/kernel/include/ooos/service_process.h $(ROOT)/kernel/include/ooos/service.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/discovery_protocol.o: $(ROOT)/kernel/discovery_protocol.cpp \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h $(ROOT)/kernel/include/ooos/service.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/discovery_service.o: $(ROOT)/kernel/discovery_service.cpp \
+	$(ROOT)/kernel/include/ooos/discovery_service.h $(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/kernel/include/ooos/service.h $(ROOT)/kernel/include/ooos/message.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/service_manager.o: $(ROOT)/kernel/service_manager.cpp \
 	$(ROOT)/kernel/include/ooos/service_manager.h $(ROOT)/kernel/include/ooos/service.h \
-	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
+	$(ROOT)/kernel/include/ooos/service_process.h $(ROOT)/kernel/include/ooos/vfs.h \
+	$(ROOT)/kernel/include/ooos/process.h $(ROOT)/kernel/include/ooos/folder_service.h \
+	$(ROOT)/kernel/include/ooos/file_service.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/folder_service.o: $(ROOT)/kernel/folder_service.cpp \
@@ -149,8 +177,10 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 	$(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o $(BUILD)/process_launch.o \
 	$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o \
 	$(BUILD)/native_messages.o $(BUILD)/syscall_handler.o \
-	$(BUILD)/serialization.o $(BUILD)/service.o \
+	$(BUILD)/serialization.o $(BUILD)/service.o $(BUILD)/service_process.o \
+	$(BUILD)/discovery_protocol.o $(BUILD)/discovery_service.o \
 	$(BUILD)/filesystem.o $(BUILD)/compat_fs.o $(BUILD)/folder_protocol.o \
+	$(BUILD)/vfs_namespace.o $(BUILD)/mount_table.o \
 	$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/folder_service.o \
 	$(BUILD)/file_protocol.o $(BUILD)/file_service.o $(BUILD)/runtime.o \
 	$(BUILD)/allocator.o $(BUILD)/kernel_allocator.o \
@@ -161,8 +191,12 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 		$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o $(BUILD)/native_messages.o \
 		$(BUILD)/syscall_handler.o \
 		$(BUILD)/serialization.o \
-		$(BUILD)/service.o $(BUILD)/filesystem.o $(BUILD)/compat_fs.o \
-		$(BUILD)/folder_protocol.o $(BUILD)/vfs.o $(BUILD)/service_manager.o \
+		$(BUILD)/service.o $(BUILD)/service_process.o \
+		$(BUILD)/discovery_protocol.o $(BUILD)/discovery_service.o \
+		$(BUILD)/filesystem.o $(BUILD)/compat_fs.o \
+		$(BUILD)/folder_protocol.o $(BUILD)/vfs_namespace.o \
+		$(BUILD)/mount_table.o \
+		$(BUILD)/vfs.o $(BUILD)/service_manager.o \
 		$(BUILD)/folder_service.o $(BUILD)/file_protocol.o \
 		$(BUILD)/file_service.o $(BUILD)/runtime.o $(BUILD)/allocator.o \
 		$(BUILD)/kernel_allocator.o -o $@
@@ -210,6 +244,8 @@ check: $(KERNEL)
 	grep -F "OOOS: compatibility filesystem smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: VFS smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: boot service smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: service process smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: kernel service process scheduled" "$$serial_log"; \
 	grep -F "OOOS: process and object smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: kernel online" "$$serial_log"; \
 	grep -F "OOOS: native message poll dispatched" "$$serial_log"; \

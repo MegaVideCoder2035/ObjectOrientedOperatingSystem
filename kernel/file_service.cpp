@@ -2,8 +2,10 @@
 
 namespace ooos {
 
-void FileService::Initialize(VirtualFileSystem* filesystem) {
+void FileService::Initialize(VirtualFileSystem* filesystem,
+                             ServiceId service_id) {
   filesystem_ = filesystem;
+  service_id_ = service_id;
 }
 
 FileProtocolStatus FileService::Handle(ObjectId requester, const uint8_t* input,
@@ -23,14 +25,23 @@ FileProtocolStatus FileService::Handle(ObjectId requester, const uint8_t* input,
   switch (request.request) {
     case FileRequest::kCreate: {
       if (request.payload_length == 0 ||
-          request.payload_length > kMaximumFileName)
+          request.payload_length > kMaximumFileName) {
         reply.status = FileStatus::kInvalidName;
-      else {
+      } else {
         char name[kMaximumFileName + 1]{};
         for (uint32_t index = 0; index < request.payload_length; ++index)
           name[index] = static_cast<char>(request.payload[index]);
-        reply.status = filesystem_->CreateFile("/system/storage", name,
-                                               requester, &reply.file);
+        const FolderId folder = static_cast<FolderId>(request.object);
+        ServiceId mounted = 0;
+        if (service_id_ != 0 &&
+            (filesystem_->FolderService(folder, &mounted) !=
+                 ServiceStatus::kOk ||
+             mounted != service_id_)) {
+          reply.status = FileStatus::kNotFound;
+        } else {
+          reply.status =
+              filesystem_->CreateFileAt(folder, name, requester, &reply.file);
+        }
       }
       break;
     }
@@ -42,22 +53,52 @@ FileProtocolStatus FileService::Handle(ObjectId requester, const uint8_t* input,
       } else {
         for (uint32_t index = 0; index < request.payload_length; ++index)
           name[index] = static_cast<char>(request.payload[index]);
-        reply.status = filesystem_->LookupFile("/system/storage", name,
-                                               &reply.file);
+        const FolderId folder = static_cast<FolderId>(request.object);
+        ServiceId mounted = 0;
+        if (service_id_ != 0 &&
+            (filesystem_->FolderService(folder, &mounted) !=
+                 ServiceStatus::kOk ||
+             mounted != service_id_)) {
+          reply.status = FileStatus::kNotFound;
+        } else {
+          reply.status =
+              filesystem_->LookupFileAt(folder, name, &reply.file);
+          if (reply.status == FileStatus::kOk) {
+            uint32_t size = 0;
+            if (filesystem_->FileSize(reply.file, &size) == FileStatus::kOk)
+              reply.total_length = size;
+          }
+        }
       }
       break;
     }
-    case FileRequest::kRead:
+    case FileRequest::kRead: {
+      reply.offset = request.offset;
       reply.status = filesystem_->ReadFile(
-          request.object, requester, reply.content,
+          request.object, requester, request.offset, reply.content,
           kMaximumFileProtocolPayload, &reply.content_length);
-      if (reply.status == FileStatus::kBufferTooSmall)
+      if (reply.status == FileStatus::kOk) {
+        uint32_t size = 0;
+        if (filesystem_->FileSize(request.object, &size) == FileStatus::kOk)
+          reply.total_length = size;
+      } else {
+        reply.offset = 0;
         reply.content_length = 0;
+      }
       break;
+    }
     case FileRequest::kWrite:
-      reply.status = filesystem_->WriteFile(request.object, requester,
-                                            request.payload,
-                                            request.payload_length);
+      reply.offset = request.offset;
+      reply.status = filesystem_->WriteFile(
+          request.object, requester, request.offset, request.payload,
+          request.payload_length);
+      if (reply.status == FileStatus::kOk) {
+        uint32_t size = 0;
+        if (filesystem_->FileSize(request.object, &size) == FileStatus::kOk)
+          reply.total_length = size;
+      } else {
+        reply.offset = 0;
+      }
       break;
   }
   return EncodeFileReply(reply, output, output_capacity, output_length);
@@ -65,7 +106,7 @@ FileProtocolStatus FileService::Handle(ObjectId requester, const uint8_t* input,
 
 FileProtocolStatus FileService::Dispatch(EndpointTable* endpoints,
                                          EndpointId service_endpoint,
-                                         ObjectId owner) {
+                                         ObjectId owner, WakeList* wakes) {
   if (endpoints == nullptr || filesystem_ == nullptr) {
     return FileProtocolStatus::kInvalidRequest;
   }
@@ -89,8 +130,8 @@ FileProtocolStatus FileService::Dispatch(EndpointTable* endpoints,
       FileProtocolStatus::kOk) {
     return FileProtocolStatus::kInvalidRequest;
   }
-  if (endpoints->Send(request.reply_endpoint, owner, reply_wire, reply_length) !=
-      MessageStatus::kOk) {
+  if (endpoints->Send(request.reply_endpoint, owner, reply_wire, reply_length,
+                      wakes) != MessageStatus::kOk) {
     return FileProtocolStatus::kInvalidRequest;
   }
   return FileProtocolStatus::kOk;

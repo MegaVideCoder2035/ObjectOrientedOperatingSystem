@@ -7,12 +7,14 @@ messages. The kernel provides protection, scheduling, memory management, and a
 small message-oriented native API. Most operating-system policy belongs in
 processes, including device drivers, filesystems, the VFS, and window manager.
 
-This document describes the intended architecture. The current repository is
-only a bootable foundation: GRUB loads a Multiboot kernel, `boot.S` enters
-64-bit mode with identity-mapped pages covering the first GiB, and `kernel.c`
-prints to COM1 and VGA. The existing kernel is C; new kernel and userspace
-components are intended to move to freestanding C++20. The current boot path
-does not yet provide processes, privilege separation, interrupts, or messages.
+This document describes the intended architecture and marks implemented
+prototype boundaries. The current repository is a bootable freestanding C++20
+kernel with GRUB/Multiboot boot, CPU exception dispatch, physical and virtual
+memory management, processes with a scheduler and saved user context,
+handle-based message endpoints with blocking send and receive, bounded
+serialization, versioned folder/file protocols, and in-kernel folder and file
+service objects. An ELF loader, modules, drivers, and persistent filesystems
+do not exist yet.
 
 ## Architectural boundaries
 
@@ -75,12 +77,20 @@ The kernel is a small mechanism layer. Its responsibilities are:
   polling, waiting, and message delivery.
 - Object metadata and field access checks, including immutable fields.
 - Basic synchronization objects needed to coordinate processes.
+- The kernel-level global service registry and the discovery service endpoint.
+- A minimal boot service manager that starts and supervises kernel-resident
+  bootstrap services, including the VFS folder service and the native
+  filesystem service.
 - A minimal boot-time system process launcher and fatal-error reporting.
 
 The kernel should not parse ordinary filesystem formats, implement window
 policy, or expose a growing collection of operation-specific system calls.
 Those belong in separately loaded service modules and are reached through
-messages. EROFS is the bootstrapping exception: its minimal read-only
+messages. The VFS namespace and its bootstrap folder and native filesystem
+services are the exception: they must run before any file can be loaded, so
+they are part of the kernel image and run as kernel-level service processes.
+Format parsing for compatibility filesystems and optional drivers belongs in
+modules. EROFS is the bootstrapping filesystem exception: its minimal read-only
 implementation is part of the kernel so the loader can read essential modules
 before other filesystem drivers exist. Keep its parser isolated behind a
 narrow interface from kernel mechanisms.
@@ -159,11 +169,14 @@ user launch syscall.
 
 ## Privilege and object hierarchy
 
-There are user-level and kernel-level processes. Drivers are kernel-level
-processes. A kernel-level process cannot have a user-level parent; this
-invariant is checked at process creation. The root kernel thread is the root of
-the object tree. Children inherit a parent identity, but do not automatically
-inherit mutable access to unrelated objects.
+There are user-level and kernel-level processes. A kernel-level process runs
+ring 0 and has its own address space. Kernel service process code is compiled
+into the kernel image, and its kernel thread uses a physical stack that the
+shared kernel identity mapping keeps visible in every address space. Drivers
+are kernel-level processes. A kernel-level process cannot have a user-level
+parent; this invariant is checked at process creation. The root kernel thread
+is the root of the object tree. Children inherit a parent identity, but do not
+automatically inherit mutable access to unrelated objects.
 
 Handles are capabilities scoped by the kernel. Possessing a handle grants only
 the operations and visibility represented by that handle; object field rules
@@ -172,14 +185,82 @@ exposing kernel pointers or treating object IDs as authorization by themselves.
 
 ## System services
 
-### VFS and filesystems
+### Service model and discovery
 
+Services are message servers. A service owns one public listening endpoint,
+like a server socket bound to a port. A client finds a service by name through
+the kernel-level global service registry and a discovery protocol, like DNS,
+then opens a send handle to the service's public endpoint. A request names the
+client's reply endpoint until connection objects exist. The service can handle
+many clients; the current service loop handles one request per step, and later
+work can add polling, asynchronous state, threads, or subprocesses.
+
+The registry and discovery contract are in
+`docs/protocols/service_discovery.md`. The discovery service is a temporary
+kernel-level bootstrap service, so name lookup works before any filesystem
+service. Long term only the VFS and EROFS stay kernel-resident; other services
+move to the loader when it exists.
+
+The kernel now implements the service process lifecycle with `ensure_alive`
+backoff, the discovery protocol codec and service handler, and
+`BootServiceManager::StartProcesses` for the folder, native-fs, and discovery
+bootstrap services. Failure and stop side effects close the service endpoint,
+wake waiting clients, unregister the service name, mark mounts unavailable,
+and emit one bounded line through a log sink. The service clock reads the PIT
+timer tick count.
+
+Each bootstrap service runs as a ring-0 kernel process with its own address
+space and kernel-compiled code. The service loop runs in that process's kernel
+thread and yields cooperatively to the scheduler. The timer interrupt calls
+`ServiceProcessManager::Poll` to restart failed `ensure_alive` services. User
+processes receive the discovery endpoint ID in startup info version 2, open a
+send handle, create a public reply endpoint, and receive the discovery reply.
+A QEMU user process uses this path to discover the folder service, resolve
+`/system/storage` to the mounted native-fs endpoint, and create, write, look up,
+and read a file through syscalls and service processes.
+
+### Bootstrap services and the service manager
+
+The VFS and its root folder service are built into the kernel image. They
+must operate before the loader can read any file, so they cannot be loaded
+from EROFS or another filesystem. They still run as separate kernel-level
+service processes, each with an owned public listening endpoint, so requests
+cross the message boundary. The native filesystem service and discovery service
+are also temporary kernel bootstrap services. The user's long-term direction is
+that only the VFS and EROFS stay kernel-resident; other services are loaded
+from EROFS or permanent storage once the loader exists.
+
+The kernel boot service manager starts these services and tracks their
+lifecycle state. A service may be marked `ensure_alive`. The manager restarts
+an `ensure_alive` service after a failure with exponential backoff capped at
+15 seconds. A service without `ensure_alive` is disabled when it fails or
+exits. Failure side effects wake waiting clients, unregister the service, mark
+its mounts unavailable, and log one bounded COM1 line. The full lifecycle and
+failure rules are in `docs/protocols/service_lifecycle.md`. Journaling and a
+dmesg-style log are long-term goals; COM1 is the diagnostic channel today.
+
+### VFS and filesystems
 The VFS is a tree of folder and mount objects. A mount request is sent to the
 folder object where the mount is requested. The VFS routes filesystem work to
 the process implementing that filesystem. Filesystem drivers parse their own
 formats and answer VFS messages; the kernel does not contain per-format logic.
 Path lookup, mount traversal, permissions, and error propagation are VFS
 responsibilities and must have defined message protocols.
+
+The VFS folder service and the native filesystem service are kernel bootstrap
+services as described above. The VFS now separates the folder namespace
+(`vfs_namespace.h`), mount table (`mount_table.h`), and filesystem driver
+interface (`filesystem_driver.h`). Path lookup is POSIX-style and crosses
+mount boundaries. The folder service returns the mounted service ID and
+public endpoint ID, so a client routes file operations to the mounted service.
+File reads and writes are chunked over small bounded messages. Each chunk
+carries a byte offset, and replies report the chunk offset and the file size.
+Client code should use a standard file API or library that splits large writes
+into chunks and joins read chunks, so applications do not manage chunking
+themselves. The namespace and native driver storage are still bounded
+in-memory prototypes; compatibility filesystem parsers (FAT, EXT) and optional
+drivers remain separate modules loaded later. Requester capability tokens and
+per-driver namespaces are open work; see `docs/protocols/vfs.md`.
 
 The native filesystem stores files as JSON-like binary dictionaries, allowing
 metadata and content to coexist as fields. Compatibility filesystems represent
@@ -256,5 +337,7 @@ The philosophy establishes the model but not every ABI detail. The version 1
 native message ABI is decided and recorded in
 `docs/protocols/native_message_abi.md`: handle model, rights, per-sender
 channels, blocking and close behavior, status values, and message wire rules.
-The initial boot-service discovery contract still remains to be specified.
-Record later choices in protocol documentation and cover them with tests.
+The service model and the initial boot-service discovery contract are decided
+in `docs/protocols/service_discovery.md`. The service process lifecycle and
+restart policy are in `docs/protocols/service_lifecycle.md`. Record later
+choices in protocol documentation and cover them with tests.

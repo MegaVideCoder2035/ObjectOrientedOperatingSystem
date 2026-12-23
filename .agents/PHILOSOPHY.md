@@ -33,12 +33,18 @@ thus there's a VFS tree which allows to mount many real file systems), the reque
 Example: When an userspace applications sends a request to open a window to the window manager process,
 the window manager translates it into queries to the VGA driver process.
 
-   Exokernel separation is a requirement: device drivers and kernel services
-   that are not part of the small kernel mechanism are separate kernel modules,
-   never compiled into the kernel implementation. Modules live in `module/`,
-   are built as ELF or PE executables, and are loaded by the kernel from a
-   filesystem. Essential modules are stored in EROFS; optional modules may be
-   stored on another mounted filesystem.
+   Exokernel separation is a requirement: device drivers and optional kernel
+   services that are not part of the small kernel mechanism are separate kernel
+   modules, never compiled into the kernel implementation. Modules live in
+   `module/`, are built as ELF or PE executables, and are loaded by the kernel
+   from a filesystem. Essential modules are stored in EROFS; optional modules
+   may be stored on another mounted filesystem.
+
+   Bootstrap services are the exception. The VFS, its root folder service, and
+   the native filesystem service must run before the kernel can load any file
+   from a filesystem. They are part of the kernel image, but they still run as
+   separate kernel-level service processes so the message boundary stays in
+   place.
 
 7. All mounted drives are to be organized into a VFS.
 
@@ -90,5 +96,32 @@ Example: file contents and size are mutable fields, driver's type - an immutable
 
 23. The future tiling window manager supports terminal-emulator and graphical
     windows. Creating a terminal window starts a shell in that window.
+
+24. Services are message servers. A service owns a listening endpoint. Clients
+    find a service by name through the kernel-level global service registry
+    and a discovery protocol, like DNS. The service handles many client
+    requests where it can, through polling or asynchronous concurrency. Threads
+    and subprocesses may come later.
+
+25. The VFS and its folder service are built into the kernel image because
+    they must run before any files can be loaded. Long term only the VFS and
+    EROFS stay kernel-resident. Other services, including discovery and the
+    native filesystem service, are loaded from EROFS or permanent storage once
+    the loader exists; they are temporary kernel bootstrap services until then.
+    They run as separate kernel-level service processes. The working VFS
+    separates folder namespace, mounts, path lookup, and filesystem drivers,
+    with POSIX-style path rules and mount-aware routing. It still uses bounded
+    in-memory prototype storage; persistence comes later.
+
+26. The kernel boot service manager starts bootstrap services and other kernel
+    services. A service may be marked `ensure_alive`. The manager restarts it
+    with exponential backoff capped at 15 seconds. A service without
+    `ensure_alive` is disabled when it fails or exits. Error, event, and
+    restart logging through a journal and dmesg is a long-term goal.
+
+27. A kernel service process runs ring 0 with its own address space. Its code
+    is compiled into the kernel image, and its loop runs as a kernel thread.
+    Kernel service threads yield cooperatively between loop iterations. The
+    timer restarts failed `ensure_alive` services through the lifecycle manager.
 
 

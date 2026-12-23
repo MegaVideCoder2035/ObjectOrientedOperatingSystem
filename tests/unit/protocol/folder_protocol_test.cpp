@@ -17,6 +17,7 @@ using ooos::ServiceStatus;
 using ooos::kFolderProtocolVersion;
 using ooos::kMaximumFolderMessageSize;
 using ooos::kMaximumFolderName;
+using ooos::kMaximumFolderPath;
 
 int RequestRoundTrip() {
   FolderRequestMessage request{};
@@ -89,6 +90,21 @@ int RequestRoundTrip() {
   OOOS_CHECK(decoded.request_id == 7);
   OOOS_CHECK(decoded.name_length == kMaximumFolderName);
   OOOS_CHECK(decoded.name[kMaximumFolderName] == '\0');
+
+  // Path lookup carries a longer path up to kMaximumFolderPath.
+  request.request = FolderRequest::kLookupPath;
+  request.request_id = 8;
+  request.name_length = kMaximumFolderPath;
+  for (uint32_t index = 0; index < kMaximumFolderPath; ++index)
+    request.name[index] = 'p';
+  OOOS_CHECK(EncodeFolderRequest(request, encoded, kMaximumFolderMessageSize,
+                                 &length) == FolderProtocolStatus::kOk);
+  OOOS_CHECK(length == 19 + kMaximumFolderPath);
+  OOOS_CHECK(DecodeFolderRequest(encoded, length, &decoded) ==
+             FolderProtocolStatus::kOk);
+  OOOS_CHECK(decoded.request == FolderRequest::kLookupPath);
+  OOOS_CHECK(decoded.name_length == kMaximumFolderPath);
+  OOOS_CHECK(decoded.name[kMaximumFolderPath] == '\0');
   return 0;
 }
 
@@ -98,26 +114,34 @@ int ReplyRoundTrip() {
   reply.request_id = 0x11223344;
   reply.status = ServiceStatus::kNotFound;
   reply.folder = 0x01020304;
+  reply.service = 0x05060708;
+  reply.endpoint = 0x090A0B0C;
 
   uint8_t encoded[kMaximumFolderMessageSize] = {};
   uint32_t length = 0;
-  OOOS_CHECK(EncodeFolderReply(reply, encoded, 10, &length) ==
+  OOOS_CHECK(EncodeFolderReply(reply, encoded, 18, &length) ==
              FolderProtocolStatus::kOk);
-  OOOS_CHECK(length == 10);
+  OOOS_CHECK(length == 18);
   OOOS_CHECK(encoded[0] == kFolderProtocolVersion);
   OOOS_CHECK(encoded[1] == 0x44 && encoded[2] == 0x33 &&
              encoded[3] == 0x22 && encoded[4] == 0x11);
   OOOS_CHECK(encoded[5] == static_cast<uint8_t>(ServiceStatus::kNotFound));
   OOOS_CHECK(encoded[6] == 0x04 && encoded[7] == 0x03 &&
              encoded[8] == 0x02 && encoded[9] == 0x01);
+  OOOS_CHECK(encoded[10] == 0x08 && encoded[11] == 0x07 &&
+             encoded[12] == 0x06 && encoded[13] == 0x05);
+  OOOS_CHECK(encoded[14] == 0x0C && encoded[15] == 0x0B &&
+             encoded[16] == 0x0A && encoded[17] == 0x09);
 
   FolderReplyMessage decoded{};
-  OOOS_CHECK(DecodeFolderReply(encoded, 10, &decoded) ==
+  OOOS_CHECK(DecodeFolderReply(encoded, 18, &decoded) ==
              FolderProtocolStatus::kOk);
   OOOS_CHECK(decoded.version == kFolderProtocolVersion);
   OOOS_CHECK(decoded.request_id == reply.request_id);
   OOOS_CHECK(decoded.status == ServiceStatus::kNotFound);
   OOOS_CHECK(decoded.folder == reply.folder);
+  OOOS_CHECK(decoded.service == reply.service);
+  OOOS_CHECK(decoded.endpoint == reply.endpoint);
 
   // Every defined status encodes.
   for (uint8_t status = 0;
@@ -163,18 +187,23 @@ int InvalidEncode() {
   request.request = static_cast<FolderRequest>(0);
   OOOS_CHECK(EncodeFolderRequest(request, encoded, sizeof(encoded), &length) ==
              FolderProtocolStatus::kInvalidRequest);
-  request.request = static_cast<FolderRequest>(4);
+  request.request = static_cast<FolderRequest>(5);
+  OOOS_CHECK(EncodeFolderRequest(request, encoded, sizeof(encoded), &length) ==
+             FolderProtocolStatus::kInvalidRequest);
+  request.request = FolderRequest::kLookupPath;
+  request.name_length = kMaximumFolderPath + 1;
   OOOS_CHECK(EncodeFolderRequest(request, encoded, sizeof(encoded), &length) ==
              FolderProtocolStatus::kInvalidRequest);
   request.request = FolderRequest::kCreate;
+  request.name_length = 1;
   OOOS_CHECK(EncodeFolderRequest(request, encoded, 19, &length) ==
              FolderProtocolStatus::kBufferTooSmall);
 
   FolderReplyMessage reply{};
   reply.version = kFolderProtocolVersion;
-  OOOS_CHECK(EncodeFolderReply(reply, nullptr, 10, &length) ==
+  OOOS_CHECK(EncodeFolderReply(reply, nullptr, 18, &length) ==
              FolderProtocolStatus::kInvalidRequest);
-  OOOS_CHECK(EncodeFolderReply(reply, encoded, 10, nullptr) ==
+  OOOS_CHECK(EncodeFolderReply(reply, encoded, 18, nullptr) ==
              FolderProtocolStatus::kInvalidRequest);
   reply.version = kFolderProtocolVersion + 1;
   OOOS_CHECK(EncodeFolderReply(reply, encoded, sizeof(encoded), &length) ==
@@ -185,7 +214,7 @@ int InvalidEncode() {
   OOOS_CHECK(EncodeFolderReply(reply, encoded, sizeof(encoded), &length) ==
              FolderProtocolStatus::kInvalidRequest);
   reply.status = ServiceStatus::kOk;
-  OOOS_CHECK(EncodeFolderReply(reply, encoded, 9, &length) ==
+  OOOS_CHECK(EncodeFolderReply(reply, encoded, 17, &length) ==
              FolderProtocolStatus::kBufferTooSmall);
   return 0;
 }
@@ -233,7 +262,7 @@ int MalformedDecode() {
   bad[5] = 0;
   OOOS_CHECK(DecodeFolderRequest(bad, length, &decoded) ==
              FolderProtocolStatus::kMalformed);
-  bad[5] = 4;
+  bad[5] = 5;
   OOOS_CHECK(DecodeFolderRequest(bad, length, &decoded) ==
              FolderProtocolStatus::kMalformed);
   bad[5] = static_cast<uint8_t>(FolderRequest::kCreate);
@@ -244,23 +273,23 @@ int MalformedDecode() {
   OOOS_CHECK(DecodeFolderRequest(bad, length, &decoded) ==
              FolderProtocolStatus::kMalformed);
 
-  uint8_t reply_bytes[10] = {};
+  uint8_t reply_bytes[18] = {};
   reply_bytes[0] = kFolderProtocolVersion;
   FolderReplyMessage reply{};
-  OOOS_CHECK(DecodeFolderReply(nullptr, 10, &reply) ==
+  OOOS_CHECK(DecodeFolderReply(nullptr, 18, &reply) ==
              FolderProtocolStatus::kMalformed);
-  OOOS_CHECK(DecodeFolderReply(reply_bytes, 10, nullptr) ==
+  OOOS_CHECK(DecodeFolderReply(reply_bytes, 18, nullptr) ==
              FolderProtocolStatus::kMalformed);
-  OOOS_CHECK(DecodeFolderReply(reply_bytes, 9, &reply) ==
+  OOOS_CHECK(DecodeFolderReply(reply_bytes, 17, &reply) ==
              FolderProtocolStatus::kMalformed);
-  OOOS_CHECK(DecodeFolderReply(reply_bytes, 11, &reply) ==
+  OOOS_CHECK(DecodeFolderReply(reply_bytes, 19, &reply) ==
              FolderProtocolStatus::kMalformed);
   reply_bytes[0] = kFolderProtocolVersion + 1;
-  OOOS_CHECK(DecodeFolderReply(reply_bytes, 10, &reply) ==
+  OOOS_CHECK(DecodeFolderReply(reply_bytes, 18, &reply) ==
              FolderProtocolStatus::kMalformed);
   reply_bytes[0] = kFolderProtocolVersion;
   reply_bytes[5] = static_cast<uint8_t>(ServiceStatus::kInvalidMount) + 1;
-  OOOS_CHECK(DecodeFolderReply(reply_bytes, 10, &reply) ==
+  OOOS_CHECK(DecodeFolderReply(reply_bytes, 18, &reply) ==
              FolderProtocolStatus::kMalformed);
   return 0;
 }

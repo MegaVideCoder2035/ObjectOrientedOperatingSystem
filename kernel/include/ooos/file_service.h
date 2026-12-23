@@ -11,7 +11,8 @@ namespace ooos {
 
 class FileService {
  public:
-  void Initialize(VirtualFileSystem* filesystem);
+  void Initialize(VirtualFileSystem* filesystem, ServiceId service_id = 0);
+  void SetServiceId(ServiceId service_id) { service_id_ = service_id; }
   FileProtocolStatus Handle(ObjectId requester, const uint8_t* input,
                             uint32_t input_length, uint8_t* output,
                             uint32_t output_capacity, uint32_t* output_length);
@@ -19,10 +20,11 @@ class FileService {
   // encoded reply to the request's reply_endpoint. Returns kInvalidRequest when
   // no request is available or routing fails.
   FileProtocolStatus Dispatch(EndpointTable* endpoints, EndpointId service_endpoint,
-                              ObjectId owner);
+                              ObjectId owner, WakeList* wakes = nullptr);
 
  private:
   VirtualFileSystem* filesystem_;
+  ServiceId service_id_;
 };
 
 }  // namespace ooos

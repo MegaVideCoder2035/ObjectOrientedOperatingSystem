@@ -29,13 +29,15 @@ memory. The kernel validates every user pointer and length before it writes.
 | 5 | `Wait` | `rdi` = handle |
 | 6 | `Close` | `rdi` = handle |
 | 7 | `Exit` | none |
-| 8 | `CreateEndpoint` | `rdi` = public flag (nonzero means public to userspace), `rsi` = output handle address (u32) |
+| 8 | `CreateEndpoint` | `rdi` = public flag (nonzero means public to userspace), `rsi` = output handle address (u32), `rdx` = output endpoint ID address (u32) |
 | 9 | `OpenSendHandle` | `rdi` = endpoint ID, `rsi` = output handle address (u32) |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
-`CreateEndpoint` creates an endpoint owned by the caller and returns its
-receive handle. The handle has the `receive`, `wait`, and `close` rights.
+`CreateEndpoint` creates an endpoint owned by the caller. It writes the
+receive handle and the endpoint ID to the two user output addresses. The
+handle has the `receive`, `wait`, and `close` rights. The endpoint ID is what
+the caller puts in the reply endpoint field of service requests.
 `OpenSendHandle` creates a send handle for an open endpoint. It succeeds only
 when the endpoint is public to userspace or the caller has kernel privilege.
 The handle has the `send`, `wait`, and `close` rights.
@@ -192,22 +194,26 @@ process. The kernel launcher follows this contract:
    the endpoints, or creates send handles for the child. Handle numbers start
    at 0 in creation order. Every initial handle must still be open at launch.
 3. The launcher calls the process launcher with the child process, entry point,
-   stack top, and startup info address. The launcher writes the startup info
-   block through a memory writer. The kernel writer switches to the child
-   address space.
+   stack top, startup info address, and discovery endpoint ID. The launcher
+   writes the startup info block through a memory writer. The kernel writer
+   switches to the child address space.
 4. The launch routine sets the first user context and enqueues the process.
    The first run starts at the entry point with the stack top.
 
-The startup info block is little-endian:
+The startup info block version is 2 and is little-endian:
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 4 | Version (1). |
+| 0 | 4 | Version (2). |
 | 4 | 4 | Initial handle count. |
-| 8 | 4 * count | Initial handle numbers, in handle order (0, 1, 2, ...). |
+| 8 | 4 | Discovery service public endpoint ID (0 means none). |
+| 12 | 4 * count | Initial handle numbers, in handle order (0, 1, 2, ...). |
 
-The block size is `8 + 4 * handle_count` bytes. The whole block must be in
-writable user memory of the child.
+The block size is `12 + 4 * handle_count` bytes. The whole block must be in
+writable user memory of the child. A user process reads the discovery endpoint
+ID and calls `OpenSendHandle` to get a send handle to the discovery service.
+The discovery service handoff is documented in
+`docs/protocols/service_discovery.md`.
 
 First-run register state:
 
@@ -267,6 +273,10 @@ Implemented:
   never-allocated handle, closed handle, and unknown syscall number. The user
   program checks each `rax` result and stops on a mismatch. The boot check
   searches for the serial rejection markers.
+- `CreateEndpoint` writes both the receive handle and the endpoint ID; a
+  QEMU user process uses the ID as its reply endpoint.
+- Startup info block version 2 carries the discovery service endpoint ID, so a
+  user process can ask the discovery service for other services.
 - This specification.
 
 Not yet implemented:

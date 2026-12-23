@@ -22,6 +22,24 @@ enum class ProcessStatus {
   kInvalidStartupInfo,
 };
 
+// Saved ring-0 context for a kernel-level service process. Offsets are
+// fixed and used by the assembly context switchers in kernel/boot.S.
+struct KernelContext {
+  uint64_t rsp = 0;     // offset 0
+  uint64_t rip = 0;     // offset 8
+  uint64_t rflags = 0;  // offset 16
+  uint64_t rbx = 0;     // offset 24
+  uint64_t rbp = 0;     // offset 32
+  uint64_t r12 = 0;     // offset 40
+  uint64_t r13 = 0;     // offset 48
+  uint64_t r14 = 0;     // offset 56
+  uint64_t r15 = 0;     // offset 64
+  uint64_t rdi = 0;     // offset 72
+  uint64_t cr3 = 0;     // offset 80
+  bool valid = false;   // offset 88
+  uint64_t stack_top = 0;  // offset 96
+};
+
 struct ProcessInfo {
   ProcessId id;
   ProcessId parent_id;
@@ -39,6 +57,7 @@ struct ProcessInfo {
     uint64_t ss;
     bool valid;
   } user_context;
+  KernelContext kernel_context;
 };
 
 class ProcessTable {
@@ -58,6 +77,9 @@ class ProcessTable {
                                const ProcessInfo::UserContext& context);
   bool GetUserContext(ProcessId process_id,
                       ProcessInfo::UserContext* context) const;
+  ProcessStatus SetKernelContext(ProcessId process_id,
+                                 const KernelContext& context);
+  bool GetKernelContext(ProcessId process_id, KernelContext* context) const;
   ProcessId RootProcess() const { return root_process_id_; }
 
  private:

@@ -6,12 +6,19 @@ namespace ooos {
 namespace {
 
 constexpr uint32_t kRequestHeaderSize = 19;
-constexpr uint32_t kReplySize = 10;
+constexpr uint32_t kReplySize = 18;
 
 bool ValidRequest(FolderRequest request) {
   const uint8_t value = static_cast<uint8_t>(request);
   return value >= static_cast<uint8_t>(FolderRequest::kCreate) &&
-         value <= static_cast<uint8_t>(FolderRequest::kMount);
+         value <= static_cast<uint8_t>(FolderRequest::kLookupPath);
+}
+
+bool ValidNameLength(FolderRequest request, uint32_t length) {
+  if (length == 0) return false;
+  if (request == FolderRequest::kLookupPath)
+    return length <= kMaximumFolderPath;
+  return length <= kMaximumFolderName;
 }
 
 bool ValidServiceStatus(ServiceStatus status) {
@@ -26,8 +33,8 @@ FolderProtocolStatus EncodeFolderRequest(const FolderRequestMessage& request,
                                           uint32_t* length) {
   if (output == nullptr || length == nullptr ||
       request.version != kFolderProtocolVersion ||
-      !ValidRequest(request.request) || request.name_length == 0 ||
-      request.name_length > kMaximumFolderName)
+      !ValidRequest(request.request) ||
+      !ValidNameLength(request.request, request.name_length))
     return FolderProtocolStatus::kInvalidRequest;
   const uint32_t encoded_length = kRequestHeaderSize + request.name_length;
   if (capacity < encoded_length || encoded_length > kMaximumFolderMessageSize)
@@ -53,14 +60,15 @@ FolderProtocolStatus DecodeFolderRequest(const uint8_t* input, uint32_t length,
       input[0] != kFolderProtocolVersion ||
       !ValidRequest(static_cast<FolderRequest>(input[5])))
     return FolderProtocolStatus::kMalformed;
+  const FolderRequest decoded_request = static_cast<FolderRequest>(input[5]);
   const uint32_t name_length = input[18];
-  if (name_length == 0 || name_length > kMaximumFolderName ||
+  if (!ValidNameLength(decoded_request, name_length) ||
       length != kRequestHeaderSize + name_length)
     return FolderProtocolStatus::kMalformed;
   *request = FolderRequestMessage{};
   request->version = input[0];
   request->request_id = wire::Read32(input + 1);
-  request->request = static_cast<FolderRequest>(input[5]);
+  request->request = decoded_request;
   request->folder = wire::Read32(input + 6);
   request->service = wire::Read32(input + 10);
   request->reply_endpoint = wire::Read32(input + 14);
@@ -83,6 +91,8 @@ FolderProtocolStatus EncodeFolderReply(const FolderReplyMessage& reply,
   wire::Write32(output + 1, reply.request_id);
   output[5] = static_cast<uint8_t>(reply.status);
   wire::Write32(output + 6, reply.folder);
+  wire::Write32(output + 10, reply.service);
+  wire::Write32(output + 14, reply.endpoint);
   *length = kReplySize;
   return FolderProtocolStatus::kOk;
 }
@@ -98,6 +108,8 @@ FolderProtocolStatus DecodeFolderReply(const uint8_t* input, uint32_t length,
   reply->request_id = wire::Read32(input + 1);
   reply->status = static_cast<ServiceStatus>(input[5]);
   reply->folder = wire::Read32(input + 6);
+  reply->service = wire::Read32(input + 10);
+  reply->endpoint = wire::Read32(input + 14);
   return FolderProtocolStatus::kOk;
 }
 

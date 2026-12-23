@@ -15,11 +15,11 @@ what is not yet complete, and a reviewable completion condition.
 | Boot/build | Prototype complete; shared `core/` runtime and allocator compiled into the kernel | `kernel/boot.S`, `kernel/Makefile`, `core/`, QEMU check | Validate more boot failure modes |
 | CPU/interrupts | Basic setup only | `kernel/cpu.cpp`, `kernel/timer.cpp` | Real exception and IRQ dispatch |
 | Memory | Physical allocator/mapping with page ownership metadata, safe freeing, address-space teardown; shared core allocator with bitset chunks and small-portion ledger wired to a fixed kernel arena | `kernel/memory.cpp`, `kernel/kernel.cpp`, `core/allocator.cpp`, `kernel/kernel_allocator.cpp` | Multiboot memory-map parsing, dynamic arena backing, fault teardown, broader mapping tests |
-| Processes | Manual user-mode demonstration; exited processes can be destroyed with address-space cleanup; saved user context holds all general registers and iretq fields; scheduler wakeup and state transition validation work with host boundary tests; kernel-only launch contract writes the startup info block and seeds initial handles | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/kernel.cpp`, `tests/unit/kernel/scheduler_test.cpp`, `tests/unit/kernel/process_launch_test.cpp` | General process images, parent-exit policy, and broader scheduling validation |
+| Processes | Manual user-mode demonstration; exited processes can be destroyed with address-space cleanup; saved user context holds all general registers and iretq fields; scheduler wakeup and state transition validation work with host boundary tests; kernel-only launch contract writes startup info version 2 with initial handles and discovery endpoint ID; ring-0 kernel service processes run with own address spaces and kernel-compiled loops | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `tests/unit/kernel/` | General process images, parent-exit policy, and broader scheduling validation |
 | Objects | Policy helpers and process-scoped handle tables with rights have host tests | `kernel/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
-| Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-9; blocking send with sender waitlist, blocking receive with kernel copy; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
+| Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-9; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
-| Services/VFS | In-memory kernel helpers; folder and file protocols are versioned, carry request IDs, and have host tests; service registry and folder tree including path lookup have host tests | `kernel/*service.cpp`, `kernel/vfs.cpp`, `tests/unit/protocol/`, `tests/unit/kernel/service_test.cpp`, `docs/protocols/` | Real service processes and routed mounts |
+| Services/VFS | Folder, native filesystem, and discovery services run as ring-0 kernel bootstrap service processes with own address spaces, public endpoints, cooperative kernel loops, and ensure_alive supervision; failure side effects, timer clock, startup-info discovery handoff, and QEMU user discovery plus full create/write/lookup/read file flow work; VFS splits namespace, mount table, driver interface, and POSIX path lookup with mount-aware routing; chunked file I/O works with file protocol version 2; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/filesystem.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Requester capability checks and per-driver namespaces |
 | Storage | Volatile fixed-size tables | `kernel/filesystem.cpp`, `kernel/compat_fs.cpp` | Block device and persistence |
 | Drivers/windowing | Not started | No module/ or userspace/ subsystem exists | Separately loaded modules and userspace window manager |
 | Executables/compatibility | Not started | No loader or compatibility library exists | ELF loader, POSIX layer, later PE/WinAPI |
@@ -197,8 +197,10 @@ process system.
    handles in the child table, writes the startup info block, sets the first
    user context with only `rdi` set to the block address, and enqueues the
    process. The kernel creates initial handles for the child before launch.
-   Version 1 has no user launch syscall. Initial boot-service discovery
-   remains open.
+   Version 1 has no user launch syscall. The initial boot-service discovery
+   contract is decided in `docs/protocols/service_discovery.md`. The registry
+   query, discovery protocol codec, discovery service handler, client handoff,
+   and QEMU discovery/folder routing are implemented with host and boot tests.
 
 ### Completion condition
 
@@ -291,39 +293,68 @@ safe to decode from untrusted message bytes.
 
 ## Milestone 6: Real service processes and end-to-end VFS
 
-The current folder/file services are kernel C++ objects. Their `Dispatch()`
-methods process one request but do not constitute service processes.
+The folder and native filesystem services now run as kernel-level bootstrap
+service processes with owned public listening endpoints. The VFS namespace and
+file tables are still in-memory prototypes. The service and discovery
+contracts are decided in `docs/protocols/service_discovery.md` and
+`docs/protocols/service_lifecycle.md`: the VFS and its bootstrap services are
+part of the kernel image and run as separate processes; other services are
+loaded modules. A kernel global registry and discovery protocol provide
+name-based lookup like DNS.
 
 ### 6A. Service process framework
 
-1. Add `kernel/include/ooos/service_process.h` and a service-process launcher.
-2. Give each service an owned endpoint, a service loop, a lifecycle state, and
-   a controlled shutdown path.
-3. Start folder and native filesystem services as actual kernel-level process
-   contexts from `BootServiceManager`.
-4. Route service failures and exits through a defined boot-service manager
-   policy.
-5. Change QEMU tests so the user-side request reaches the service through the
-   syscall/message ABI, rather than calling `Handle()` directly.
+1. [done] Add `kernel/include/ooos/service_process.h` and
+   `kernel/service_process.cpp` with lifecycle states, owned endpoints, loop
+   callbacks, and controlled shutdown. Host tests cover lifecycle and restart
+   behavior.
+2. [done] Add the versioned discovery protocol codec
+   (`kernel/discovery_protocol.cpp`), the discovery service handler
+   (`kernel/discovery_service.cpp`), and a registry endpoint lookup query. Host
+   tests cover lookup statuses and endpoint dispatch.
+3. [done] Start folder, native filesystem, and discovery services as ring-0
+   kernel-level service processes from `BootServiceManager::StartProcesses`.
+   Each service process owns a public endpoint and is registered with
+   `ensure_alive` set. Service loops run as kernel threads compiled into the
+   kernel image. Host and kernel smoke tests route service requests through
+   endpoints and service processes.
+4. [done] Service failures and exits use the `ensure_alive` restart policy
+   with exponential backoff capped at 15 seconds; services without
+   `ensure_alive` are disabled. Failure side effects unregister service names,
+   wake blocked clients, mark mounts unavailable, and emit one bounded COM1
+   line through a log sink. The service clock reads the PIT timer tick count.
+   Host and smoke tests cover restart after failure and the side effects.
+5. [done] QEMU user code reads the discovery endpoint ID from startup info,
+   opens a discovery send handle, creates a reply endpoint with its endpoint
+   ID, discovers the folder service, and sends a folder lookup through the
+   syscall/message ABI. The user checks the reply fields and exits only when
+   they match.
 
 ### 6B. VFS and filesystem routing
 
-1. Split folder namespace, mount table, and filesystem driver interfaces into
-   separate headers under `kernel/include/ooos/`.
-2. Make path lookup cross mount boundaries and route file operations to the
-   mounted service endpoint.
-3. Add requester capability checks to folder and file requests. Do not trust a
+1. [done] Replace the in-memory mock folder and file tables with a working VFS
+   while keeping the VFS namespace and bootstrap services in the kernel image.
+   The VFS now owns bounded namespace, mount, path, and driver operations.
+2. [done] Split folder namespace, mount table, and filesystem driver interfaces
+   into `vfs_namespace.h`, `mount_table.h`, and `filesystem_driver.h` under
+   `kernel/include/ooos/`.
+3. [done] Make path lookup cross mount boundaries and route file operations to
+   the mounted service endpoint. Folder path lookup returns the service ID and
+   public endpoint ID; the file service checks the folder mount.
+4. Requester capability checks are deferred by user decision. Do not trust a
    requester's numeric ID or a payload-supplied object ID as authorization.
-4. Define path normalization, root behavior, component limits, mount/unmount
-   lifetime, and error propagation in `docs/protocols/vfs.md`.
-5. Make protocol payload limits derive from `kMaximumMessageSize`, or add
-   chunked read/write requests for larger files.
+5. [done] Define path normalization, root behavior, component limits,
+   mount/unmount lifetime, and error propagation in `docs/protocols/vfs.md`.
+6. [done] Add chunked read/write requests for larger files. File protocol
+   version 2 carries a byte offset and returns each chunk with the file size.
+   Payload limits derive from the fixed protocol message size and header sizes.
 
 ### Completion condition
 
 A user process creates, looks up, reads, and writes files through messages to a
 separate service process. The kernel transports messages but does not perform
-filesystem policy or format parsing.
+filesystem policy or format parsing. The VFS stores real folder and file
+behavior rather than fixed mock tables.
 
 ## Milestone 7: EROFS-first boot and modular storage
 
@@ -466,9 +497,14 @@ These are required before calling the corresponding subsystem complete:
 3. [done] Native message ABI version 1 blocking semantics are implemented.
    The kernel-only process launch contract for initial handles and the
    syscall-level malformed-buffer and stale-handle tests are implemented.
-4. Launch folder and file services as real service processes.
-5. Route one complete user file operation end-to-end through syscalls, service
-   messages, VFS routing, and a reply endpoint.
+4. [done] Folder, file, and discovery services start at boot as ring-0 kernel
+   service processes with the lifecycle framework, failure side effects, timer
+   clock, discovery client handoff, and user-side discovery/QEMU routing.
+5. [done] Route one complete user file operation end-to-end through syscalls,
+   service messages, discovery, a reply endpoint, and mount routing, and
+   replace the mock VFS tables with the split VFS interfaces and POSIX path
+   lookup. Chunked file I/O is implemented. Requester capability checks and
+   per-driver namespaces remain open in 6B.
 6. Only then add persistence and compatibility drivers.
 
 This order closes the prototype's most serious correctness and isolation gaps
@@ -860,3 +896,172 @@ serial rejection markers.
 Remaining for Milestone 4: none of the implementation steps. Remaining for
 Milestone 3B: general process images, parent-exit policy, and boot-service
 discovery.
+
+## Completed increment: service process framework and service discovery
+
+The user settled the service architecture. The VFS and its root folder and
+native filesystem services are part of the kernel image because no file can be
+loaded before they work. They still run as separate kernel-level service
+processes. Services are message servers with a public listening endpoint.
+Clients discover services by name through the kernel-level global registry and
+a discovery protocol. The kernel boot service manager starts and supervises
+services. A service marked `ensure_alive` is restarted with exponential
+backoff capped at 15 seconds. A service without `ensure_alive` is disabled on
+failure or exit. Journaling and dmesg-style logging are long-term goals.
+
+`kernel/include/ooos/service_process.h` and `kernel/service_process.cpp` add
+the service process lifecycle and restart policy with injected time for tests.
+`kernel/include/ooos/discovery_protocol.h`,
+`kernel/discovery_protocol.cpp`, `kernel/include/ooos/discovery_service.h`,
+`kernel/discovery_service.cpp`, and `ServiceRegistry::LookupEndpoint` add
+versioned service-name discovery over the global registry.
+`kernel/include/ooos/service_manager.h` and `kernel/service_manager.cpp` add
+`BootServiceManager::StartProcesses`: it creates kernel-level folder and
+native-fs processes, gives each an owned public endpoint, registers them in
+the global registry, mounts the system tree, and starts them under the service
+lifecycle manager with `ensure_alive` set.
+
+The decision documents are `docs/protocols/service_discovery.md` and
+`docs/protocols/service_lifecycle.md`. `ARCHITECTURE.md`, `PHILOSOPHY.md`,
+`docs/protocols/folder_protocol.md`, and `docs/protocols/file_protocol.md`
+were updated to remove the old in-kernel C++ service statements and to record
+the bootstrap-service, discovery, and restart decisions.
+
+New host tests cover service process lifecycle and backoff, discovery protocol
+round trips and validation, discovery service lookups and dispatch, and boot
+service process start with folder and file requests. `kernel/kernel.cpp` adds
+`RunServiceProcessSmokeTest` and the marker
+`OOOS: service process smoke test passed`. `make -C tests test` passes with 84
+tests. `make -C kernel` builds the image. `make -C kernel check` passes through
+QEMU boot and matches the new marker.
+
+Remaining for Milestone 6B: requester capability checks and chunked file I/O.
+
+## Completed increment: VFS interfaces, POSIX paths, mount routing, and user file flow
+
+The VFS is split into `vfs_namespace.h` (`FolderTree`), `mount_table.h`
+(`MountTable`), `filesystem_driver.h` (`FileSystemDriver`), and `vfs.h`
+(`VirtualFileSystem`). `kernel/vfs_namespace.cpp` and `kernel/mount_table.cpp`
+contain the separate implementations. `FileSystemDriver` uses explicit
+function pointers instead of virtual dispatch because the freestanding kernel
+does not run global constructors; virtual dispatch left the driver vtable
+uninitialized.
+
+`VirtualFileSystem::ResolvePath` implements the POSIX-style path rules from
+`docs/protocols/vfs.md`: absolute and relative paths, `.` and `..`, repeated
+slashes, trailing slashes for folders, 31-byte component limit, and 44-byte
+path limit. It checks mount availability while crossing folders. `FolderService`
+now supports `kLookupPath` and returns the target folder, mounted service ID,
+and public endpoint ID in the version 2 folder reply. The folder protocol reply
+is 18 bytes and version 2. `FileService` uses `object` as the parent folder ID
+for create and lookup, rejects folders not mounted to its own service, and
+reads and writes through the driver interface.
+
+`BootServiceManager` passes the registry to `FolderService` and updates the
+file service ID when native-fs restarts. Host tests cover folder protocol
+version 2, namespace and mount table split, POSIX path rules, mount routing,
+driver file operations, and a full folder-search plus file create/write/lookup/
+read flow through service endpoints. The QEMU user process now discovers the
+folder service, resolves `/system/storage`, opens the returned native-fs
+endpoint, creates `boot.log`, writes `hello`, looks it up, reads it back, and
+exits only after every check passes.
+
+`make -C tests test` passes with 86 tests.
+`make -C kernel check` passes through QEMU boot with two user process exits
+and no kernel fault.
+
+## Completed increment: ring-0 kernel service processes and discovery routing
+
+The user chose to implement kernel service processes as ring-0 processes with
+separate address spaces and kernel-compiled code. The long-term rule is that
+only the VFS and EROFS stay kernel-resident; other services move to the loader
+when it exists. Discovery and the native filesystem service remain temporary
+kernel bootstrap services.
+
+`ProcessInfo` now has a `KernelContext` with saved kernel stack, instruction,
+callee-saved registers, CR3, and stack top. `kernel/boot.S` adds
+`SaveKernelContext`, `RestoreKernelContext`, and `EnterUserFromKernel`.
+`kernel/kernel.cpp` creates a ring-0 thread for each bootstrap service with its
+own address space and a physical stack page mapped through the shared kernel
+identity mapping. Kernel service threads yield cooperatively to the scheduler;
+failed threads block and respawn from the lifecycle start callback.
+`TimerInterrupt` calls `ServiceProcessManager::Poll` to restart due services.
+
+`BootServiceManager::StartProcesses` now also starts the discovery service as a
+kernel process with its own public endpoint and `ensure_alive` lifecycle entry.
+Service dispatch passes a `WakeList`, and the kernel wake sink wakes blocked
+user receivers when a service sends a reply.
+
+User process launch now writes startup info version 2. The block includes the
+discovery service endpoint ID at offset 8 and moves initial handles to offset
+12. `CreateEndpoint` now takes a third argument (`rdx`) and writes both the
+receive handle and the endpoint ID. A new QEMU user process reads the discovery
+endpoint ID, opens a discovery send handle, creates a public reply endpoint,
+looks up `folder`, opens the folder service, sends a folder lookup, checks the
+reply, and exits only after every check passes. The kernel boot check now also
+matches `OOOS: kernel service process scheduled`.
+
+Host tests cover discovery routing through `BootServiceManager`, thread sink
+launch counts, startup info version 2, `CreateEndpoint` output validation, and
+kernel context storage. `make -C tests test` passes with 84 tests.
+`make -C kernel check` passes through QEMU boot.
+
+## Completed increment: service failure side effects and timer clock
+
+A failed or stopped bootstrap service now tears down its runtime state.
+`ServiceCallbacks` has an `on_failure` callback that runs on every failure.
+`BootServiceManager` uses start, stop, and failure callbacks to close the
+service endpoint, pass the endpoint wake list to a wake sink, unregister the
+service name, mark mounts of that service unavailable, and emit one bounded log
+line. On restart, the start callback creates a new public endpoint, registers
+the name again, restores the mount, and rebinds the mount if the service ID
+changed. A controlled stop does not schedule a restart.
+
+`FolderTree` tracks mount availability. `GetMount` returns `kInvalidMount`
+while the mounted service is unavailable. `SetMountAvailable` and `RebindMount`
+support failure and restart handling. `VirtualFileSystem` exposes both
+operations.
+
+The kernel service clock is connected to the timer. `TimerInterrupt` calls
+`TimerTick`, `TimerMilliseconds` converts 100 Hz ticks to milliseconds, and
+`InitializeTimer` resets the tick count. Host tests cover failure callbacks,
+mount availability and rebind, endpoint close wakeups, registry removal, log
+lines, restart, and controlled stop. The kernel smoke test checks the same
+failure and restart path with the timer clock and records the log line.
+
+`make -C tests test` passes with 84 tests. `make -C kernel` builds the image.
+`make -C kernel check` passes through QEMU boot.
+
+## Completed increment: chunked file I/O and file protocol version 2
+
+The file protocol is now version 2 and supports chunked reads and writes. The
+request and reply headers are 19 bytes. Requests carry a byte offset. Replies
+carry the chunk offset, the file size after the operation, and up to 45 content
+bytes. The payload limit derives from `kMaximumFileMessageSize` minus the
+request header size. Names and paths are unchanged.
+
+`DictionaryFileSystem` and the `FileSystemDriver` interface now accept a byte
+offset for read and write. Reads return up to the caller capacity and zero
+bytes at or past the end. Writes overwrite at the offset, grow the file, and
+zero-fill any gap. A zero-length write at offset 0 truncates the file. The VFS
+exposes offset reads and writes plus `FileSize`.
+
+`FileService` routes create and lookup to the mounted driver, returns the
+current size on lookup and read, and applies offset read and write requests.
+A read at the end returns an empty chunk with the file size. The file protocol
+and VFS documents describe chunk semantics and state that a standard client
+library or file API should hide chunking from applications.
+
+`docs/protocols/file_protocol.md` and `docs/protocols/vfs.md` describe the new
+layout and chunk rules. `.agents/ARCHITECTURE.md` records that client code
+should not manage chunks directly. The QEMU user file flow uses the version 2
+layout and checks the read chunk offset, total size, content length, and bytes.
+Host tests cover version 2 codec boundaries, offset driver behavior, truncate
+and gap fill, and a 100-byte file sent and read in 45-byte chunks through the
+native filesystem service process.
+
+`make -C tests test` passes with 86 tests.
+`make -C kernel check` passes through QEMU boot.
+
+Remaining for Milestone 6B: requester capability checks (deferred) and
+per-driver namespaces.

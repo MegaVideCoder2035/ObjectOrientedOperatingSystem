@@ -208,9 +208,13 @@ int MalformedBuffers() {
                    receive_handle, kBadAddress);
   OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
 
-  // CreateEndpoint and OpenSendHandle validate their handle outputs.
+  // CreateEndpoint and OpenSendHandle validate their outputs.
+  uint32_t endpoint_output = 0;
   outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kCreateEndpoint, 1,
-                   kBadAddress);
+                   kBadAddress, reinterpret_cast<uint64_t>(&endpoint_output));
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kCreateEndpoint, 1,
+                   reinterpret_cast<uint64_t>(&endpoint_output), kBadAddress);
   OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
   outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kOpenSendHandle,
                    endpoint, kBadAddress);
@@ -290,13 +294,16 @@ int NormalAndBlockingFlow() {
              MessageStatus::kOk);
   OOOS_CHECK(receive_handle == 0);
 
-  // CreateEndpoint writes the new handle to user memory.
+  // CreateEndpoint writes the new handle and endpoint ID to user memory.
   uint32_t created_handle = 0xFFFFFFFFu;
-  SyscallOutcome outcome =
-      Invoke(&fixture, fixture.owner, NativeSyscall::kCreateEndpoint, 1,
-             reinterpret_cast<uint64_t>(&created_handle));
+  uint32_t created_endpoint = 0;
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.owner, NativeSyscall::kCreateEndpoint, 1,
+      reinterpret_cast<uint64_t>(&created_handle),
+      reinterpret_cast<uint64_t>(&created_endpoint));
   OOOS_CHECK(outcome.status == MessageStatus::kOk);
   OOOS_CHECK(created_handle == 1);
+  OOOS_CHECK(created_endpoint != 0);
 
   // OpenSendHandle writes the new handle to user memory.
   uint32_t opened_handle = 0xFFFFFFFFu;

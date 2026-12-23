@@ -11,16 +11,18 @@ namespace ooos {
 
 // Startup info block that the kernel writes into a new process's address
 // space before the process first runs. The layout is little-endian:
-//   offset 0: u32 version (1)
+//   offset 0: u32 version (2)
 //   offset 4: u32 handle_count
-//   offset 8: handle_count u32 initial handle numbers, in handle order
+//   offset 8: u32 discovery endpoint ID (0 means none)
+//   offset 12: handle_count u32 initial handle numbers, in handle order
 // See docs/protocols/native_message_abi.md, "Process launch contract".
 struct StartupInfoLayout {
-  static constexpr uint32_t kVersion = 1;
+  static constexpr uint32_t kVersion = 2;
   static constexpr uint32_t kVersionOffset = 0;
   static constexpr uint32_t kHandleCountOffset = 4;
-  static constexpr uint32_t kHandlesOffset = 8;
-  static constexpr uint32_t kHeaderBytes = 8;
+  static constexpr uint32_t kDiscoveryEndpointOffset = 8;
+  static constexpr uint32_t kHandlesOffset = 12;
+  static constexpr uint32_t kHeaderBytes = 12;
   static constexpr uint64_t kUserCodeSegment = 0x23;
   static constexpr uint64_t kUserStackSegment = 0x2B;
   static constexpr uint64_t kUserRflags = 0x202;
@@ -48,7 +50,8 @@ class ProcessLauncher {
   // table must hold only open initial handles, numbered from 0 in order.
   ProcessStatus Launch(ProcessId process, uint64_t entry_point,
                        uint64_t stack_pointer, uint64_t startup_info_address,
-                       const ProcessMemoryWriter& writer);
+                       const ProcessMemoryWriter& writer,
+                       uint32_t discovery_endpoint = 0);
 
  private:
   ProcessTable* processes_ = nullptr;

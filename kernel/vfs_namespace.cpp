@@ -1,0 +1,107 @@
+#include "ooos/vfs_namespace.h"
+
+namespace ooos {
+namespace {
+
+bool ValidName(const char* name, uint32_t maximum) {
+  if (name == nullptr || name[0] == '\0') return false;
+  for (uint32_t index = 0; index < maximum; ++index) {
+    if (name[index] == '\0') return true;
+  }
+  return false;
+}
+
+bool SameName(const char* left, const char* right) {
+  for (uint32_t index = 0;; ++index) {
+    if (left[index] != right[index]) return false;
+    if (left[index] == '\0') return true;
+  }
+}
+
+void CopyName(char* destination, const char* source, uint32_t maximum) {
+  uint32_t index = 0;
+  for (; index < maximum && source[index] != '\0'; ++index)
+    destination[index] = source[index];
+  destination[index] = '\0';
+}
+
+}  // namespace
+
+void FolderTree::Initialize() {
+  for (uint32_t index = 0; index < kMaximumFolders; ++index) {
+    folders_[index].occupied = false;
+    folders_[index].id = 0;
+    folders_[index].parent = 0;
+    for (uint32_t child = 0; child < kMaximumChildren; ++child) {
+      folders_[index].children[child].occupied = false;
+      folders_[index].children[child].id = 0;
+      folders_[index].children[child].name[0] = '\0';
+    }
+  }
+  folders_[0].occupied = true;
+  folders_[0].id = 1;
+  folders_[0].parent = 1;
+  next_id_ = 2;
+}
+
+bool FolderTree::IsValid(FolderId folder) const {
+  return folder >= 1 && folder <= kMaximumFolders &&
+         folders_[folder - 1].occupied;
+}
+
+ServiceStatus FolderTree::Create(FolderId parent, const char* name,
+                                 FolderId* folder) {
+  if (!ValidName(name, kMaximumFolderName + 1) || folder == nullptr)
+    return ServiceStatus::kInvalidName;
+  if (!IsValid(parent)) return ServiceStatus::kNotFound;
+  Folder& target = folders_[parent - 1];
+  for (uint32_t index = 0; index < kMaximumChildren; ++index) {
+    if (target.children[index].occupied &&
+        SameName(target.children[index].name, name))
+      return ServiceStatus::kAlreadyRegistered;
+  }
+  if (next_id_ > kMaximumFolders) return ServiceStatus::kTableFull;
+  uint32_t child_slot = kMaximumChildren;
+  for (uint32_t index = 0; index < kMaximumChildren; ++index) {
+    if (!target.children[index].occupied) {
+      child_slot = index;
+      break;
+    }
+  }
+  if (child_slot == kMaximumChildren) return ServiceStatus::kTableFull;
+  const FolderId id = next_id_++;
+  Folder& created = folders_[id - 1];
+  created.occupied = true;
+  created.id = id;
+  created.parent = parent;
+  target.children[child_slot].occupied = true;
+  target.children[child_slot].id = id;
+  CopyName(target.children[child_slot].name, name, kMaximumFolderName);
+  *folder = id;
+  return ServiceStatus::kOk;
+}
+
+ServiceStatus FolderTree::Lookup(FolderId parent, const char* name,
+                                  FolderId* folder) const {
+  if (!ValidName(name, kMaximumFolderName + 1) || folder == nullptr)
+    return ServiceStatus::kInvalidName;
+  if (!IsValid(parent)) return ServiceStatus::kNotFound;
+  const Folder& source = folders_[parent - 1];
+  for (uint32_t index = 0; index < kMaximumChildren; ++index) {
+    if (source.children[index].occupied &&
+        SameName(source.children[index].name, name)) {
+      *folder = source.children[index].id;
+      return ServiceStatus::kOk;
+    }
+  }
+  return ServiceStatus::kNotFound;
+}
+
+ServiceStatus FolderTree::Parent(FolderId folder, FolderId* parent) const {
+  if (!IsValid(folder) || parent == nullptr)
+    return ServiceStatus::kNotFound;
+  *parent = folders_[folder - 1].parent;
+  return ServiceStatus::kOk;
+}
+
+}  // namespace ooos

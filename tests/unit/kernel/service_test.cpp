@@ -1,6 +1,8 @@
 #include <cstdint>
 
+#include "ooos/mount_table.h"
 #include "ooos/service.h"
+#include "ooos/vfs_namespace.h"
 #include "test_harness.h"
 
 namespace {
@@ -8,6 +10,7 @@ namespace {
 using ooos::EndpointId;
 using ooos::FolderId;
 using ooos::FolderTree;
+using ooos::MountTable;
 using ooos::ObjectId;
 using ooos::ServiceId;
 using ooos::ServiceRegistry;
@@ -59,6 +62,15 @@ int ServiceRegistryBasics() {
   // The kernel requester (ID 1) may inspect any service.
   OOOS_CHECK(services.Get(service, 1, &owner, &endpoint) ==
              ServiceStatus::kOk);
+  EndpointId by_id = 0;
+  OOOS_CHECK(services.LookupEndpointForService(service, &by_id) ==
+             ServiceStatus::kOk && by_id == 3);
+  OOOS_CHECK(services.LookupEndpointForService(service, nullptr) ==
+             ServiceStatus::kNotFound);
+  OOOS_CHECK(services.LookupEndpointForService(0, &by_id) ==
+             ServiceStatus::kNotFound);
+  OOOS_CHECK(services.LookupEndpointForService(99, &by_id) ==
+             ServiceStatus::kNotFound);
 
   OOOS_CHECK(services.Unregister(service, 4) ==
              ServiceStatus::kPermissionDenied);
@@ -169,7 +181,7 @@ int FolderTreeLimits() {
   return 0;
 }
 
-int FolderTreeLookupPath() {
+int FolderTreeParent() {
   FolderTree folders;
   folders.Initialize();
   FolderId system = 0;
@@ -178,79 +190,63 @@ int FolderTreeLookupPath() {
              ServiceStatus::kOk);
   OOOS_CHECK(folders.Create(system, "services", &services) ==
              ServiceStatus::kOk);
-
-  FolderId child = 0;
-  // Absolute and relative paths from the root.
-  OOOS_CHECK(folders.LookupPath(folders.Root(), "/system/services", &child) ==
-             ServiceStatus::kOk);
-  OOOS_CHECK(child == services);
-  OOOS_CHECK(folders.LookupPath(folders.Root(), "system/services", &child) ==
-             ServiceStatus::kOk);
-  OOOS_CHECK(child == services);
-  OOOS_CHECK(folders.LookupPath(folders.Root(), "system", &child) ==
-             ServiceStatus::kOk);
-  OOOS_CHECK(child == system);
-  // "/" returns the starting folder.
-  OOOS_CHECK(folders.LookupPath(folders.Root(), "/", &child) ==
-             ServiceStatus::kOk);
-  OOOS_CHECK(child == folders.Root());
-  OOOS_CHECK(folders.LookupPath(system, "/", &child) == ServiceStatus::kOk);
-  OOOS_CHECK(child == system);
-
-  // A missing component fails with kNotFound.
-  OOOS_CHECK(folders.LookupPath(folders.Root(), "system/missing", &child) ==
-             ServiceStatus::kNotFound);
-  OOOS_CHECK(folders.LookupPath(folders.Root(), "/missing/services", &child) ==
-             ServiceStatus::kNotFound);
-  // An empty path and empty components are invalid names.
-  OOOS_CHECK(folders.LookupPath(folders.Root(), "", &child) ==
-             ServiceStatus::kInvalidName);
-  OOOS_CHECK(folders.LookupPath(folders.Root(), "system//services", &child) ==
-             ServiceStatus::kInvalidName);
-  OOOS_CHECK(folders.LookupPath(folders.Root(), "/system//services", &child) ==
-             ServiceStatus::kInvalidName);
-  // A component longer than kMaximumFolderName is rejected.
-  char long_path[ooos::kMaximumFolderName + 2]{};
-  for (uint32_t index = 0; index < ooos::kMaximumFolderName + 1; ++index)
-    long_path[index] = 'a';
-  OOOS_CHECK(folders.LookupPath(folders.Root(), long_path, &child) ==
-             ServiceStatus::kInvalidName);
-  // Invalid start folder or null arguments.
-  OOOS_CHECK(folders.LookupPath(0, "/", &child) == ServiceStatus::kNotFound);
-  OOOS_CHECK(folders.LookupPath(99, "/", &child) ==
-             ServiceStatus::kNotFound);
-  OOOS_CHECK(folders.LookupPath(folders.Root(), nullptr, &child) ==
-             ServiceStatus::kNotFound);
-  OOOS_CHECK(folders.LookupPath(folders.Root(), "/", nullptr) ==
-             ServiceStatus::kNotFound);
+  FolderId parent = 0;
+  OOOS_CHECK(folders.Parent(system, &parent) == ServiceStatus::kOk);
+  OOOS_CHECK(parent == folders.Root());
+  OOOS_CHECK(folders.Parent(services, &parent) == ServiceStatus::kOk);
+  OOOS_CHECK(parent == system);
+  OOOS_CHECK(folders.Parent(folders.Root(), &parent) == ServiceStatus::kOk);
+  OOOS_CHECK(parent == folders.Root());
+  OOOS_CHECK(folders.Parent(0, &parent) == ServiceStatus::kNotFound);
+  OOOS_CHECK(folders.Parent(99, &parent) == ServiceStatus::kNotFound);
+  OOOS_CHECK(folders.Parent(system, nullptr) == ServiceStatus::kNotFound);
+  OOOS_CHECK(folders.IsValid(services));
+  OOOS_CHECK(!folders.IsValid(0));
+  OOOS_CHECK(!folders.IsValid(99));
   return 0;
 }
 
-int FolderTreeMount() {
-  FolderTree folders;
-  folders.Initialize();
-  FolderId system = 0;
-  OOOS_CHECK(folders.Create(folders.Root(), "system", &system) ==
-             ServiceStatus::kOk);
+int MountTableBasics() {
+  MountTable mounts;
+  mounts.Initialize();
+  const FolderId system = 2;
   ServiceId mounted = 0;
-  OOOS_CHECK(folders.Unmount(system) == ServiceStatus::kNotFound);
-  OOOS_CHECK(folders.GetMount(system, &mounted) ==
+  OOOS_CHECK(mounts.Unmount(system) == ServiceStatus::kNotFound);
+  OOOS_CHECK(mounts.GetMount(system, &mounted) ==
              ServiceStatus::kNotFound);
-  OOOS_CHECK(folders.Mount(system, 0) == ServiceStatus::kInvalidMount);
-  OOOS_CHECK(folders.Mount(system, 5) == ServiceStatus::kOk);
-  OOOS_CHECK(folders.Mount(system, 5) == ServiceStatus::kAlreadyMounted);
-  OOOS_CHECK(folders.GetMount(system, &mounted) == ServiceStatus::kOk);
+  OOOS_CHECK(mounts.Mount(system, 0) == ServiceStatus::kInvalidMount);
+  OOOS_CHECK(mounts.Mount(system, 5) == ServiceStatus::kOk);
+  OOOS_CHECK(mounts.Mount(system, 5) == ServiceStatus::kAlreadyMounted);
+  OOOS_CHECK(mounts.GetMount(system, &mounted) == ServiceStatus::kOk);
   OOOS_CHECK(mounted == 5);
-  OOOS_CHECK(folders.GetMount(system, nullptr) ==
+  OOOS_CHECK(mounts.GetMount(system, nullptr) ==
              ServiceStatus::kInvalidMount);
-  OOOS_CHECK(folders.Unmount(system) == ServiceStatus::kOk);
-  OOOS_CHECK(folders.GetMount(system, &mounted) ==
+  // An unavailable mount returns kInvalidMount until it is restored.
+  OOOS_CHECK(mounts.SetMountAvailable(5, false) == ServiceStatus::kOk);
+  OOOS_CHECK(mounts.GetMount(system, &mounted) ==
+             ServiceStatus::kInvalidMount);
+  OOOS_CHECK(mounts.SetMountAvailable(5, true) == ServiceStatus::kOk);
+  OOOS_CHECK(mounts.GetMount(system, &mounted) == ServiceStatus::kOk);
+  OOOS_CHECK(mounts.SetMountAvailable(9, false) ==
+             ServiceStatus::kNotFound);
+  OOOS_CHECK(mounts.SetMountAvailable(0, false) ==
+             ServiceStatus::kInvalidMount);
+  // A rebind moves the mount to the new service ID.
+  OOOS_CHECK(mounts.RebindMount(5, 7) == ServiceStatus::kOk);
+  OOOS_CHECK(mounts.GetMount(system, &mounted) == ServiceStatus::kOk);
+  OOOS_CHECK(mounted == 7);
+  OOOS_CHECK(mounts.RebindMount(5, 8) == ServiceStatus::kNotFound);
+  OOOS_CHECK(mounts.RebindMount(0, 8) == ServiceStatus::kInvalidMount);
+  OOOS_CHECK(mounts.GetMount(system, &mounted) == ServiceStatus::kOk);
+  OOOS_CHECK(mounted == 7);
+  OOOS_CHECK(mounts.Unmount(system) == ServiceStatus::kOk);
+  OOOS_CHECK(mounts.GetMount(system, &mounted) ==
              ServiceStatus::kNotFound);
   // Invalid folder indexes.
-  OOOS_CHECK(folders.Mount(0, 5) == ServiceStatus::kInvalidMount);
-  OOOS_CHECK(folders.Mount(99, 5) == ServiceStatus::kInvalidMount);
-  OOOS_CHECK(folders.Unmount(0) == ServiceStatus::kInvalidMount);
-  OOOS_CHECK(folders.GetMount(99, &mounted) ==
+  OOOS_CHECK(mounts.Mount(0, 5) == ServiceStatus::kInvalidMount);
+  OOOS_CHECK(mounts.Mount(99, 5) == ServiceStatus::kInvalidMount);
+  OOOS_CHECK(mounts.Unmount(0) == ServiceStatus::kInvalidMount);
+  OOOS_CHECK(mounts.GetMount(99, &mounted) ==
              ServiceStatus::kInvalidMount);
   return 0;
 }
@@ -263,8 +259,8 @@ int main() {
       {"service.registry_table_full", ServiceRegistryTableFull},
       {"service.folder_tree_basics", FolderTreeBasics},
       {"service.folder_tree_limits", FolderTreeLimits},
-      {"service.folder_tree_lookup_path", FolderTreeLookupPath},
-      {"service.folder_tree_mount", FolderTreeMount},
+      {"service.folder_tree_parent", FolderTreeParent},
+      {"service.mount_table_basics", MountTableBasics},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

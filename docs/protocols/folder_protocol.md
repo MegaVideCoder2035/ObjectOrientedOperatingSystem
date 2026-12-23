@@ -2,8 +2,10 @@
 
 Status: prototype. The format matches `kernel/include/ooos/folder_protocol.h`
 and `kernel/folder_protocol.cpp`. The current wire version is
-`kFolderProtocolVersion` = 1. Every request and reply carries a version byte
+`kFolderProtocolVersion` = 2. Every request and reply carries a version byte
 and a 32-bit request ID. The service copies the request ID into its reply.
+
+Version 2 adds path lookup and returns the mounted service ID and endpoint.
 
 ## Participants
 
@@ -11,16 +13,22 @@ and a 32-bit request ID. The service copies the request ID into its reply.
 - The folder service sends a folder reply to the reply endpoint named in the
   request.
 
-The current implementation runs folder and file services inside the kernel as
-C++ objects. It does not yet run them as separate service processes.
+The folder service is a kernel-resident bootstrap service. It runs as a
+separate kernel-level service process with a public listening endpoint, as
+described in `docs/protocols/service_lifecycle.md` and
+`docs/protocols/service_discovery.md`. The requester learns the folder
+endpoint ID through discovery, creates a public reply endpoint, and puts its
+endpoint ID in the request. The service opens a send handle for that endpoint
+with its kernel privilege.
 
 ## Limits
 
 - Maximum encoded message size: `kMaximumFolderMessageSize` = 64 bytes.
 - Maximum folder name length: `kMaximumFolderName` = 31 bytes.
-- Protocol version: `kFolderProtocolVersion` = 1.
+- Maximum path length for `kLookupPath`: `kMaximumFolderPath` = 44 bytes.
+- Protocol version: `kFolderProtocolVersion` = 2.
 - Request header size: 19 bytes.
-- Reply size: 10 bytes.
+- Reply size: 18 bytes.
 - All multi-byte integers are unsigned 32-bit little-endian values.
 
 ## Folder Request
@@ -29,14 +37,14 @@ Request header layout:
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 1 | protocol version (must be 1) |
+| 0 | 1 | protocol version (must be 2) |
 | 1 | 4 | request ID |
 | 5 | 1 | opcode (`FolderRequest`) |
-| 6 | 4 | folder ID |
+| 6 | 4 | start folder ID |
 | 10 | 4 | service ID |
 | 14 | 4 | reply endpoint ID |
-| 18 | 1 | name length (1 to 31) |
-| 19 | name length | name bytes (no null terminator on the wire) |
+| 18 | 1 | name or path length |
+| 19 | length | name bytes for create/lookup/mount, or path bytes for `kLookupPath` |
 
 Opcodes:
 
@@ -45,18 +53,25 @@ Opcodes:
 | 1 | `kCreate` | create a child folder under `folder` with `name` |
 | 2 | `kLookup` | find `name` under `folder` |
 | 3 | `kMount` | mount `service` at `folder` |
+| 4 | `kLookupPath` | resolve a POSIX-style path from `folder` and return its mount route |
 
-Total encoded length is `19 + name_length` and must be at most 64 bytes.
+For `kCreate`, `kLookup`, and `kMount`, the name length is 1 to 31. For
+`kLookupPath`, the path length is 1 to 44. An encoded request is 19 plus the
+length and must fit in 64 bytes.
+
+Path rules are defined in `docs/protocols/vfs.md`: absolute paths start at the
+root, relative paths start at `folder`, `.` and `..` are supported, repeated
+slashes collapse, and a trailing slash is allowed for folder resolution.
 
 `EncodeFolderRequest` rejects a null output pointer, a null length pointer, an
-unsupported version, an unknown opcode, a zero name length, or a name longer
-than 31 bytes with `kInvalidRequest`. It rejects a buffer that is too small or
-an encoded length over 64 with `kBufferTooSmall`.
+unsupported version, an unknown opcode, or an invalid length with
+`kInvalidRequest`. It rejects a buffer that is too small or an encoded length
+over 64 with `kBufferTooSmall`.
 
 `DecodeFolderRequest` rejects a null input pointer, a null request pointer,
-length below 19 or above 64, an unsupported version, an unknown opcode, a zero
-name length, a name longer than 31 bytes, and a length that does not equal
-`19 + name_length` with `kMalformed`. It copies the name and adds a null
+length below 19 or above 64, an unsupported version, an unknown opcode, an
+invalid length for the opcode, and a length that does not equal
+`19 + length` with `kMalformed`. It copies the name or path and adds a null
 terminator in the decoded structure.
 
 ## Folder Reply
@@ -65,15 +80,17 @@ Reply layout:
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 1 | protocol version (must be 1) |
+| 0 | 1 | protocol version (must be 2) |
 | 1 | 4 | request ID copied from the request |
 | 5 | 1 | `ServiceStatus` |
 | 6 | 4 | folder ID |
+| 10 | 4 | mounted service ID (0 when the result has no mount) |
+| 14 | 4 | mounted service public endpoint ID (0 when the result has no mount) |
 
-The reply is always 10 bytes. `EncodeFolderReply` rejects a null pointer, an
+The reply is always 18 bytes. `EncodeFolderReply` rejects a null pointer, an
 unsupported version, or an unknown status with `kInvalidRequest`, and rejects
-capacity below 10 with `kBufferTooSmall`. `DecodeFolderReply` rejects a null
-pointer, a length other than 10, an unsupported version, or an unknown status
+capacity below 18 with `kBufferTooSmall`. `DecodeFolderReply` rejects a null
+pointer, a length other than 18, an unsupported version, or an unknown status
 with `kMalformed`.
 
 `ServiceStatus` values:
@@ -81,20 +98,29 @@ with `kMalformed`.
 | Value | Name | Meaning |
 |---|---|---|
 | 0 | `kOk` | request succeeded |
-| 1 | `kInvalidName` | name is empty or malformed |
+| 1 | `kInvalidName` | name or path is empty or malformed |
 | 2 | `kNotFound` | folder or service was not found |
-| 3 | `kAlreadyRegistered` | service name is already registered |
+| 3 | `kAlreadyRegistered` | a child folder with that name already exists |
 | 4 | `kTableFull` | service or folder table is full |
 | 5 | `kPermissionDenied` | caller may not perform the operation |
 | 6 | `kAlreadyMounted` | folder already has a mount |
-| 7 | `kInvalidMount` | mount target or service is invalid |
+| 7 | `kInvalidMount` | mount target, mounted service, or path mount is invalid or unavailable |
+
+For `kCreate`, `kLookup`, and `kLookupPath`, a successful reply sets `folder`
+to the target folder. When the target has a mounted service, `service` and
+`endpoint` identify that mount so the requester can route file operations to
+it. For `kMount`, a successful reply returns the mounted folder, service, and
+endpoint. The folder service looks up the endpoint through the kernel service
+registry. If the mounted service is not registered, the reply is
+`kInvalidMount`.
 
 ## Current limits and open decisions
 
 - Folder IDs, service IDs, and reply endpoint IDs are raw 32-bit identifiers.
-  They are not capability handles.
+  They are not capability handles. Authorization does not yet use capability
+  tokens; the folder service checks operation validity, while requester
+  authorization is deferred.
 - Names are byte strings without a specified character set or normalization
-  rule.
-- Authorization is checked by the folder service; the protocol has no
-  capability or rights field yet.
+  rule. `.` and `..` are path syntax, not folder names.
 - Folder service errors are limited to `ServiceStatus`.
+- The prototype folder table holds at most 16 folders and 8 children per folder.

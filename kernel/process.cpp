@@ -41,9 +41,9 @@ void ProcessTable::Initialize() {
   next_process_id_ = 2;
   root_process_id_ = 1;
   slots_[0].occupied = true;
-  slots_[0].info = ProcessInfo{root_process_id_, 0, Privilege::kKernel,
+      slots_[0].info = ProcessInfo{root_process_id_, 0, Privilege::kKernel,
                                ProcessState::kRunning,
-                               reinterpret_cast<uint64_t>(kernel_pml4), {}};
+                               reinterpret_cast<uint64_t>(kernel_pml4), {}, {}};
 }
 
 ProcessStatus ProcessTable::Create(ProcessId parent_id, Privilege privilege,
@@ -69,7 +69,7 @@ ProcessStatus ProcessTable::Create(ProcessId parent_id, Privilege privilege,
   if (address_space_root == 0) return ProcessStatus::kOutOfMemory;
 
   ProcessInfo info{next_process_id_++, parent_id, privilege,
-                   ProcessState::kRunnable, address_space_root, {}};
+                   ProcessState::kRunnable, address_space_root, {}, {}};
   slots_[free_slot] = Slot{info, true};
   *process_id = info.id;
   return ProcessStatus::kOk;
@@ -136,6 +136,26 @@ bool ProcessTable::GetUserContext(
   ProcessInfo process{};
   if (!Get(process_id, &process) || !process.user_context.valid) return false;
   *context = process.user_context;
+  return true;
+}
+
+ProcessStatus ProcessTable::SetKernelContext(
+    ProcessId process_id, const KernelContext& context) {
+  for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
+    if (slots_[index].occupied && slots_[index].info.id == process_id) {
+      slots_[index].info.kernel_context = context;
+      return ProcessStatus::kOk;
+    }
+  }
+  return ProcessStatus::kInvalidProcess;
+}
+
+bool ProcessTable::GetKernelContext(ProcessId process_id,
+                                    KernelContext* context) const {
+  if (context == nullptr) return false;
+  ProcessInfo process{};
+  if (!Get(process_id, &process) || !process.kernel_context.valid) return false;
+  *context = process.kernel_context;
   return true;
 }
 

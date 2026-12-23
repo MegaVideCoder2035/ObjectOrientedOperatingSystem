@@ -12,6 +12,7 @@ using FolderId = uint32_t;
 
 constexpr uint32_t kMaximumServiceName = 31;
 constexpr uint32_t kMaximumFolderName = 31;
+constexpr uint32_t kMaximumFolderPath = 44;
 
 enum class ServiceStatus {
   kOk,
@@ -24,7 +25,12 @@ enum class ServiceStatus {
   kInvalidMount,
 };
 
-enum class FolderRequest : uint8_t { kCreate = 1, kLookup = 2, kMount = 3 };
+enum class FolderRequest : uint8_t {
+  kCreate = 1,
+  kLookup = 2,
+  kMount = 3,
+  kLookupPath = 4,
+};
 
 class ServiceRegistry {
  public:
@@ -34,6 +40,14 @@ class ServiceRegistry {
   ServiceStatus Register(const char* name, ObjectId owner, EndpointId endpoint,
                          ServiceId* service);
   ServiceStatus Lookup(const char* name, ServiceId* service) const;
+  // Returns the listening endpoint for a registered service name. This is the
+  // registry query used by the kernel discovery service; clients still need
+  // the public endpoint flag to open a send handle.
+  ServiceStatus LookupEndpoint(const char* name, EndpointId* endpoint) const;
+  // Returns the listening endpoint for a service ID. This is a kernel-internal
+  // query used by the folder service to report a mounted service endpoint.
+  ServiceStatus LookupEndpointForService(ServiceId service,
+                                         EndpointId* endpoint) const;
   ServiceStatus Get(ServiceId service, ObjectId requester,
                     ObjectId* owner, EndpointId* endpoint) const;
   ServiceStatus Unregister(ServiceId service, ObjectId owner);
@@ -48,40 +62,6 @@ class ServiceRegistry {
   };
 
   Entry entries_[kMaximumServices];
-};
-
-class FolderTree {
- public:
-  static constexpr uint32_t kMaximumFolders = 16;
-  static constexpr uint32_t kMaximumChildren = 8;
-
-  void Initialize();
-  FolderId Root() const { return 1; }
-  ServiceStatus Create(FolderId parent, const char* name, FolderId* folder);
-  ServiceStatus Lookup(FolderId parent, const char* name,
-                        FolderId* folder) const;
-  ServiceStatus LookupPath(FolderId start, const char* path,
-                           FolderId* folder) const;
-  ServiceStatus Mount(FolderId folder, ServiceId service);
-  ServiceStatus GetMount(FolderId folder, ServiceId* service) const;
-  ServiceStatus Unmount(FolderId folder);
-
- private:
-  struct Child {
-    bool occupied;
-    FolderId id;
-    char name[kMaximumFolderName + 1];
-  };
-  struct Folder {
-    bool occupied;
-    FolderId id;
-    FolderId parent;
-    ServiceId mounted_service;
-    Child children[kMaximumChildren];
-  };
-
-  Folder folders_[kMaximumFolders];
-  FolderId next_id_;
 };
 
 }  // namespace ooos

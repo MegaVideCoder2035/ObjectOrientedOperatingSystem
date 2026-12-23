@@ -3,27 +3,12 @@
 
 #include <stdint.h>
 
-#include "ooos/object.h"
-#include "ooos/service.h"
+#include "ooos/filesystem_driver.h"
 
 namespace ooos {
 
-using FileId = uint32_t;
-
-constexpr uint32_t kMaximumFileName = 31;
-constexpr uint32_t kMaximumFileContent = 128;
-
-enum class FileStatus {
-  kOk,
-  kInvalidName,
-  kNotFound,
-  kAlreadyExists,
-  kTableFull,
-  kPermissionDenied,
-  kBufferTooSmall,
-  kInvalidContent,
-};
-
+// In-memory dictionary filesystem driver used by the native filesystem
+// service prototype.
 class DictionaryFileSystem {
  public:
   static constexpr uint32_t kMaximumFiles = 16;
@@ -31,11 +16,17 @@ class DictionaryFileSystem {
   void Initialize();
   FileStatus Create(FolderId parent, const char* name, ObjectId owner,
                     FileId* file);
-  FileStatus Lookup(FolderId parent, const char* name, FileId* file) const;
-  FileStatus Read(FileId file, ObjectId requester, uint8_t* output,
-                  uint32_t capacity, uint32_t* length) const;
-  FileStatus Write(FileId file, ObjectId requester, const uint8_t* input,
-                   uint32_t length);
+  FileStatus Lookup(FolderId parent, const char* name,
+                    FileId* file) const;
+  // Reads up to `capacity` bytes starting at `offset`. `length` receives the
+  // number of bytes copied. Reading at or past the end returns zero bytes.
+  FileStatus Read(FileId file, ObjectId requester, uint32_t offset,
+                  uint8_t* output, uint32_t capacity, uint32_t* length) const;
+  // Writes bytes at `offset`. The file grows when the write passes the old
+  // end, and the gap is zero-filled. A zero-length write at offset zero
+  // truncates the file.
+  FileStatus Write(FileId file, ObjectId requester, uint32_t offset,
+                   const uint8_t* input, uint32_t length);
   FileStatus Size(FileId file, uint32_t* length) const;
 
  private:

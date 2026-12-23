@@ -16,6 +16,8 @@ constexpr uint16_t kPitChannel0 = 0x40;
 constexpr uint8_t kPicMasterOffset = 0x20;
 constexpr uint8_t kPicSlaveOffset = 0x28;
 
+volatile uint64_t g_timer_ticks = 0;
+
 inline void WritePort(uint16_t port, uint8_t value) {
   __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
 }
@@ -55,7 +57,14 @@ void ProgramPit() {
 
 }  // namespace
 
+void TimerTick() { g_timer_ticks = g_timer_ticks + 1; }
+
+uint64_t TimerMilliseconds() {
+  return g_timer_ticks * kTimerTickMilliseconds;
+}
+
 void InitializeTimer() {
+  g_timer_ticks = 0;
   RemapPic();
   ProgramPit();
   __asm__ volatile("sti");

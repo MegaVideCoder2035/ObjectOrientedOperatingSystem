@@ -25,7 +25,8 @@ void ProcessLauncher::Initialize(ProcessTable* processes, Scheduler* scheduler,
 ProcessStatus ProcessLauncher::Launch(ProcessId process, uint64_t entry_point,
                                       uint64_t stack_pointer,
                                       uint64_t startup_info_address,
-                                      const ProcessMemoryWriter& writer) {
+                                      const ProcessMemoryWriter& writer,
+                                      uint32_t discovery_endpoint) {
   if (processes_ == nullptr || scheduler_ == nullptr || handles_ == nullptr) {
     return ProcessStatus::kInvalidProcess;
   }
@@ -55,7 +56,11 @@ ProcessStatus ProcessLauncher::Launch(ProcessId process, uint64_t entry_point,
                 StartupInfoLayout::kVersion) ||
       !WriteU32(writer, process,
                 startup_info_address + StartupInfoLayout::kHandleCountOffset,
-                handle_count)) {
+                handle_count) ||
+      !WriteU32(writer, process,
+                startup_info_address +
+                    StartupInfoLayout::kDiscoveryEndpointOffset,
+                discovery_endpoint)) {
     return ProcessStatus::kInvalidStartupInfo;
   }
   for (uint32_t handle = 0; handle < handle_count; ++handle) {

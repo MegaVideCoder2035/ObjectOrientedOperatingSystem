@@ -2,8 +2,26 @@
 
 namespace ooos {
 
-void FolderService::Initialize(VirtualFileSystem* filesystem) {
+void FolderService::Initialize(VirtualFileSystem* filesystem,
+                               ServiceRegistry* registry) {
   filesystem_ = filesystem;
+  registry_ = registry;
+}
+
+void FolderService::FillRoute(ServiceId service, FolderReplyMessage* reply) const {
+  if (reply == nullptr || service == 0) return;
+  reply->service = service;
+  if (registry_ == nullptr) return;
+  EndpointId endpoint = 0;
+  if (registry_->LookupEndpointForService(service, &endpoint) ==
+      ServiceStatus::kOk) {
+    reply->endpoint = endpoint;
+  } else {
+    reply->status = ServiceStatus::kInvalidMount;
+    reply->folder = 0;
+    reply->service = 0;
+    reply->endpoint = 0;
+  }
 }
 
 FolderProtocolStatus FolderService::Handle(const uint8_t* input,
@@ -25,22 +43,45 @@ FolderProtocolStatus FolderService::Handle(const uint8_t* input,
     case FolderRequest::kCreate:
       reply.status = filesystem_->CreateFolder(request.folder, request.name,
                                                 &reply.folder);
+      if (reply.status == ServiceStatus::kOk) {
+        ServiceId mounted = 0;
+        if (filesystem_->FolderService(reply.folder, &mounted) ==
+            ServiceStatus::kOk)
+          FillRoute(mounted, &reply);
+      }
       break;
     case FolderRequest::kLookup:
       reply.status = filesystem_->LookupChild(request.folder, request.name,
                                                &reply.folder);
+      if (reply.status == ServiceStatus::kOk) {
+        ServiceId mounted = 0;
+        if (filesystem_->FolderService(reply.folder, &mounted) ==
+            ServiceStatus::kOk)
+          FillRoute(mounted, &reply);
+      }
       break;
-    case FolderRequest::kMount:
+    case FolderRequest::kMount: {
       reply.status = filesystem_->MountFolder(request.folder, request.service);
       reply.folder = request.folder;
+      if (reply.status == ServiceStatus::kOk)
+        FillRoute(request.service, &reply);
       break;
+    }
+    case FolderRequest::kLookupPath: {
+      ServiceId mounted = 0;
+      reply.status = filesystem_->ResolvePath(request.folder, request.name,
+                                               &reply.folder, &mounted);
+      if (reply.status == ServiceStatus::kOk && mounted != 0)
+        FillRoute(mounted, &reply);
+      break;
+    }
   }
   return EncodeFolderReply(reply, output, output_capacity, output_length);
 }
 
 FolderProtocolStatus FolderService::Dispatch(EndpointTable* endpoints,
                                              EndpointId service_endpoint,
-                                             ObjectId owner) {
+                                             ObjectId owner, WakeList* wakes) {
   if (endpoints == nullptr || filesystem_ == nullptr) {
     return FolderProtocolStatus::kInvalidRequest;
   }
@@ -62,8 +103,8 @@ FolderProtocolStatus FolderService::Dispatch(EndpointTable* endpoints,
       FolderProtocolStatus::kOk) {
     return FolderProtocolStatus::kInvalidRequest;
   }
-  if (endpoints->Send(request.reply_endpoint, owner, reply_wire, reply_length) !=
-      MessageStatus::kOk) {
+  if (endpoints->Send(request.reply_endpoint, owner, reply_wire, reply_length,
+                      wakes) != MessageStatus::kOk) {
     return FolderProtocolStatus::kInvalidRequest;
   }
   return FolderProtocolStatus::kOk;

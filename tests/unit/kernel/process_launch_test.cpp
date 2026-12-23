@@ -128,7 +128,10 @@ int LaunchSetsContextAndEmptyStartupBlock() {
   OOOS_CHECK(
       ooos::wire::Read32(&writer.bytes[StartupInfoLayout::kHandleCountOffset]) ==
       0);
-  OOOS_CHECK(writer.calls == 2);
+  OOOS_CHECK(ooos::wire::Read32(
+                 &writer.bytes[StartupInfoLayout::kDiscoveryEndpointOffset]) ==
+             0);
+  OOOS_CHECK(writer.calls == 3);
 
   ProcessInfo info{};
   OOOS_CHECK(fixture.processes.Get(child, &info));
@@ -168,20 +171,24 @@ int LaunchWithInitialHandles() {
   OOOS_CHECK(first == 0 && second == 1);
 
   TestWriter writer{};
+  constexpr uint32_t kDiscoveryEndpoint = 0x00030001u;
   OOOS_CHECK(fixture.launcher.Launch(child, kUserEntry, kStackTop,
-                                     kStartupAddress, MakeWriter(&writer)) ==
-             ProcessStatus::kOk);
+                                     kStartupAddress, MakeWriter(&writer),
+                                     kDiscoveryEndpoint) == ProcessStatus::kOk);
   OOOS_CHECK(ooos::wire::Read32(&writer.bytes[StartupInfoLayout::kVersionOffset]) ==
              StartupInfoLayout::kVersion);
   OOOS_CHECK(
       ooos::wire::Read32(&writer.bytes[StartupInfoLayout::kHandleCountOffset]) ==
       2);
+  OOOS_CHECK(ooos::wire::Read32(
+                 &writer.bytes[StartupInfoLayout::kDiscoveryEndpointOffset]) ==
+             kDiscoveryEndpoint);
   OOOS_CHECK(ooos::wire::Read32(&writer.bytes[StartupInfoLayout::kHandlesOffset]) ==
              0);
   OOOS_CHECK(
       ooos::wire::Read32(&writer.bytes[StartupInfoLayout::kHandlesOffset + 4]) ==
       1);
-  OOOS_CHECK(writer.calls == 4);
+  OOOS_CHECK(writer.calls == 5);
 
   Shutdown(&fixture);
   OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);

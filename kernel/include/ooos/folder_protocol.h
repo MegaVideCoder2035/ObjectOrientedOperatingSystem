@@ -10,7 +10,7 @@ namespace ooos {
 // Wire format and prototype limits are documented in
 // docs/protocols/folder_protocol.md.
 constexpr uint32_t kMaximumFolderMessageSize = 64;
-constexpr uint8_t kFolderProtocolVersion = 1;
+constexpr uint8_t kFolderProtocolVersion = 2;
 
 struct FolderRequestMessage {
   FolderRequest request;
@@ -18,7 +18,7 @@ struct FolderRequestMessage {
   ServiceId service;
   uint32_t reply_endpoint;
   uint32_t name_length;
-  char name[kMaximumFolderName + 1];
+  char name[kMaximumFolderPath + 1];
   uint8_t version;
   uint32_t request_id;
 };
@@ -26,6 +26,8 @@ struct FolderRequestMessage {
 struct FolderReplyMessage {
   ServiceStatus status;
   FolderId folder;
+  ServiceId service;
+  EndpointId endpoint;
   uint8_t version;
   uint32_t request_id;
 };

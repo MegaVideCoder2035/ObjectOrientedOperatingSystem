@@ -33,8 +33,16 @@ NativeMessages g_messages;
 ProcessLauncher g_launcher;
 SyscallHandler g_syscalls;
 ProcessId g_current_process = 0;
+ServiceProcessManager g_boot_lifecycle;
+BootServiceManager g_boot_services;
 
 bool UserRangeMapped(ProcessId process_id, uint64_t address, uint64_t length);
+void ApplyMessageWakes(const WakeList& wakes);
+extern "C" int SaveKernelContext(KernelContext* context);
+extern "C" [[noreturn]] void RestoreKernelContext(
+    const KernelContext* context);
+extern "C" [[noreturn]] void EnterUserFromKernel(
+    const ProcessInfo::UserContext* context, uint64_t address_space_root);
 
 namespace {
 
@@ -537,13 +545,15 @@ bool RunServiceSmokeTest() {
       folders.Lookup(system, "missing", &child) != ServiceStatus::kNotFound) {
     return false;
   }
+  MountTable mounts;
+  mounts.Initialize();
   ServiceId mounted = 0;
-  if (folders.Mount(system, service) != ServiceStatus::kOk ||
-      folders.Mount(system, service) != ServiceStatus::kAlreadyMounted ||
-      folders.GetMount(system, &mounted) != ServiceStatus::kOk ||
-      mounted != service || folders.Unmount(system) != ServiceStatus::kOk ||
-      folders.GetMount(system, &mounted) != ServiceStatus::kNotFound ||
-      folders.Mount(99, service) != ServiceStatus::kInvalidMount) {
+  if (mounts.Mount(system, service) != ServiceStatus::kOk ||
+      mounts.Mount(system, service) != ServiceStatus::kAlreadyMounted ||
+      mounts.GetMount(system, &mounted) != ServiceStatus::kOk ||
+      mounted != service || mounts.Unmount(system) != ServiceStatus::kOk ||
+      mounts.GetMount(system, &mounted) != ServiceStatus::kNotFound ||
+      mounts.Mount(99, service) != ServiceStatus::kInvalidMount) {
     return false;
   }
   uint8_t wire[kMaximumFolderMessageSize]{};
@@ -698,11 +708,12 @@ bool RunFileServiceSmokeTest() {
   if (filesystem.CreateFolder(filesystem.Root(), "system", &system) !=
           ServiceStatus::kOk ||
       filesystem.CreateFolder(system, "storage", &storage) !=
-          ServiceStatus::kOk) {
+          ServiceStatus::kOk ||
+      filesystem.MountFolder(storage, 5) != ServiceStatus::kOk) {
     return false;
   }
   FileService service;
-  service.Initialize(&filesystem);
+  service.Initialize(&filesystem, 5);
   uint8_t request_wire[kMaximumFileMessageSize]{};
   uint8_t reply_wire[kMaximumFileMessageSize]{};
   uint32_t request_length = 0;
@@ -711,6 +722,7 @@ bool RunFileServiceSmokeTest() {
   request.version = kFileProtocolVersion;
   request.request_id = 31;
   request.request = FileRequest::kCreate;
+  request.object = storage;
   const char name[] = "boot.log";
   request.payload_length = 8;
   for (uint32_t index = 0; index < request.payload_length; ++index)
@@ -748,7 +760,8 @@ bool RunFileServiceSmokeTest() {
       DecodeFileReply(reply_wire, reply_length, &reply) !=
           FileProtocolStatus::kOk ||
       reply.request_id != request.request_id ||
-      reply.status != FileStatus::kOk) {
+      reply.status != FileStatus::kOk || reply.offset != 0 ||
+      reply.total_length != 5) {
     return false;
   }
   request = FileRequestMessage{};
@@ -764,10 +777,30 @@ bool RunFileServiceSmokeTest() {
       DecodeFileReply(reply_wire, reply_length, &reply) !=
           FileProtocolStatus::kOk ||
       reply.request_id != request.request_id ||
-      reply.status != FileStatus::kOk || reply.content_length != 5 ||
+      reply.status != FileStatus::kOk || reply.offset != 0 ||
+      reply.total_length != 5 || reply.content_length != 5 ||
       reply.content[4] != 'o' ||
       DecodeFileRequest(request_wire, 2, &request) !=
           FileProtocolStatus::kMalformed) {
+    return false;
+  }
+  // A chunk read at offset 2 returns the rest of the content.
+  request = FileRequestMessage{};
+  request.version = kFileProtocolVersion;
+  request.request_id = 34;
+  request.request = FileRequest::kRead;
+  request.object = file;
+  request.offset = 2;
+  if (EncodeFileRequest(request, request_wire, sizeof(request_wire),
+                        &request_length) != FileProtocolStatus::kOk ||
+      service.Handle(32, request_wire, request_length, reply_wire,
+                     sizeof(reply_wire), &reply_length) !=
+          FileProtocolStatus::kOk ||
+      DecodeFileReply(reply_wire, reply_length, &reply) !=
+          FileProtocolStatus::kOk ||
+      reply.status != FileStatus::kOk || reply.offset != 2 ||
+      reply.total_length != 5 || reply.content_length != 3 ||
+      reply.content[0] != 'l' || reply.content[2] != 'o') {
     return false;
   }
   return true;
@@ -783,20 +816,21 @@ bool RunFileSystemSmokeTest() {
     return false;
   }
   const uint8_t content[] = {'o', 'o', 'o', 's'};
-  if (filesystem.Write(file, 8, content, sizeof(content)) !=
+  if (filesystem.Write(file, 8, 0, content, sizeof(content)) !=
           FileStatus::kPermissionDenied ||
-      filesystem.Write(file, 7, content, sizeof(content)) != FileStatus::kOk) {
+      filesystem.Write(file, 7, 0, content, sizeof(content)) !=
+          FileStatus::kOk) {
     return false;
   }
   uint32_t size = 0;
   uint8_t output[sizeof(content)]{};
   if (filesystem.Size(file, &size) != FileStatus::kOk || size != sizeof(content) ||
-      filesystem.Read(file, 8, output, 2, &size) !=
-          FileStatus::kBufferTooSmall ||
-      size != sizeof(content) ||
-      filesystem.Read(file, 8, output, sizeof(output), &size) != FileStatus::kOk ||
+      filesystem.Read(file, 8, 0, output, 2, &size) != FileStatus::kOk ||
+      size != 2 || output[1] != 'o' ||
+      filesystem.Read(file, 8, 0, output, sizeof(output), &size) !=
+          FileStatus::kOk ||
       size != sizeof(content) || output[3] != 's' ||
-      filesystem.Read(file, 0, output, sizeof(output), &size) !=
+      filesystem.Read(file, 0, 0, output, sizeof(output), &size) !=
           FileStatus::kPermissionDenied) {
     return false;
   }
@@ -836,23 +870,40 @@ bool RunVfsSmokeTest() {
   vfs.Initialize();
   FolderId system = 0;
   FolderId services = 0;
+  FolderId storage = 0;
   if (vfs.CreateFolder(vfs.Root(), "system", &system) != ServiceStatus::kOk ||
       vfs.CreateFolder(system, "services", &services) != ServiceStatus::kOk ||
-      vfs.Mount("/system", 1) != ServiceStatus::kOk) {
+      vfs.CreateFolder(system, "storage", &storage) != ServiceStatus::kOk ||
+      vfs.Mount("/system", 1) != ServiceStatus::kOk ||
+      vfs.Mount("/system/storage", 2) != ServiceStatus::kOk) {
+    return false;
+  }
+  FolderId resolved = 0;
+  ServiceId mounted = 0;
+  if (vfs.ResolvePath(vfs.Root(), "/system/./storage/", &resolved,
+                      &mounted) != ServiceStatus::kOk ||
+      resolved != storage || mounted != 2 ||
+      vfs.ResolvePath(storage, "../services", &resolved, &mounted) !=
+          ServiceStatus::kOk ||
+      resolved != services || mounted != 1 ||
+      vfs.ResolvePath(vfs.Root(), "system//storage", &resolved, &mounted) !=
+          ServiceStatus::kOk ||
+      resolved != storage || mounted != 2) {
     return false;
   }
   FileId file = 0;
-  if (vfs.CreateFile("/system/services", "boot.log", 21, &file) !=
+  if (vfs.CreateFile("/system/storage", "boot.log", 21, &file) !=
           FileStatus::kOk ||
-      vfs.LookupFile("/system/services", "boot.log", &file) !=
+      vfs.LookupFile("/system/storage", "boot.log", &file) !=
           FileStatus::kOk) {
     return false;
   }
   const uint8_t content[] = {'o', 'n', 'l', 'i', 'n', 'e'};
   uint8_t output[sizeof(content)]{};
   uint32_t length = 0;
-  return vfs.WriteFile(file, 21, content, sizeof(content)) == FileStatus::kOk &&
-         vfs.ReadFile(file, 22, output, sizeof(output), &length) ==
+  return vfs.WriteFile(file, 21, 0, content, sizeof(content)) ==
+             FileStatus::kOk &&
+         vfs.ReadFile(file, 22, 0, output, sizeof(output), &length) ==
              FileStatus::kOk &&
          length == sizeof(content) && output[5] == 'e';
 }
@@ -899,6 +950,7 @@ bool RunBootServiceSmokeTest() {
   ServiceId folder_service = 0;
   ServiceId filesystem_service = 0;
   ServiceId mounted = 0;
+  FolderId resolved = 0;
   return manager.LookupService("folder", &folder_service) == ServiceStatus::kOk &&
          manager.LookupService("native-fs", &filesystem_service) ==
              ServiceStatus::kOk &&
@@ -907,7 +959,169 @@ bool RunBootServiceSmokeTest() {
          manager.LookupMount("/system/storage", &mounted) ==
              ServiceStatus::kOk &&
          mounted == filesystem_service &&
+         manager.ResolvePath(manager.FileSystem().Root(),
+                             "/system/./storage/", &resolved, &mounted) ==
+             ServiceStatus::kOk &&
+         mounted == filesystem_service &&
          manager.LookupMount("/missing", &mounted) == ServiceStatus::kNotFound;
+}
+
+uint64_t ReadServiceClock(void* context) {
+  (void)context;
+  return TimerMilliseconds();
+}
+
+uint32_t g_service_log_count = 0;
+char g_service_log_line[64]{};
+
+void CaptureServiceLog(void* context, const char* line) {
+  (void)context;
+  if (line == nullptr) return;
+  ++g_service_log_count;
+  uint32_t index = 0;
+  for (; index < 63 && line[index] != '\0'; ++index)
+    g_service_log_line[index] = line[index];
+  g_service_log_line[index] = '\0';
+}
+
+bool RunServiceProcessSmokeTest() {
+  ProcessTable processes;
+  processes.Initialize();
+  EndpointTable endpoints;
+  endpoints.Initialize(KernelMessageMemory());
+  ServiceProcessManager lifecycle;
+  lifecycle.Initialize(ServiceClock{nullptr, ReadServiceClock});
+  BootServiceManager manager;
+  manager.Initialize();
+  g_service_log_count = 0;
+  g_service_log_line[0] = '\0';
+  manager.SetLogSink(ServiceLogSink{nullptr, CaptureServiceLog});
+
+  ProcessId folder_process = 0;
+  ProcessId filesystem_process = 0;
+  if (manager.StartProcesses(&processes, &endpoints, &lifecycle,
+                             &folder_process, &filesystem_process) !=
+      ServiceStatus::kOk) {
+    return false;
+  }
+  ProcessInfo folder_info{};
+  ProcessInfo filesystem_info{};
+  if (!processes.Get(folder_process, &folder_info) ||
+      !processes.Get(filesystem_process, &filesystem_info) ||
+      folder_info.privilege != Privilege::kKernel ||
+      filesystem_info.privilege != Privilege::kKernel) {
+    return false;
+  }
+
+  ServiceProcessInfo folder_lifecycle{};
+  ServiceProcessInfo filesystem_lifecycle{};
+  if (!lifecycle.Get(manager.FolderServiceProcess(), &folder_lifecycle) ||
+      !lifecycle.Get(manager.FilesystemServiceProcess(),
+                     &filesystem_lifecycle) ||
+      folder_lifecycle.state != ServiceProcessState::kRunning ||
+      filesystem_lifecycle.state != ServiceProcessState::kRunning ||
+      !folder_lifecycle.ensure_alive || !filesystem_lifecycle.ensure_alive) {
+    return false;
+  }
+
+  // Each service process owns a public listening endpoint.
+  EndpointId folder_endpoint = 0;
+  EndpointId filesystem_endpoint = 0;
+  bool folder_public = false;
+  bool filesystem_public = false;
+  if (manager.ServiceEndpoint("folder", &folder_endpoint) !=
+          ServiceStatus::kOk ||
+      manager.ServiceEndpoint("native-fs", &filesystem_endpoint) !=
+          ServiceStatus::kOk ||
+      endpoints.Access(folder_endpoint, &folder_public) !=
+          MessageStatus::kOk ||
+      endpoints.Access(filesystem_endpoint, &filesystem_public) !=
+          MessageStatus::kOk ||
+      !folder_public || !filesystem_public) {
+    return false;
+  }
+
+  // A request travels through the message endpoint and is handled by one
+  // service process step.
+  const ObjectId client = 42;
+  EndpointId reply_endpoint = 0;
+  if (endpoints.Create(client, true, &reply_endpoint) != MessageStatus::kOk)
+    return false;
+  FolderRequestMessage request{};
+  request.version = kFolderProtocolVersion;
+  request.request_id = 5;
+  request.request = FolderRequest::kLookup;
+  request.folder = manager.FileSystem().Root();
+  request.reply_endpoint = reply_endpoint;
+  request.name_length = 6;
+  const char name[] = "system";
+  for (uint32_t index = 0; index < request.name_length; ++index)
+    request.name[index] = name[index];
+  uint8_t request_wire[kMaximumFolderMessageSize]{};
+  uint32_t request_length = 0;
+  if (EncodeFolderRequest(request, request_wire, sizeof(request_wire),
+                          &request_length) != FolderProtocolStatus::kOk ||
+      endpoints.Send(folder_endpoint, client, request_wire, request_length) !=
+          MessageStatus::kOk ||
+      lifecycle.Step(manager.FolderServiceProcess()) !=
+          ServiceProcessStatus::kOk) {
+    return false;
+  }
+  uint8_t reply_wire[kMaximumFolderMessageSize]{};
+  uint32_t reply_length = 0;
+  FolderReplyMessage reply{};
+  if (endpoints.Receive(reply_endpoint, client, reply_wire,
+                        sizeof(reply_wire), &reply_length, nullptr) !=
+          MessageStatus::kOk ||
+      DecodeFolderReply(reply_wire, reply_length, &reply) !=
+          FolderProtocolStatus::kOk ||
+      reply.request_id != request.request_id ||
+      reply.status != ServiceStatus::kOk) {
+    return false;
+  }
+
+  // A failed ensure_alive service tears down its endpoint, registry name, and
+  // mounts, logs one bounded line, and restarts after the backoff delay.
+  const uint64_t clock_before_failure = TimerMilliseconds();
+  ServiceId failed_service = 0;
+  EndpointId failed_endpoint = 0;
+  if (lifecycle.ReportFailure(manager.FolderServiceProcess()) !=
+          ServiceProcessStatus::kOk ||
+      !lifecycle.Get(manager.FolderServiceProcess(), &folder_lifecycle) ||
+      folder_lifecycle.state != ServiceProcessState::kFailed ||
+      manager.ServiceEndpoint("folder", &failed_endpoint) !=
+          ServiceStatus::kNotFound ||
+      manager.LookupService("folder", &failed_service) !=
+          ServiceStatus::kNotFound ||
+      manager.LookupMount("/system", &failed_service) !=
+          ServiceStatus::kInvalidMount ||
+      g_service_log_count != 1 ||
+      strcmp(g_service_log_line, "service folder failed") != 0 ||
+      lifecycle.Poll() != 0) {
+    return false;
+  }
+  for (uint32_t tick = 0; tick < kInitialRestartDelayMs / kTimerTickMilliseconds;
+       ++tick) {
+    TimerTick();
+  }
+  if (TimerMilliseconds() - clock_before_failure != kInitialRestartDelayMs ||
+      lifecycle.Poll() != 1 ||
+      !lifecycle.Get(manager.FolderServiceProcess(), &folder_lifecycle) ||
+      folder_lifecycle.state != ServiceProcessState::kRunning ||
+      manager.LookupService("folder", &failed_service) !=
+          ServiceStatus::kOk ||
+      manager.LookupMount("/system", &failed_service) !=
+          ServiceStatus::kOk ||
+      manager.ServiceEndpoint("folder", &failed_endpoint) !=
+          ServiceStatus::kOk ||
+      endpoints.Access(failed_endpoint, &folder_public) !=
+          MessageStatus::kOk ||
+      !folder_public) {
+    return false;
+  }
+
+  endpoints.Shutdown();
+  return true;
 }
 
 bool RunProcessSmokeTest() {
@@ -995,20 +1209,215 @@ bool RunProcessSmokeTest() {
   return true;
 }
 
+constexpr uint64_t kKernelThreadRflags = 0x202;
+
+[[noreturn]] void KernelThreadReturned() {
+  Panic("kernel service thread returned");
+}
+
+KernelContext InitialKernelContext(const ProcessInfo& info, uint64_t stack_top,
+                                   void (*entry)(void*), void* argument) {
+  KernelContext context{};
+  context.rsp = stack_top - 8;
+  context.rip = reinterpret_cast<uint64_t>(entry);
+  context.rflags = kKernelThreadRflags;
+  context.rdi = reinterpret_cast<uint64_t>(argument);
+  context.cr3 = info.address_space_root;
+  context.valid = true;
+  context.stack_top = stack_top;
+  return context;
+}
+
+bool EnsureKernelServiceThread(ProcessId process, void (*entry)(void*),
+                               void* argument) {
+  ProcessInfo info{};
+  if (!g_processes.Get(process, &info) ||
+      info.privilege != Privilege::kKernel) {
+    return false;
+  }
+  const bool first_launch =
+      info.state == ProcessState::kRunnable && !info.kernel_context.valid;
+  if (!first_launch && info.state != ProcessState::kBlocked) return false;
+  uint64_t stack_top = 0;
+  if (first_launch) {
+    // Use the physical page's shared kernel identity address so the stack is
+    // mapped in every address space and CR3 switches stay safe.
+    const uint64_t physical = AllocatePage();
+    if (physical == 0) return false;
+    stack_top = physical + kPageSize;
+  } else {
+    stack_top = info.kernel_context.stack_top;
+    if (stack_top == 0) return false;
+  }
+  *reinterpret_cast<uint64_t*>(stack_top - 8) =
+      reinterpret_cast<uint64_t>(&KernelThreadReturned);
+  const KernelContext context =
+      InitialKernelContext(info, stack_top, entry, argument);
+  if (g_processes.SetKernelContext(process, context) != ProcessStatus::kOk)
+    return false;
+  if (first_launch) {
+    return g_scheduler.Enqueue(process) == ProcessStatus::kOk;
+  }
+  return g_scheduler.Wake(process) == ProcessStatus::kOk;
+}
+
+[[noreturn]] void SwitchToProcess(ProcessId next) {
+  ProcessInfo info{};
+  if (!g_processes.Get(next, &info)) Panic("switch to missing process");
+  if (info.privilege == Privilege::kKernel) {
+    KernelContext context{};
+    if (!g_processes.GetKernelContext(next, &context))
+      Panic("kernel service process has no context");
+    g_current_process = next;
+    static uint32_t service_switch_count = 0;
+    if (service_switch_count < 2) {
+      ++service_switch_count;
+      WriteSerialLine("OOOS: kernel service process scheduled");
+    }
+    RestoreKernelContext(&context);
+  }
+  ProcessInfo::UserContext context{};
+  if (!g_processes.GetUserContext(next, &context))
+    Panic("user process has no context");
+  g_current_process = next;
+  static bool entered_user_mode = false;
+  if (!entered_user_mode) {
+    entered_user_mode = true;
+    WriteSerialLine("OOOS: entering user-mode process");
+  }
+  EnterUserFromKernel(&context, info.address_space_root);
+}
+
+void KernelThreadYieldCurrent() {
+  const ProcessId current = g_current_process;
+  if (current == 0) Panic("kernel yield without current process");
+  ProcessInfo info{};
+  if (!g_processes.Get(current, &info)) Panic("kernel yield missing process");
+  __asm__ volatile("cli");
+  KernelContext saved{};
+  const int resumed = SaveKernelContext(&saved);
+  if (resumed == 0) {
+    saved.cr3 = info.address_space_root;
+    saved.valid = true;
+    saved.stack_top = info.kernel_context.stack_top;
+    if (g_processes.SetKernelContext(current, saved) != ProcessStatus::kOk)
+      Panic("unable to save kernel service context");
+    if (g_processes.SetState(current, ProcessState::kRunnable) !=
+        ProcessStatus::kOk)
+      Panic("unable to make kernel service runnable");
+    const ProcessId next = g_scheduler.ScheduleNext();
+    if (next == 0) Panic("kernel yield found no runnable process");
+    if (next == current) {
+      if (g_processes.SetState(current, ProcessState::kRunning) !=
+          ProcessStatus::kOk)
+        Panic("unable to resume kernel service");
+      g_current_process = current;
+      __asm__ volatile("sti");
+      return;
+    }
+    SwitchToProcess(next);
+  }
+  return;
+}
+
+[[noreturn]] void BlockKernelThreadCurrent() {
+  const ProcessId current = g_current_process;
+  if (current == 0) Panic("kernel block without current process");
+  __asm__ volatile("cli");
+  if (g_scheduler.Block(current) != ProcessStatus::kOk)
+    Panic("unable to block kernel service");
+  const ProcessId next = g_scheduler.ScheduleNext();
+  if (next == 0) Panic("no runnable process after kernel service block");
+  SwitchToProcess(next);
+}
+
+bool KernelThreadEnsureRunning(void* context, ProcessId process,
+                               void (*entry)(void*), void* argument) {
+  (void)context;
+  return EnsureKernelServiceThread(process, entry, argument);
+}
+
+void KernelThreadYield(void* context) {
+  (void)context;
+  KernelThreadYieldCurrent();
+}
+
+void KernelThreadBlock(void* context) {
+  (void)context;
+  BlockKernelThreadCurrent();
+}
+
+void KernelLogLine(void* context, const char* line) {
+  (void)context;
+  WriteSerialLine(line);
+}
+
+void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
+  (void)context;
+  ApplyMessageWakes(wakes);
+}
+
 [[noreturn]] void RunUserModeSmokeTest() {
   constexpr uint64_t kUserEntry = 0x8000000000ULL;
   constexpr uint64_t kFirstStackTop = 0x8000002000ULL;
   constexpr uint64_t kSecondStackTop = 0x8000004000ULL;
+  constexpr uint64_t kThirdStackTop = 0x8000005000ULL;
   constexpr uint64_t kSendBuffer = 0x8000006000ULL;
   constexpr uint64_t kReceiveBuffer = 0x8000007000ULL;
+  constexpr uint64_t kReceiveLength = 0x8000007800ULL;
+  constexpr uint64_t kPollReady = 0x8000007900ULL;
+  constexpr uint64_t kScratch = 0x8000008000ULL;
+  constexpr uint64_t kStartupInfo = 0x8000009000ULL;
+  constexpr uint64_t kFolderRequestBuffer = 0x800000A000ULL;
+  constexpr uint64_t kFileRequestBuffer = 0x800000B000ULL;
+  constexpr uint64_t kUnmappedBuffer = 0x1000ULL;
+  constexpr uint64_t kScratchDiscoveryHandle = kScratch + 0;
+  constexpr uint64_t kScratchReplyHandle = kScratch + 4;
+  constexpr uint64_t kScratchReplyEndpoint = kScratch + 8;
+  constexpr uint64_t kScratchFolderHandle = kScratch + 12;
+  constexpr uint64_t kScratchReceiveLength = kScratch + 16;
+  constexpr uint64_t kScratchFileHandle = kScratch + 20;
+  constexpr uint64_t kScratchFolderId = kScratch + 24;
+  constexpr uint64_t kScratchFileId = kScratch + 28;
+  constexpr uint32_t kDiscoveryRequestId = 0x11223344u;
+  constexpr uint32_t kFolderRequestId = 0x55667788u;
+  constexpr uint32_t kFileCreateRequestId = 0x10101010u;
+  constexpr uint32_t kFileWriteRequestId = 0x20202020u;
+  constexpr uint32_t kFileLookupRequestId = 0x30303030u;
+  constexpr uint32_t kFileReadRequestId = 0x40404040u;
+
   g_processes.Initialize();
   g_scheduler.Initialize(&g_processes);
+  g_boot_lifecycle.Initialize(ServiceClock{nullptr, ReadServiceClock});
+  g_boot_services.Initialize();
+  g_boot_services.SetLogSink(ServiceLogSink{nullptr, KernelLogLine});
+  g_boot_services.SetWakeSink(
+      ServiceWakeSink{nullptr, KernelServiceApplyWakes});
+  g_boot_services.SetThreadSink(ServiceThreadSink{
+      nullptr, KernelThreadEnsureRunning, KernelThreadYield,
+      KernelThreadBlock});
+  ProcessId folder_process = 0;
+  ProcessId filesystem_process = 0;
+  if (g_boot_services.StartProcesses(&g_processes, &g_messages.Endpoints(),
+                                     &g_boot_lifecycle, &folder_process,
+                                     &filesystem_process) !=
+      ServiceStatus::kOk) {
+    Panic("boot service process startup failed");
+  }
+  const EndpointId discovery_endpoint = g_boot_services.DiscoveryEndpoint();
+  if (discovery_endpoint == 0) {
+    Panic("discovery service endpoint unavailable");
+  }
+
   ProcessId first_user = 0;
   ProcessId second_user = 0;
+  ProcessId third_user = 0;
   if (g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
                          &first_user) != ProcessStatus::kOk ||
       g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
-                         &second_user) != ProcessStatus::kOk) {
+                         &second_user) != ProcessStatus::kOk ||
+      g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
+                         &third_user) != ProcessStatus::kOk) {
     Panic("user process creation failed");
   }
 
@@ -1026,12 +1435,8 @@ bool RunProcessSmokeTest() {
 
   // The first process waits on an empty endpoint, then polls and receives
   // after the second process sends. This exercises the scheduler wakeup path.
-  constexpr uint64_t kReceiveLength = 0x8000007800ULL;
-  constexpr uint64_t kPollReady = 0x8000007900ULL;
-  constexpr uint64_t kStartupInfo = 0x8000009000ULL;
-  constexpr uint64_t kUnmappedBuffer = 0x1000ULL;
   struct UserCodeBuilder {
-    uint8_t bytes[512];
+    uint8_t bytes[2048];
     uint32_t size = 0;
     void Byte(uint8_t value) { bytes[size++] = value; }
     void U32(uint32_t value) {
@@ -1052,9 +1457,19 @@ bool RunProcessSmokeTest() {
       Byte(0xBF);
       U32(value);
     }
+    void MovRdi(uint64_t value) {
+      Byte(0x48);
+      Byte(0xBF);
+      U64(value);
+    }
     void MovRsi(uint64_t value) {
       Byte(0x48);
       Byte(0xBE);
+      U64(value);
+    }
+    void MovRdx64(uint64_t value) {
+      Byte(0x48);
+      Byte(0xBA);
       U64(value);
     }
     void MovR10(uint64_t value) {
@@ -1066,11 +1481,42 @@ bool RunProcessSmokeTest() {
       Byte(0xBA);
       U32(value);
     }
-    // Loads the first initial handle from the startup info block in rdi.
-    void LoadHandleFromStartupInfo() {
+    // Loads the first initial handle from startup info version 2 in rdi.
+    void LoadHandleFromStartupInfo() { LoadEdiFromStartupDisp(12); }
+    void LoadEdiFromStartupDisp(uint8_t offset) {
       Byte(0x8B);
       Byte(0x7F);
-      Byte(0x08);
+      Byte(offset);
+    }
+    // 32-bit loads and stores through rsi and rdi.
+    void LoadEdiFromRsi() {
+      Byte(0x8B);
+      Byte(0x3E);
+    }
+    void LoadEaxFromRsi() {
+      Byte(0x8B);
+      Byte(0x06);
+    }
+    void LoadEaxFromRsiDisp(uint8_t offset) {
+      Byte(0x8B);
+      Byte(0x46);
+      Byte(offset);
+    }
+    void LoadByteEaxFromRsi() {
+      Byte(0x0F);
+      Byte(0xB6);
+      Byte(0x06);
+    }
+    void LoadByteEaxFromRsiDisp(uint8_t offset) {
+      Byte(0x0F);
+      Byte(0xB6);
+      Byte(0x46);
+      Byte(offset);
+    }
+    void StoreEaxToRdiDisp(uint8_t offset) {
+      Byte(0x89);
+      Byte(0x47);
+      Byte(offset);
     }
     void Int80() {
       Byte(0xCD);
@@ -1167,14 +1613,248 @@ bool RunProcessSmokeTest() {
   second.ExpectRax(
       static_cast<uint32_t>(MessageStatus::kInvalidSyscallNumber));
   second.LoopForever();
-  const ProcessId processes[] = {first_user, second_user};
-  const uint64_t stack_tops[] = {kFirstStackTop, kSecondStackTop};
-  const uint8_t* user_codes[] = {first.bytes, second.bytes};
-  const uint32_t user_code_sizes[] = {first.size, second.size};
+
+  // The third process discovers the folder service, resolves /system/storage
+  // to the mounted native-fs endpoint, and creates, writes, looks up, and
+  // reads a file through folder and file service messages.
+  UserCodeBuilder third;
+  third.LoadEdiFromStartupDisp(8);
+  third.MovRsi(kScratchDiscoveryHandle);
+  third.MovEax(9);  // OpenSendHandle for discovery
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovEdi(1);  // Public reply endpoint.
+  third.MovRsi(kScratchReplyHandle);
+  third.MovRdx64(kScratchReplyEndpoint);
+  third.MovEax(8);  // CreateEndpoint
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  // Send discovery lookup for "folder".
+  third.MovRsi(kScratchReplyEndpoint);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kSendBuffer);
+  third.StoreEaxToRdiDisp(6);
+  third.MovRsi(kScratchDiscoveryHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kSendBuffer);
+  third.MovEdx(17);
+  third.MovEax(2);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kScratchReplyHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kReceiveBuffer);
+  third.MovEdx(64);
+  third.MovR10(kScratchReceiveLength);
+  third.MovEax(3);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kReceiveBuffer);
+  third.LoadByteEaxFromRsi();
+  third.ExpectRax(kDiscoveryProtocolVersion);
+  third.LoadEaxFromRsiDisp(1);
+  third.ExpectRax(kDiscoveryRequestId);
+  third.LoadByteEaxFromRsiDisp(5);
+  third.ExpectRax(static_cast<uint32_t>(ServiceStatus::kOk));
+  // Open the folder service endpoint from the discovery reply.
+  third.MovRsi(kReceiveBuffer + 6);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kScratchFolderHandle);
+  third.MovEax(9);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  // Resolve /system/storage and get its mounted service endpoint.
+  third.MovRsi(kScratchReplyEndpoint);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kFolderRequestBuffer);
+  third.StoreEaxToRdiDisp(14);
+  third.MovRsi(kScratchFolderHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kFolderRequestBuffer);
+  third.MovEdx(34);
+  third.MovEax(2);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kScratchReplyHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kReceiveBuffer);
+  third.MovEdx(64);
+  third.MovR10(kScratchReceiveLength);
+  third.MovEax(3);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kReceiveBuffer);
+  third.LoadByteEaxFromRsi();
+  third.ExpectRax(kFolderProtocolVersion);
+  third.LoadEaxFromRsiDisp(1);
+  third.ExpectRax(kFolderRequestId);
+  third.LoadByteEaxFromRsiDisp(5);
+  third.ExpectRax(static_cast<uint32_t>(ServiceStatus::kOk));
+  // Save the resolved folder ID and open the returned service endpoint.
+  third.MovRsi(kReceiveBuffer + 6);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kScratchFolderId);
+  third.StoreEaxToRdiDisp(0);
+  third.MovRsi(kReceiveBuffer + 14);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kScratchFileHandle);
+  third.MovEax(9);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  // File create: patch folder ID at offset 6 and reply endpoint at 10.
+  third.MovRsi(kScratchReplyEndpoint);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kFileRequestBuffer + 10);
+  third.StoreEaxToRdiDisp(0);
+  third.MovRsi(kScratchFolderId);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kFileRequestBuffer + 6);
+  third.StoreEaxToRdiDisp(0);
+  third.MovRsi(kScratchFileHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kFileRequestBuffer);
+  third.MovEdx(27);
+  third.MovEax(2);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kScratchReplyHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kReceiveBuffer);
+  third.MovEdx(64);
+  third.MovR10(kScratchReceiveLength);
+  third.MovEax(3);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kReceiveBuffer);
+  third.LoadByteEaxFromRsi();
+  third.ExpectRax(kFileProtocolVersion);
+  third.LoadEaxFromRsiDisp(1);
+  third.ExpectRax(kFileCreateRequestId);
+  third.LoadByteEaxFromRsiDisp(5);
+  third.ExpectRax(static_cast<uint32_t>(FileStatus::kOk));
+  third.MovRsi(kReceiveBuffer + 6);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kScratchFileId);
+  third.StoreEaxToRdiDisp(0);
+  // File write of "hello" at offset 64.
+  third.MovRsi(kScratchReplyEndpoint);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kFileRequestBuffer + 64 + 10);
+  third.StoreEaxToRdiDisp(0);
+  third.MovRsi(kScratchFileId);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kFileRequestBuffer + 64 + 6);
+  third.StoreEaxToRdiDisp(0);
+  third.MovRsi(kScratchFileHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kFileRequestBuffer + 64);
+  third.MovEdx(24);
+  third.MovEax(2);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kScratchReplyHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kReceiveBuffer);
+  third.MovEdx(64);
+  third.MovR10(kScratchReceiveLength);
+  third.MovEax(3);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kReceiveBuffer);
+  third.LoadByteEaxFromRsi();
+  third.ExpectRax(kFileProtocolVersion);
+  third.LoadEaxFromRsiDisp(1);
+  third.ExpectRax(kFileWriteRequestId);
+  third.LoadByteEaxFromRsiDisp(5);
+  third.ExpectRax(static_cast<uint32_t>(FileStatus::kOk));
+  // File lookup of "boot.log" at offset 128.
+  third.MovRsi(kScratchReplyEndpoint);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kFileRequestBuffer + 128 + 10);
+  third.StoreEaxToRdiDisp(0);
+  third.MovRsi(kScratchFolderId);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kFileRequestBuffer + 128 + 6);
+  third.StoreEaxToRdiDisp(0);
+  third.MovRsi(kScratchFileHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kFileRequestBuffer + 128);
+  third.MovEdx(27);
+  third.MovEax(2);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kScratchReplyHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kReceiveBuffer);
+  third.MovEdx(64);
+  third.MovR10(kScratchReceiveLength);
+  third.MovEax(3);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kReceiveBuffer);
+  third.LoadByteEaxFromRsi();
+  third.ExpectRax(kFileProtocolVersion);
+  third.LoadEaxFromRsiDisp(1);
+  third.ExpectRax(kFileLookupRequestId);
+  third.LoadByteEaxFromRsiDisp(5);
+  third.ExpectRax(static_cast<uint32_t>(FileStatus::kOk));
+  // File read at offset 192.
+  third.MovRsi(kScratchReplyEndpoint);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kFileRequestBuffer + 192 + 10);
+  third.StoreEaxToRdiDisp(0);
+  third.MovRsi(kScratchFileId);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kFileRequestBuffer + 192 + 6);
+  third.StoreEaxToRdiDisp(0);
+  third.MovRsi(kScratchFileHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kFileRequestBuffer + 192);
+  third.MovEdx(19);
+  third.MovEax(2);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kScratchReplyHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kReceiveBuffer);
+  third.MovEdx(64);
+  third.MovR10(kScratchReceiveLength);
+  third.MovEax(3);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kReceiveBuffer);
+  third.LoadByteEaxFromRsi();
+  third.ExpectRax(kFileProtocolVersion);
+  third.LoadEaxFromRsiDisp(1);
+  third.ExpectRax(kFileReadRequestId);
+  third.LoadByteEaxFromRsiDisp(5);
+  third.ExpectRax(static_cast<uint32_t>(FileStatus::kOk));
+  third.LoadEaxFromRsiDisp(10);
+  third.ExpectRax(0);
+  third.LoadEaxFromRsiDisp(14);
+  third.ExpectRax(5);
+  third.LoadByteEaxFromRsiDisp(18);
+  third.ExpectRax(5);
+  third.LoadByteEaxFromRsiDisp(19);
+  third.ExpectRax(static_cast<uint32_t>('h'));
+  third.LoadByteEaxFromRsiDisp(22);
+  third.ExpectRax(static_cast<uint32_t>('l'));
+  third.LoadByteEaxFromRsiDisp(23);
+  third.ExpectRax(static_cast<uint32_t>('o'));
+  third.MovEax(7);  // Exit only after every file check passes.
+  third.Int80();
+  third.LoopForever();
+
+  const ProcessId processes[] = {first_user, second_user, third_user};
+  const uint64_t stack_tops[] = {kFirstStackTop, kSecondStackTop,
+                                 kThirdStackTop};
+  const uint8_t* user_codes[] = {first.bytes, second.bytes, third.bytes};
+  const uint32_t user_code_sizes[] = {first.size, second.size, third.size};
+
   g_launcher.Initialize(&g_processes, &g_scheduler, &g_messages.Handles());
   g_syscalls.Initialize(&g_processes, &g_messages,
                         UserRangeCheck{nullptr, KernelUserRangeMapped});
-  for (uint32_t process_index = 0; process_index < 2; ++process_index) {
+  for (uint32_t process_index = 0; process_index < 3; ++process_index) {
     ProcessInfo info{};
     if (!g_processes.Get(processes[process_index], &info))
       Panic("user process lookup failed");
@@ -1182,13 +1862,103 @@ bool RunProcessSmokeTest() {
     const uint64_t stack_page = AllocatePage();
     const uint64_t send_page = AllocatePage();
     const uint64_t receive_page = AllocatePage();
+    const uint64_t scratch_page = AllocatePage();
     const uint64_t startup_page = AllocatePage();
+    const uint64_t folder_request_page = AllocatePage();
+    const uint64_t file_request_page = AllocatePage();
     if (code_page == 0 || stack_page == 0 || send_page == 0 ||
-        receive_page == 0 || startup_page == 0)
+        receive_page == 0 || scratch_page == 0 || startup_page == 0 ||
+        folder_request_page == 0 || file_request_page == 0)
       Panic("user process pages unavailable");
+    memset(reinterpret_cast<void*>(receive_page), 0, kPageSize);
+    memset(reinterpret_cast<void*>(scratch_page), 0, kPageSize);
+    memset(reinterpret_cast<void*>(startup_page), 0, kPageSize);
+    memset(reinterpret_cast<void*>(folder_request_page), 0, kPageSize);
+    memset(reinterpret_cast<void*>(file_request_page), 0, kPageSize);
     reinterpret_cast<uint8_t*>(send_page)[0] = 0x10;
     reinterpret_cast<uint8_t*>(send_page)[1] = 0x20;
     reinterpret_cast<uint8_t*>(send_page)[2] = 0x30;
+    if (process_index == 2) {
+      const uint8_t discovery_request[17] = {
+          kDiscoveryProtocolVersion,
+          static_cast<uint8_t>(kDiscoveryRequestId),
+          static_cast<uint8_t>(kDiscoveryRequestId >> 8),
+          static_cast<uint8_t>(kDiscoveryRequestId >> 16),
+          static_cast<uint8_t>(kDiscoveryRequestId >> 24),
+          static_cast<uint8_t>(DiscoveryRequest::kLookup),
+          0, 0, 0, 0,
+          6, 'f', 'o', 'l', 'd', 'e', 'r'};
+      for (uint32_t index = 0; index < sizeof(discovery_request); ++index)
+        reinterpret_cast<uint8_t*>(send_page)[index] = discovery_request[index];
+      const uint8_t folder_request[34] = {
+          kFolderProtocolVersion,
+          static_cast<uint8_t>(kFolderRequestId),
+          static_cast<uint8_t>(kFolderRequestId >> 8),
+          static_cast<uint8_t>(kFolderRequestId >> 16),
+          static_cast<uint8_t>(kFolderRequestId >> 24),
+          static_cast<uint8_t>(FolderRequest::kLookupPath),
+          1, 0, 0, 0,  // root folder ID
+          0, 0, 0, 0,  // service ID
+          0, 0, 0, 0,  // reply endpoint ID (patched at runtime)
+          15, '/', 's', 'y', 's', 't', 'e', 'm', '/', 's', 't', 'o', 'r',
+          'a', 'g', 'e'};
+      for (uint32_t index = 0; index < sizeof(folder_request); ++index)
+        reinterpret_cast<uint8_t*>(folder_request_page)[index] =
+            folder_request[index];
+      const uint8_t file_create[27] = {
+          kFileProtocolVersion,
+          static_cast<uint8_t>(kFileCreateRequestId),
+          static_cast<uint8_t>(kFileCreateRequestId >> 8),
+          static_cast<uint8_t>(kFileCreateRequestId >> 16),
+          static_cast<uint8_t>(kFileCreateRequestId >> 24),
+          static_cast<uint8_t>(FileRequest::kCreate),
+          0, 0, 0, 0,  // folder ID (patched at runtime)
+          0, 0, 0, 0,  // reply endpoint ID (patched at runtime)
+          0, 0, 0, 0,  // offset
+          8, 'b', 'o', 'o', 't', '.', 'l', 'o', 'g'};
+      const uint8_t file_write[24] = {
+          kFileProtocolVersion,
+          static_cast<uint8_t>(kFileWriteRequestId),
+          static_cast<uint8_t>(kFileWriteRequestId >> 8),
+          static_cast<uint8_t>(kFileWriteRequestId >> 16),
+          static_cast<uint8_t>(kFileWriteRequestId >> 24),
+          static_cast<uint8_t>(FileRequest::kWrite),
+          0, 0, 0, 0,  // file ID (patched at runtime)
+          0, 0, 0, 0,  // reply endpoint ID (patched at runtime)
+          0, 0, 0, 0,  // offset
+          5, 'h', 'e', 'l', 'l', 'o'};
+      const uint8_t file_lookup[27] = {
+          kFileProtocolVersion,
+          static_cast<uint8_t>(kFileLookupRequestId),
+          static_cast<uint8_t>(kFileLookupRequestId >> 8),
+          static_cast<uint8_t>(kFileLookupRequestId >> 16),
+          static_cast<uint8_t>(kFileLookupRequestId >> 24),
+          static_cast<uint8_t>(FileRequest::kLookup),
+          0, 0, 0, 0,  // folder ID (patched at runtime)
+          0, 0, 0, 0,  // reply endpoint ID (patched at runtime)
+          0, 0, 0, 0,  // offset
+          8, 'b', 'o', 'o', 't', '.', 'l', 'o', 'g'};
+      const uint8_t file_read[19] = {
+          kFileProtocolVersion,
+          static_cast<uint8_t>(kFileReadRequestId),
+          static_cast<uint8_t>(kFileReadRequestId >> 8),
+          static_cast<uint8_t>(kFileReadRequestId >> 16),
+          static_cast<uint8_t>(kFileReadRequestId >> 24),
+          static_cast<uint8_t>(FileRequest::kRead),
+          0, 0, 0, 0,  // file ID (patched at runtime)
+          0, 0, 0, 0,  // reply endpoint ID (patched at runtime)
+          0, 0, 0, 0,  // offset
+          0};
+      uint8_t* file_buffer = reinterpret_cast<uint8_t*>(file_request_page);
+      for (uint32_t index = 0; index < sizeof(file_create); ++index)
+        file_buffer[index] = file_create[index];
+      for (uint32_t index = 0; index < sizeof(file_write); ++index)
+        file_buffer[64 + index] = file_write[index];
+      for (uint32_t index = 0; index < sizeof(file_lookup); ++index)
+        file_buffer[128 + index] = file_lookup[index];
+      for (uint32_t index = 0; index < sizeof(file_read); ++index)
+        file_buffer[192 + index] = file_read[index];
+    }
     for (uint32_t index = 0; index < user_code_sizes[process_index]; ++index)
       reinterpret_cast<uint8_t*>(code_page)[index] = user_codes[process_index][index];
     if (MapPageInAddressSpace(info.address_space_root, kUserEntry, code_page,
@@ -1202,23 +1972,41 @@ bool RunProcessSmokeTest() {
         MapPageInAddressSpace(info.address_space_root, kReceiveBuffer,
                               receive_page, kPageWritable | kPageUser) !=
             MemoryStatus::kOk ||
+        MapPageInAddressSpace(info.address_space_root, kScratch,
+                              scratch_page, kPageWritable | kPageUser) !=
+            MemoryStatus::kOk ||
         MapPageInAddressSpace(info.address_space_root, kStartupInfo,
                               startup_page, kPageWritable | kPageUser) !=
-            MemoryStatus::kOk) {
+            MemoryStatus::kOk ||
+        MapPageInAddressSpace(info.address_space_root, kFolderRequestBuffer,
+                              folder_request_page,
+                              kPageWritable | kPageUser) != MemoryStatus::kOk ||
+        MapPageInAddressSpace(info.address_space_root, kFileRequestBuffer,
+                              file_request_page,
+                              kPageWritable | kPageUser) != MemoryStatus::kOk) {
       Panic("user process mapping failed");
     }
     if (g_launcher.Launch(processes[process_index], kUserEntry,
                           stack_tops[process_index], kStartupInfo,
-                          KernelProcessMemoryWriter()) != ProcessStatus::kOk) {
+                          KernelProcessMemoryWriter(), discovery_endpoint) !=
+        ProcessStatus::kOk) {
       Panic("user process launch failed");
     }
   }
 
-  g_current_process = g_scheduler.ScheduleNext();
+  const ProcessId first_scheduled = g_scheduler.ScheduleNext();
   ProcessInfo first_info{};
-  if (g_current_process == 0 ||
-      !g_processes.Get(g_current_process, &first_info)) {
-    Panic("initial user process scheduling failed");
+  if (first_scheduled == 0 ||
+      !g_processes.Get(first_scheduled, &first_info)) {
+    Panic("initial process scheduling failed");
+  }
+  g_current_process = first_scheduled;
+  if (first_info.privilege == Privilege::kKernel) {
+    KernelContext context{};
+    if (!g_processes.GetKernelContext(first_scheduled, &context))
+      Panic("kernel service process has no context");
+    WriteSerialLine("OOOS: kernel service process scheduled");
+    RestoreKernelContext(&context);
   }
   WriteSerialLine("OOOS: entering user-mode process");
   EnterUserMode(first_info.address_space_root, kUserEntry,
@@ -1275,8 +2063,19 @@ void InstallUserContext(uint64_t* registers, uint64_t* frame,
                         ProcessId next_process) {
   ProcessInfo next_info{};
   ProcessInfo::UserContext next_context{};
-  if (next_process == 0 || !g_processes.Get(next_process, &next_info) ||
-      !g_processes.GetUserContext(next_process, &next_context)) {
+  if (next_process == 0 || !g_processes.Get(next_process, &next_info)) {
+    Panic("scheduler found no resumable process");
+  }
+  if (next_info.privilege == Privilege::kKernel) {
+    KernelContext kernel_context{};
+    if (!g_processes.GetKernelContext(next_process, &kernel_context))
+      Panic("kernel service process has no context");
+    (void)registers;
+    (void)frame;
+    g_current_process = next_process;
+    RestoreKernelContext(&kernel_context);
+  }
+  if (!g_processes.GetUserContext(next_process, &next_context)) {
     Panic("scheduler found no resumable process");
   }
   for (uint32_t index = 0; index < 15; ++index) {
@@ -1346,6 +2145,21 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
   if (g_scheduler.Exit(process_id) != ProcessStatus::kOk)
     Panic("unable to exit user process");
   const ProcessId next_process = g_scheduler.ScheduleNext();
+  ProcessInfo next_info{};
+  if (next_process == 0 || !g_processes.Get(next_process, &next_info))
+    Panic("scheduler found no resumable process");
+  if (next_info.privilege == Privilege::kKernel) {
+    KernelContext kernel_context{};
+    if (!g_processes.GetKernelContext(next_process, &kernel_context))
+      Panic("kernel service process has no context");
+    // Switch away first, then free the old address space from the new one.
+    ActivateAddressSpace(next_info.address_space_root);
+    if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
+      Panic("unable to destroy user process");
+    WriteSerialLine("OOOS: user process exited");
+    g_current_process = next_process;
+    RestoreKernelContext(&kernel_context);
+  }
   InstallUserContext(registers, frame, next_process);
   // Destroy the old address space only after switching away from it.
   if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
@@ -1416,6 +2230,8 @@ extern "C" void SyscallDispatch(uint64_t* registers, uint64_t* frame) {
 extern "C" void TimerInterrupt(uint64_t* frame) {
   __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(0x20)),
                    "Nd"(static_cast<uint16_t>(0x20)));
+  TimerTick();
+  g_boot_lifecycle.Poll();
   if (frame == nullptr || (frame[1] & 3) != 3 || g_current_process == 0) {
     return;
   }
@@ -1511,6 +2327,10 @@ extern "C" void kmain(uint32_t multiboot_magic,
     Panic("boot service smoke test failed");
   }
   WriteSerialLine("OOOS: boot service smoke test passed");
+  if (!RunServiceProcessSmokeTest()) {
+    Panic("service process smoke test failed");
+  }
+  WriteSerialLine("OOOS: service process smoke test passed");
   if (!RunProcessSmokeTest()) {
     Panic("process and object smoke test failed");
   }

@@ -101,14 +101,19 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
     case NativeSyscall::kCreateEndpoint: {
       const bool public_endpoint = registers[kRdiIndex] != 0;
       const uint64_t out_handle = registers[kRsiIndex];
+      const uint64_t out_endpoint = registers[kRdxIndex];
       MessageStatus status = MessageStatus::kOk;
-      if (!Mapped(caller, out_handle, sizeof(uint32_t))) {
+      if (!Mapped(caller, out_handle, sizeof(uint32_t)) ||
+          !Mapped(caller, out_endpoint, sizeof(uint32_t))) {
         status = MessageStatus::kPermissionDenied;
       } else {
         Handle handle = kInvalidHandle;
-        status = messages_->CreateEndpoint(caller, public_endpoint, &handle);
+        EndpointId endpoint = 0;
+        status = messages_->CreateEndpoint(caller, public_endpoint, &handle,
+                                           &endpoint);
         if (status == MessageStatus::kOk) {
           *reinterpret_cast<uint32_t*>(out_handle) = handle;
+          *reinterpret_cast<uint32_t*>(out_endpoint) = endpoint;
         }
       }
       outcome.status = status;

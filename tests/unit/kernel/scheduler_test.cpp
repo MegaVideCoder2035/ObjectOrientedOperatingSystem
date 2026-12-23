@@ -122,6 +122,27 @@ int UserContext() {
   OOOS_CHECK(context.registers[14] == 0x42);
   OOOS_CHECK(processes.SetUserContext(9999, value) ==
              ProcessStatus::kInvalidProcess);
+
+  ooos::KernelContext kernel{};
+  kernel.rsp = 0x200000;
+  kernel.rip = 0x100000;
+  kernel.cr3 = 0x300000;
+  kernel.stack_top = 0x201000;
+  kernel.valid = true;
+  OOOS_CHECK(processes.SetKernelContext(process, kernel) == ProcessStatus::kOk);
+  ooos::KernelContext read{};
+  OOOS_CHECK(processes.GetKernelContext(process, &read));
+  OOOS_CHECK(read.rsp == kernel.rsp && read.rip == kernel.rip &&
+             read.cr3 == kernel.cr3 && read.stack_top == kernel.stack_top &&
+             read.valid);
+  OOOS_CHECK(processes.SetKernelContext(9999, kernel) ==
+             ProcessStatus::kInvalidProcess);
+  ooos::KernelContext invalid{};
+  OOOS_CHECK(!processes.GetKernelContext(process, nullptr));
+  // An unset context is not reported as valid.
+  ProcessId fresh = 0;
+  OOOS_CHECK(CreateUser(&processes, &fresh));
+  OOOS_CHECK(!processes.GetKernelContext(fresh, &invalid));
   return 0;
 }
 

@@ -6,10 +6,14 @@ HOST_CXXFLAGS ?= -std=c++20 -Wall -Wextra -Werror -O2 -fno-builtin \
 
 SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/serialization.o $(BUILD)/folder_protocol.o \
-	$(BUILD)/file_protocol.o $(BUILD)/object.o $(BUILD)/message.o \
+	$(BUILD)/file_protocol.o $(BUILD)/discovery_protocol.o \
+	$(BUILD)/discovery_service.o $(BUILD)/object.o $(BUILD)/message.o \
 	$(BUILD)/handle.o $(BUILD)/native_messages.o $(BUILD)/process.o \
 	$(BUILD)/process_launch.o $(BUILD)/syscall_handler.o \
-	$(BUILD)/process_stubs.o $(BUILD)/service.o
+	$(BUILD)/service_process.o $(BUILD)/service.o $(BUILD)/vfs_namespace.o \
+	$(BUILD)/mount_table.o $(BUILD)/filesystem.o \
+	$(BUILD)/vfs.o $(BUILD)/folder_service.o $(BUILD)/file_service.o \
+	$(BUILD)/service_manager.o $(BUILD)/process_stubs.o
 
 TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/serialization/*_test.cpp) \
@@ -100,6 +104,69 @@ $(BUILD)/service.o: $(ROOT)/kernel/service.cpp \
 	$(ROOT)/kernel/include/ooos/service.h \
 	$(ROOT)/kernel/include/ooos/message.h \
 	$(ROOT)/kernel/include/ooos/object.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/discovery_protocol.o: $(ROOT)/kernel/discovery_protocol.cpp \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/kernel/include/ooos/service.h \
+	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/discovery_service.o: $(ROOT)/kernel/discovery_service.cpp \
+	$(ROOT)/kernel/include/ooos/discovery_service.h \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/kernel/include/ooos/service.h \
+	$(ROOT)/kernel/include/ooos/message.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/service_process.o: $(ROOT)/kernel/service_process.cpp \
+	$(ROOT)/kernel/include/ooos/service_process.h \
+	$(ROOT)/kernel/include/ooos/service.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vfs_namespace.o: $(ROOT)/kernel/vfs_namespace.cpp \
+	$(ROOT)/kernel/include/ooos/vfs_namespace.h \
+	$(ROOT)/kernel/include/ooos/service.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/mount_table.o: $(ROOT)/kernel/mount_table.cpp \
+	$(ROOT)/kernel/include/ooos/mount_table.h \
+	$(ROOT)/kernel/include/ooos/vfs_namespace.h \
+	$(ROOT)/kernel/include/ooos/service.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/filesystem.o: $(ROOT)/kernel/filesystem.cpp \
+	$(ROOT)/kernel/include/ooos/filesystem.h \
+	$(ROOT)/kernel/include/ooos/filesystem_driver.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vfs.o: $(ROOT)/kernel/vfs.cpp $(ROOT)/kernel/include/ooos/vfs.h \
+	$(ROOT)/kernel/include/ooos/filesystem.h \
+	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
+	$(ROOT)/kernel/include/ooos/mount_table.h \
+	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/folder_service.o: $(ROOT)/kernel/folder_service.cpp \
+	$(ROOT)/kernel/include/ooos/folder_service.h \
+	$(ROOT)/kernel/include/ooos/folder_protocol.h \
+	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/file_service.o: $(ROOT)/kernel/file_service.cpp \
+	$(ROOT)/kernel/include/ooos/file_service.h \
+	$(ROOT)/kernel/include/ooos/file_protocol.h \
+	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/service_manager.o: $(ROOT)/kernel/service_manager.cpp \
+	$(ROOT)/kernel/include/ooos/service_manager.h \
+	$(ROOT)/kernel/include/ooos/service.h \
+	$(ROOT)/kernel/include/ooos/service_process.h \
+	$(ROOT)/kernel/include/ooos/vfs.h \
+	$(ROOT)/kernel/include/ooos/process.h \
+	$(ROOT)/kernel/include/ooos/folder_service.h \
+	$(ROOT)/kernel/include/ooos/file_service.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 # Each test source under tests/unit/<dir>/<name>_test.cpp links the shared

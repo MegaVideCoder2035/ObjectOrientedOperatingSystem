@@ -263,6 +263,102 @@ timer_interrupt_stub:
     popq %rax
     iretq
 
+.global SaveKernelContext
+# Saves the current ring-0 context. Returns 0 after saving and 1 after a
+# later RestoreKernelContext resumes it. rdi = KernelContext*.
+SaveKernelContext:
+    movq %rsp, %rax
+    addq $8, %rax
+    movq %rax, 0(%rdi)
+    movq (%rsp), %rax
+    movq %rax, 8(%rdi)
+    pushfq
+    popq %rax
+    movq %rax, 16(%rdi)
+    movq %rbx, 24(%rdi)
+    movq %rbp, 32(%rdi)
+    movq %r12, 40(%rdi)
+    movq %r13, 48(%rdi)
+    movq %r14, 56(%rdi)
+    movq %r15, 64(%rdi)
+    movq $0, 72(%rdi)
+    movq %cr3, %rax
+    movq %rax, 80(%rdi)
+    movq $0, 88(%rdi)
+    xorl %eax, %eax
+    ret
+
+.global RestoreKernelContext
+# Resumes a saved ring-0 context. rdi = KernelContext*. Never returns.
+RestoreKernelContext:
+    # Read the whole context before the address space changes.
+    movq 8(%rdi), %r11
+    movq 72(%rdi), %r10
+    movq 0(%rdi), %rax
+    movq 24(%rdi), %rbx
+    movq 32(%rdi), %rbp
+    movq 40(%rdi), %r12
+    movq 48(%rdi), %r13
+    movq 56(%rdi), %r14
+    movq 64(%rdi), %r15
+    movq 80(%rdi), %rcx
+    movq %rcx, %cr3
+    movq %rax, %rsp
+    movq $0x202, %rax
+    pushq %rax
+    popfq
+    movq %r10, %rdi
+    movl $1, %eax
+    jmp *%r11
+
+.global EnterUserFromKernel
+# Starts a user process from kernel mode. rdi = UserContext*, rsi = cr3.
+# Uses the shared boot stack for the iret frame because it is mapped in every
+# address space. Never returns.
+EnterUserFromKernel:
+    movq %rsi, %r10
+    leaq stack_top(%rip), %rsp
+    movq 18*8(%rdi), %rax
+    pushq 19*8(%rdi)
+    pushq %rax
+    pushq 17*8(%rdi)
+    pushq 16*8(%rdi)
+    pushq 15*8(%rdi)
+    # Stage the 15 general registers on the shared boot stack before CR3
+    # changes, so the context pointer may live on any old kernel stack.
+    pushq 0(%rdi)
+    pushq 1*8(%rdi)
+    pushq 2*8(%rdi)
+    pushq 3*8(%rdi)
+    pushq 4*8(%rdi)
+    pushq 5*8(%rdi)
+    pushq 6*8(%rdi)
+    pushq 7*8(%rdi)
+    pushq 8*8(%rdi)
+    pushq 9*8(%rdi)
+    pushq 10*8(%rdi)
+    pushq 11*8(%rdi)
+    pushq 12*8(%rdi)
+    pushq 13*8(%rdi)
+    pushq 14*8(%rdi)
+    movq %r10, %cr3
+    popq %rax
+    popq %rcx
+    popq %rdx
+    popq %rbx
+    popq %rbp
+    popq %rsi
+    popq %rdi
+    popq %r8
+    popq %r9
+    popq %r10
+    popq %r11
+    popq %r12
+    popq %r13
+    popq %r14
+    popq %r15
+    iretq
+
 .global EnterUserMode
 # Arguments: rdi = address space root, rsi = entry, rdx = stack, rcx = initial rdi.
 EnterUserMode:
