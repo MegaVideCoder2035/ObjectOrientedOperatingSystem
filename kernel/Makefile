@@ -164,11 +164,19 @@ $(ROOT)/build/module/abi_smoke.elf: $(ROOT)/module/Makefile \
 	$(ROOT)/module/module.ld $(ROOT)/module/examples/abi_smoke.cpp
 	$(MAKE) -C $(ROOT)/module all
 
+$(ROOT)/build/module/discovery.elf: $(ROOT)/module/Makefile \
+	$(ROOT)/module/module.ld $(ROOT)/module/services/discovery.cpp \
+	$(ROOT)/module/include/ooos/discovery_registry.h \
+	$(ROOT)/module/include/ooos/process_event_protocol.h \
+	$(ROOT)/kernel/discovery_protocol.cpp
+	$(MAKE) -C $(ROOT)/module all
+
 $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
-	$(ROOT)/build/module/abi_smoke.elf
+	$(ROOT)/build/module/abi_smoke.elf $(ROOT)/build/module/discovery.elf
 	$(BUILD)/mkerois --output $@ --file \
 		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
-		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf
+		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf --file \
+		boot/discovery.elf=$(ROOT)/build/module/discovery.elf
 
 $(BUILD)/boot_erofs_image.o: $(BUILD)/boot.erofs | $(BUILD)
 	@printf '.section .rodata\n.balign 64\n.global kBootErofsImageStart\nkBootErofsImageStart:\n.incbin "%s"\n.global kBootErofsImageEnd\nkBootErofsImageEnd:\n' \
@@ -307,6 +315,7 @@ check: $(KERNEL)
 	grep -F "OOOS: EROFS VFS smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: EROFS boot image smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: EROFS module ELF load smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: EROFS discovery module ELF load smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: module service registration cleaned on exit" "$$serial_log"; \
 	grep -F "OOOS: module ABI smoke process exited" "$$serial_log"; \
 	grep -F "OOOS: ring-3 module echo passed" "$$serial_log"; \

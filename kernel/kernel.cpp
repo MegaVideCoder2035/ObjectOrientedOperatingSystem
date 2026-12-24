@@ -60,9 +60,12 @@ constexpr uint32_t kVgaWidth = 80;
 constexpr uint32_t kVgaHeight = 25;
 constexpr uintptr_t kVgaMemory = 0xB8000;
 constexpr uint32_t kModuleSmokeImageCapacity = 16U * 1024U;
+constexpr uint32_t kDiscoveryModuleImageCapacity = 64U * 1024U;
 
 uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
 uint32_t g_module_smoke_image_size = 0;
+uint8_t g_discovery_module_image[kDiscoveryModuleImageCapacity]{};
+uint32_t g_discovery_module_image_size = 0;
 
 volatile uint16_t* const kVga =
     reinterpret_cast<volatile uint16_t*>(kVgaMemory);
@@ -950,7 +953,7 @@ bool RunErofsBootImageSmokeTest() {
   ErofsImage image;
   if (image.Initialize(BootErofsImageData(), BootErofsImageSize()) !=
           ErofsStatus::kOk ||
-      image.FileCount() != 2) {
+      image.FileCount() != 3) {
     return false;
   }
   ErofsFile file{};
@@ -983,6 +986,17 @@ bool RunErofsBootImageSmokeTest() {
     return false;
   }
   g_module_smoke_image_size = length;
+
+  ErofsFile discovery_file{};
+  if (image.Lookup("boot/discovery.elf", &discovery_file) != ErofsStatus::kOk ||
+      discovery_file.size > sizeof(g_discovery_module_image) ||
+      image.Read(discovery_file, 0, g_discovery_module_image,
+                 sizeof(g_discovery_module_image), &length) !=
+          ErofsStatus::kOk ||
+      length != discovery_file.size) {
+    return false;
+  }
+  g_discovery_module_image_size = length;
 
   const uint64_t address_space = AllocateAddressSpace();
   if (address_space == 0) return false;
@@ -1021,7 +1035,55 @@ bool RunErofsBootImageSmokeTest() {
       DestroyAddressSpace(address_space) == MemoryStatus::kOk;
   if (mapped && destroyed)
     WriteSerialLine("OOOS: EROFS module ELF load smoke test passed");
-  return destroyed && mapped;
+  if (!destroyed || !mapped) return false;
+
+  const uint64_t discovery_address_space = AllocateAddressSpace();
+  if (discovery_address_space == 0) return false;
+  g_module_memory_target.Initialize(
+      discovery_address_space,
+      ModuleMemoryOperations{
+          nullptr,
+          [](void*) { return AllocatePage(); },
+          [](void*, uint64_t root, uint64_t virtual_address,
+             uint64_t physical_address, uint64_t flags) {
+            return MapPageInAddressSpace(root, virtual_address,
+                                         physical_address, flags) ==
+                   MemoryStatus::kOk;
+          },
+          [](void*, uint64_t root, uint64_t virtual_address) {
+            return UnmapPageInAddressSpace(root, virtual_address) ==
+                   MemoryStatus::kOk;
+          },
+          [](void*, uint64_t physical_address) {
+            return FreePage(physical_address) == MemoryStatus::kOk;
+          },
+          [](void*, uint64_t physical_address) {
+            return reinterpret_cast<uint8_t*>(physical_address);
+          }});
+  LoadedElf discovery_loaded{};
+  const ElfLoadStatus discovery_status = LoadElf64Module(
+      g_discovery_module_image, g_discovery_module_image_size,
+      g_module_memory_target.Target(), &discovery_loaded);
+  uint64_t code_physical = 0;
+  uint64_t code_flags = 0;
+  uint64_t data_physical = 0;
+  uint64_t data_flags = 0;
+  constexpr uint64_t kDiscoveryWritableAddress = 0x0000008000002000ULL;
+  const bool discovery_mapped =
+      discovery_status == ElfLoadStatus::kOk &&
+      TranslatePageInAddressSpace(discovery_address_space,
+                                  discovery_loaded.entry_point,
+                                  &code_physical, &code_flags) &&
+      (code_flags & kPageUser) != 0 && (code_flags & kPageWritable) == 0 &&
+      TranslatePageInAddressSpace(discovery_address_space,
+                                  kDiscoveryWritableAddress, &data_physical,
+                                  &data_flags) &&
+      (data_flags & kPageUser) != 0 && (data_flags & kPageWritable) != 0;
+  const bool discovery_destroyed =
+      DestroyAddressSpace(discovery_address_space) == MemoryStatus::kOk;
+  if (discovery_mapped && discovery_destroyed)
+    WriteSerialLine("OOOS: EROFS discovery module ELF load smoke test passed");
+  return discovery_mapped && discovery_destroyed;
 }
 
 bool RunBootInfoSmokeTest() {

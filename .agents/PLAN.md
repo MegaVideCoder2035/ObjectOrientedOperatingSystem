@@ -24,7 +24,7 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-11; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy and optional sender identity; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Folder, file, and discovery services currently use transitional ring-0 kernel bootstrap loops; intended services are ring-3 processes; EROFS is mounted at `/erofs`; chunked file I/O and user discovery/read checks work; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Move boot services to ring 3 and add requester capability checks |
-| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs`; boot reads, maps, starts, and discovery-registers one ELF ABI smoke module | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `kernel/discovery_*.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md`, `docs/protocols/service_discovery.md` | General module service lifecycle, block device, and persistence |
+| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs`; boot reads, maps, starts, and discovery-registers one ELF ABI smoke module; discovery ELF is packaged and its user code/data mappings are smoke-checked | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `kernel/discovery_*.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md`, `docs/protocols/service_discovery.md` | Start ring-3 discovery from EROFS and route boot clients to it |
 | Drivers/windowing | Not started | Ring-3 EROFS module smoke service registers, echoes one bounded request, and exits; no loaded drivers or window manager | General module service lifecycle and userspace window manager |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 
@@ -909,5 +909,17 @@ codec, and the tested fixed-capacity registry. It validates registration and
 reply endpoint ownership and consumes generic process-exit events. `make
 modules` builds `build/module/discovery.elf`; the ELF linker places large-model
 `.lbss` in the writable PT_LOAD segment and the build checks for that segment.
-The image is not yet packaged or launched by boot; the existing bootstrap
-discovery process remains active until integration.
+The image is packaged in the boot EROFS filesystem. Boot reads it and smoke
+loads it into a separate address space, checking that code is user-readable
+and not writable while the BSS page is user-writable. The bootstrap discovery
+process remains active; the packaged module is not yet launched as a service.
+
+## Completed increment: package discovery in the boot image
+
+The boot EROFS image now includes `boot/discovery.elf`. The boot image smoke
+test checks its file and size, and the ELF load smoke test maps it into an
+isolated address space and verifies user code and writable BSS permissions.
+`make -B check` passed, including the QEMU serial marker for this load test.
+The next step is to create a ring-3 discovery process and route the existing
+boot clients through its endpoint; folder and file remain transitional
+ring-0 services.
