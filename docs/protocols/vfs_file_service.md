@@ -1,7 +1,7 @@
 # VFS File Read Protocol (version 1)
 
-Status: bounded client-facing request/reply codec and host tests are
-implemented. The ring-3 VFS does not consume this protocol yet. It gives
+Status: bounded client-facing request/reply codec, host tests, and ring-3 VFS
+read handling are implemented. It gives
 clients a path-based read request so the VFS can resolve the folder in its
 global namespace, find the containing mount instance, and perform the
 filesystem-local lookup and read without exposing mount-relative paths or
@@ -56,5 +56,8 @@ object IDs; VFS looks up the file for each request and issues the bounded read.
 ## Current scope
 
 The wire codec is host-tested for request/reply round trips, boundary limits,
-and malformed messages. VFS integration, filesystem path construction, and
-end-to-end QEMU read coverage are the next increment.
+and malformed messages. VFS resolves the client path, finds the nearest mount,
+derives a relative path from its folder tree, and issues filesystem lookup/read
+requests. The QEMU smoke verifies a full read through VFS and EROFS. Only reads
+are exposed by this client protocol version; create/write/flush are future
+operations.

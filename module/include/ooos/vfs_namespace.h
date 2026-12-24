@@ -21,6 +21,10 @@ class FolderTree {
                        FolderId* folder) const;
   // Returns the parent folder of `folder` in `parent`.
   ServiceStatus Parent(FolderId folder, FolderId* parent) const;
+  // Builds a normalized mount-relative path from `ancestor` to `folder`.
+  ServiceStatus RelativePath(FolderId ancestor, FolderId folder,
+                             char* output, uint32_t capacity,
+                             uint32_t* length) const;
 
  private:
   struct Child {

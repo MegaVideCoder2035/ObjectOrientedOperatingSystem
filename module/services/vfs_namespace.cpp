@@ -113,4 +113,56 @@ ServiceStatus FolderTree::Parent(FolderId folder, FolderId* parent) const {
   return ServiceStatus::kOk;
 }
 
+ServiceStatus FolderTree::RelativePath(FolderId ancestor, FolderId folder,
+                                       char* output, uint32_t capacity,
+                                       uint32_t* length) const {
+  if (!IsValid(ancestor) || !IsValid(folder) || output == nullptr ||
+      length == nullptr || capacity == 0) {
+    return ServiceStatus::kNotFound;
+  }
+  char components[kMaximumFolders][kMaximumFolderName + 1]{};
+  uint32_t component_count = 0;
+  FolderId current = folder;
+  while (current != ancestor) {
+    if (component_count >= kMaximumFolders) return ServiceStatus::kNotFound;
+    const Folder& child = folders_[current - 1];
+    const FolderId parent_id = child.parent;
+    if (!IsValid(parent_id) || parent_id == current)
+      return ServiceStatus::kNotFound;
+    const Folder& parent = folders_[parent_id - 1];
+    bool found = false;
+    for (uint32_t index = 0; index < kMaximumChildren; ++index) {
+      if (parent.children[index].occupied &&
+          parent.children[index].id == current) {
+        CopyName(components[component_count], parent.children[index].name,
+                 kMaximumFolderName);
+        found = true;
+        break;
+      }
+    }
+    if (!found) return ServiceStatus::kNotFound;
+    ++component_count;
+    current = parent_id;
+  }
+
+  uint32_t required = 1;
+  for (uint32_t index = 0; index < component_count; ++index) {
+    const char* component = components[index];
+    uint32_t component_length = 0;
+    while (component[component_length] != '\0') ++component_length;
+    required += component_length + (index == 0 ? 0 : 1);
+  }
+  if (capacity < required) return ServiceStatus::kTableFull;
+  uint32_t cursor = 0;
+  for (uint32_t index = component_count; index > 0; --index) {
+    if (cursor != 0) output[cursor++] = '/';
+    const char* component = components[index - 1];
+    for (uint32_t offset = 0; component[offset] != '\0'; ++offset)
+      output[cursor++] = component[offset];
+  }
+  output[cursor] = '\0';
+  *length = cursor;
+  return ServiceStatus::kOk;
+}
+
 }  // namespace ooos

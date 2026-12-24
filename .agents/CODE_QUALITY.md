@@ -90,3 +90,7 @@ This file tracks concrete readability and maintenance work. It complements
   applied to a fixed-size copy of the global folder tree and committed only
   after the complete recursive mount succeeds, keeping protocol failures from
   exposing partially populated namespace state.
+- 2026-12-25: added `FolderTree::RelativePath` so VFS constructs mount-relative
+  paths from its own global IDs instead of asking clients to know filesystem
+  layout. The path-based read handler validates reply ownership and keeps
+  filesystem-local file IDs inside the VFS-to-filesystem exchange.

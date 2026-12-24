@@ -316,8 +316,10 @@ serves mount, enumeration, lookup, and chunked reads. Its image staging area is
 bounded to 8 MiB. The VFS sends mount requests to the selected service and
 recursively copies enumerated directories into its global tree using a staged
 namespace update. File entries and object IDs remain in the filesystem service;
-VFS file lookup/read routing is unfinished. Legacy kernel folder and file
-services and the old kernel EROFS adapter remain transitional. Requester
+VFS routes path-based reads by deriving a path relative to the nearest mount
+and issuing filesystem-local lookup/read requests. Client-facing create/write
+and legacy kernel folder/file retirement remain unfinished. The old kernel
+EROFS adapter remains transitional. Requester
 capability tokens and per-driver namespaces are open work; see
 `docs/protocols/vfs.md` and `docs/protocols/filesystem_service.md`.
 

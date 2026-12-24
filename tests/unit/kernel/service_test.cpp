@@ -234,6 +234,30 @@ int FolderTreeParent() {
   return 0;
 }
 
+int FolderTreeRelativePath() {
+  FolderTree folders;
+  folders.Initialize();
+  uint32_t erofs = 0;
+  uint32_t etc = 0;
+  uint32_t nested = 0;
+  OOOS_CHECK(folders.Create(folders.Root(), "erofs", &erofs) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(folders.Create(erofs, "etc", &etc) == ServiceStatus::kOk);
+  OOOS_CHECK(folders.Create(etc, "nested", &nested) == ServiceStatus::kOk);
+  char path[ooos::kMaximumFolderPath + 1]{};
+  uint32_t length = 0;
+  OOOS_CHECK(folders.RelativePath(erofs, nested, path, sizeof(path), &length) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(length == 10 && path[0] == 'e' && path[3] == '/' &&
+             path[4] == 'n' && path[10] == '\0');
+  OOOS_CHECK(folders.RelativePath(erofs, erofs, path, sizeof(path), &length) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(length == 0 && path[0] == '\0');
+  OOOS_CHECK(folders.RelativePath(erofs, nested, path, 3, &length) ==
+             ServiceStatus::kTableFull);
+  return 0;
+}
+
 int MountTableBasics() {
   MountTable mounts;
   mounts.Initialize();
@@ -321,6 +345,7 @@ int main() {
       {"service.folder_tree_basics", FolderTreeBasics},
       {"service.folder_tree_limits", FolderTreeLimits},
       {"service.folder_tree_parent", FolderTreeParent},
+      {"service.folder_tree_relative_path", FolderTreeRelativePath},
       {"service.mount_table_basics", MountTableBasics},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));

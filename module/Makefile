@@ -24,6 +24,7 @@ $(BUILD):
 $(BUILD)/abi_smoke.o: $(ROOT)/module/Makefile \
 	$(ROOT)/module/examples/abi_smoke.cpp \
 	$(ROOT)/module/include/ooos/filesystem_protocol.h \
+	$(ROOT)/module/include/ooos/vfs_file_protocol.h \
 	$(ROOT)/module/include/ooos/boot_image_protocol.h \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
 	$(ROOT)/kernel/include/ooos/folder_protocol.h \
@@ -32,10 +33,11 @@ $(BUILD)/abi_smoke.o: $(ROOT)/module/Makefile \
 
 $(BUILD)/abi_smoke.elf: $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
 	$(BUILD)/folder_protocol.o $(BUILD)/filesystem_protocol.o \
-	$(BUILD)/erofs_runtime.o $(ROOT)/module/module.ld
+	$(BUILD)/vfs_file_protocol.o $(BUILD)/erofs_runtime.o \
+	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
 		$(BUILD)/folder_protocol.o $(BUILD)/filesystem_protocol.o \
-		$(BUILD)/erofs_runtime.o -o $@
+		$(BUILD)/vfs_file_protocol.o $(BUILD)/erofs_runtime.o -o $@
 
 $(BUILD)/discovery.o: $(ROOT)/module/Makefile \
 	$(ROOT)/module/services/discovery.cpp \
@@ -59,6 +61,7 @@ $(BUILD)/vfs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/vfs.cpp \
 	$(ROOT)/module/include/ooos/vfs_namespace.h \
 	$(ROOT)/module/include/ooos/mount_table.h \
 	$(ROOT)/module/include/ooos/filesystem_protocol.h \
+	$(ROOT)/module/include/ooos/vfs_file_protocol.h \
 	$(ROOT)/kernel/include/ooos/folder_protocol.h \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $(ROOT)/module/services/vfs.cpp -o $@
@@ -95,11 +98,12 @@ $(BUILD)/folder_protocol.o: $(ROOT)/kernel/folder_protocol.cpp \
 $(BUILD)/vfs.elf: $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 	$(BUILD)/mount_table.o $(BUILD)/folder_protocol.o \
 	$(BUILD)/discovery_protocol.o $(BUILD)/filesystem_protocol.o \
-	$(BUILD)/erofs_runtime.o $(ROOT)/module/module.ld
+	$(BUILD)/vfs_file_protocol.o $(BUILD)/erofs_runtime.o \
+	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 		$(BUILD)/mount_table.o $(BUILD)/folder_protocol.o \
 		$(BUILD)/discovery_protocol.o $(BUILD)/filesystem_protocol.o \
-		$(BUILD)/erofs_runtime.o -o $@
+		$(BUILD)/vfs_file_protocol.o $(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 
 $(BUILD)/erofs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/erofs.cpp \

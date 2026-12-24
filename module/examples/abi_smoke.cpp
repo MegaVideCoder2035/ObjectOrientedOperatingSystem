@@ -5,6 +5,7 @@
 #include "ooos/folder_protocol.h"
 #include "ooos/filesystem_protocol.h"
 #include "ooos/module_smoke_protocol.h"
+#include "ooos/vfs_file_protocol.h"
 
 namespace {
 
@@ -482,6 +483,49 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       folder_reply.request_id != lookup_erofs_path.request_id ||
       folder_reply.status != ooos::ServiceStatus::kOk ||
       folder_reply.folder != 5 || folder_reply.service != erofs_endpoint) {
+    Fail();
+  }
+
+  ooos::module::VfsFileRequest vfs_read{};
+  vfs_read.version = ooos::module::kVfsFileProtocolVersion;
+  vfs_read.request_id = 0x56465306u;
+  vfs_read.operation = ooos::module::VfsFileOperation::kRead;
+  vfs_read.reply_endpoint = reply_endpoint;
+  vfs_read.path_length = sizeof(kErofsEtcPath) - 1;
+  for (uint32_t index = 0; index < vfs_read.path_length; ++index)
+    vfs_read.path[index] = kErofsEtcPath[index];
+  vfs_read.name_length = sizeof(config_name) - 1;
+  for (uint32_t index = 0; index < vfs_read.name_length; ++index)
+    vfs_read.name[index] = config_name[index];
+  vfs_read.maximum_result_length = ooos::module::kFilesystemMaximumDataBytes;
+  uint8_t vfs_read_wire[ooos::module::kVfsFileMaximumMessageBytes]{};
+  uint32_t vfs_read_length = 0;
+  if (ooos::module::EncodeVfsFileRequest(vfs_read, vfs_read_wire,
+                                         sizeof(vfs_read_wire),
+                                         &vfs_read_length) !=
+          ooos::module::VfsFileProtocolStatus::kOk ||
+      Call(kSend, vfs_send, reinterpret_cast<uint64_t>(vfs_read_wire),
+           vfs_read_length) != 0) {
+    Fail();
+  }
+  uint8_t vfs_read_reply_wire[ooos::module::kVfsFileReplyHeaderBytes +
+                              ooos::module::kFilesystemMaximumDataBytes]{};
+  uint32_t vfs_read_reply_length = 0;
+  if (Call(kReceive, reply_receive,
+           reinterpret_cast<uint64_t>(vfs_read_reply_wire),
+           sizeof(vfs_read_reply_wire),
+           reinterpret_cast<uint64_t>(&vfs_read_reply_length)) != 0) {
+    Fail();
+  }
+  ooos::module::VfsFileReply vfs_read_reply{};
+  if (ooos::module::DecodeVfsFileReply(vfs_read_reply_wire,
+                                       vfs_read_reply_length,
+                                       &vfs_read_reply) !=
+          ooos::module::VfsFileProtocolStatus::kOk ||
+      vfs_read_reply.request_id != vfs_read.request_id ||
+      vfs_read_reply.status != ooos::module::FilesystemStatus::kOk ||
+      vfs_read_reply.total_length != 10 || vfs_read_reply.data_length != 10 ||
+      vfs_read_reply.data[0] != 'v' || vfs_read_reply.data[9] != '\n') {
     Fail();
   }
   (void)Call(kClose, vfs_send);
