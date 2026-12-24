@@ -3,6 +3,7 @@
 #include "ooos/boot_image_protocol.h"
 #include "ooos/discovery_protocol.h"
 #include "ooos/folder_protocol.h"
+#include "ooos/filesystem_protocol.h"
 #include "ooos/module_smoke_protocol.h"
 
 namespace {
@@ -182,6 +183,126 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
            reinterpret_cast<uint64_t>(&vfs_send)) != 0) {
     Fail();
   }
+
+  uint32_t erofs_endpoint = 0;
+  for (uint32_t attempt = 0; attempt < 1024 && erofs_endpoint == 0; ++attempt) {
+    ooos::DiscoveryRequestMessage lookup{};
+    lookup.version = ooos::kDiscoveryProtocolVersion;
+    lookup.request_id = 0x45524f00u + attempt;
+    lookup.request = ooos::DiscoveryRequest::kLookup;
+    lookup.reply_endpoint = reply_endpoint;
+    lookup.name_length = 4;
+    lookup.name[0] = 'e'; lookup.name[1] = 'r';
+    lookup.name[2] = 'o'; lookup.name[3] = 'f';
+    uint8_t lookup_wire[ooos::kMaximumDiscoveryMessageSize]{};
+    uint32_t lookup_length = 0;
+    if (ooos::EncodeDiscoveryRequest(lookup, lookup_wire, sizeof(lookup_wire),
+                                     &lookup_length) !=
+            ooos::DiscoveryProtocolStatus::kOk ||
+        Call(kSend, discovery_send, reinterpret_cast<uint64_t>(lookup_wire),
+             lookup_length) != 0) {
+      Fail();
+    }
+    uint8_t lookup_reply_wire[10]{};
+    uint32_t lookup_reply_length = 0;
+    if (Call(kReceive, reply_receive,
+             reinterpret_cast<uint64_t>(lookup_reply_wire),
+             sizeof(lookup_reply_wire),
+             reinterpret_cast<uint64_t>(&lookup_reply_length)) != 0) {
+      Fail();
+    }
+    ooos::DiscoveryReplyMessage decoded{};
+    if (ooos::DecodeDiscoveryReply(lookup_reply_wire, lookup_reply_length,
+                                   &decoded) !=
+            ooos::DiscoveryProtocolStatus::kOk ||
+        decoded.request_id != lookup.request_id) {
+      Fail();
+    }
+    if (decoded.status == ooos::ServiceStatus::kOk)
+      erofs_endpoint = decoded.endpoint;
+    else if (decoded.status != ooos::ServiceStatus::kNotFound)
+      Fail();
+  }
+  if (erofs_endpoint == 0) Fail();
+  uint32_t erofs_send = 0;
+  if (Call(kOpenSendHandle, erofs_endpoint,
+           reinterpret_cast<uint64_t>(&erofs_send)) != 0) {
+    Fail();
+  }
+  auto FilesystemCall = [&](ooos::module::FilesystemRequest request,
+                            ooos::module::FilesystemReply* decoded) {
+    request.version = ooos::module::kFilesystemProtocolVersion;
+    request.reply_endpoint = reply_endpoint;
+    uint8_t wire[ooos::module::kFilesystemMaximumMessageBytes]{};
+    uint32_t wire_length = 0;
+    if (ooos::module::EncodeFilesystemRequest(request, wire, sizeof(wire),
+                                               &wire_length) !=
+            ooos::module::FilesystemProtocolStatus::kOk ||
+        Call(kSend, erofs_send, reinterpret_cast<uint64_t>(wire), wire_length) !=
+            0) {
+      return false;
+    }
+    uint8_t response[ooos::module::kFilesystemReplyHeaderBytes +
+                     ooos::module::kFilesystemMaximumName +
+                     ooos::module::kFilesystemMaximumDataBytes]{};
+    uint32_t response_length = 0;
+    return Call(kReceive, reply_receive, reinterpret_cast<uint64_t>(response),
+                sizeof(response),
+                reinterpret_cast<uint64_t>(&response_length)) == 0 &&
+           ooos::module::DecodeFilesystemReply(response, response_length,
+                                                decoded) ==
+               ooos::module::FilesystemProtocolStatus::kOk &&
+           decoded->request_id == request.request_id;
+  };
+  ooos::module::FilesystemRequest fs_request{};
+  fs_request.request_id = 0x45524f10u;
+  fs_request.operation = ooos::module::FilesystemOperation::kMount;
+  fs_request.mount_instance = 1;
+  ooos::module::FilesystemReply fs_reply{};
+  if (!FilesystemCall(fs_request, &fs_reply) ||
+      fs_reply.status != ooos::module::FilesystemStatus::kOk) {
+    Fail();
+  }
+  fs_request = ooos::module::FilesystemRequest{};
+  fs_request.request_id = 0x45524f11u;
+  fs_request.operation = ooos::module::FilesystemOperation::kEnumerate;
+  fs_request.mount_instance = 1;
+  if (!FilesystemCall(fs_request, &fs_reply) ||
+      fs_reply.status != ooos::module::FilesystemStatus::kOk ||
+      fs_reply.entry_type != ooos::module::FilesystemEntryType::kDirectory ||
+      fs_reply.name_length != 4 || fs_reply.name[0] != 'b' ||
+      fs_reply.name[1] != 'o' || fs_reply.name[2] != 'o' ||
+      fs_reply.name[3] != 't') {
+    Fail();
+  }
+  fs_request = ooos::module::FilesystemRequest{};
+  fs_request.request_id = 0x45524f12u;
+  fs_request.operation = ooos::module::FilesystemOperation::kLookup;
+  fs_request.mount_instance = 1;
+  fs_request.path_length = 3;
+  fs_request.path[0] = 'e'; fs_request.path[1] = 't'; fs_request.path[2] = 'c';
+  fs_request.name_length = 9;
+  const char config_name[] = "boot.conf";
+  for (uint32_t index = 0; index < fs_request.name_length; ++index)
+    fs_request.name[index] = config_name[index];
+  if (!FilesystemCall(fs_request, &fs_reply) ||
+      fs_reply.status != ooos::module::FilesystemStatus::kOk ||
+      fs_reply.total_length != 10 || fs_reply.object == 0) {
+    Fail();
+  }
+  fs_request = ooos::module::FilesystemRequest{};
+  fs_request.request_id = 0x45524f13u;
+  fs_request.operation = ooos::module::FilesystemOperation::kRead;
+  fs_request.mount_instance = 1;
+  fs_request.object = fs_reply.object;
+  fs_request.maximum_result_length = 10;
+  if (!FilesystemCall(fs_request, &fs_reply) ||
+      fs_reply.status != ooos::module::FilesystemStatus::kOk ||
+      fs_reply.data_length != 10 || fs_reply.data[0] != 'v' ||
+      fs_reply.data[9] != '\n') {
+    Fail();
+  }
+  (void)Call(kClose, erofs_send);
 
   // Bad client input must not take down the long-lived VFS process.
   uint8_t malformed_folder_request[ooos::kFolderRequestHeaderBytes]{};

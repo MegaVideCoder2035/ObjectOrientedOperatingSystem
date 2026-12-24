@@ -6,11 +6,11 @@ is chosen by the project owner so the kernel can validate and read essential
 boot files without a large parser or host tool dependency.
 
 The reusable reader lives in `core/include/ooos/erofs.h` and
-`core/erofs_image.cpp`. Kernel boot-image access and filesystem adapters remain
-in `kernel/`. The image itself holds files only in this
-version; folders are implied by the path strings. The read-only VFS driver in
-`kernel/erofs/erofs_file_system.cpp` mounts the boot image at `/erofs` and
-creates those folders below the mount folder.
+`core/erofs_image.cpp`. Kernel boot-image access remains in `kernel/`; the
+ring-3 filesystem service is implemented in `module/services/erofs.cpp`. The
+image itself holds files only in this version; folders are implied by the path
+strings. A transitional kernel EROFS adapter remains for existing boot tests,
+while the ring-3 VFS-to-filesystem routing is being connected.
 
 ## Participants
 
@@ -19,16 +19,21 @@ creates those folders below the mount folder.
 - A private kernel endpoint can return bounded raw boot-image byte ranges to a
   ring-3 filesystem process holding its send capability. The byte protocol is
   specified in `docs/protocols/boot_image_capability.md`.
-- The VFS EROFS driver mounts the image at `/erofs` and answers VFS file
-  operations. Create and Write return `kReadOnly`.
+- The ring-3 EROFS process reads the embedded image through its private kernel
+  capability and serves filesystem protocol v1 mount, enumerate, lookup, and
+  read requests. It accepts empty mount parameters and images up to 8 MiB;
+  create, write, and create-directory return `kReadOnly`.
 - The boot smoke test reads `boot/abi_smoke.elf` from the image and maps its
   validated ELF segments into a temporary address space.
 - The host image builder `tools/mkerois.cpp` creates the image at build time
   from `boot/etc/boot.conf` and the generated `module/` ABI smoke executable.
   The kernel build embeds the image as read-only data.
 
-The boot image is mounted at `/erofs` in the VFS before other filesystem
-mounts. Starting the loaded module as a process comes in a later increment.
+The ring-3 EROFS service is launched from the embedded image and is registered
+with discovery. The ring-3 VFS does not yet issue filesystem protocol requests,
+so mounting EROFS into the live VFS namespace remains the next integration
+step. The kernel loader continues to use the core reader directly to load
+essential boot modules.
 
 ## Common rules
 

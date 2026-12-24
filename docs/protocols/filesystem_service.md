@@ -122,9 +122,18 @@ the encoded payload.
 
 ## Current scope
 
-The protocol codec and host boundary tests are implemented. No filesystem
-service consumes this protocol yet. The next filesystem increment moves the
-EROFS filesystem implementation under `module/`, serves mount and enumeration
-requests through this protocol, and lets VFS populate its folder tree from the
-service's results. The protocol's create/write/flush operations prepare for a
-writable filesystem but the EROFS service will return `kReadOnly` for them.
+The ring-3 EROFS service consumes mount, unmount, enumerate, lookup, read,
+create, write, flush, and create-directory requests. Its boot-image mount
+accepts empty mount parameters and stages images up to 8 MiB in its process
+address space. It returns `kReadOnly` for create, write, and create-directory;
+flush succeeds because there is no dirty state. The QEMU ABI smoke client
+discovers the EROFS service, mounts an instance, enumerates the `boot`
+directory, looks up `etc/boot.conf`, and reads its contents.
+
+The ring-3 VFS still does not call this protocol: its mount and file messages
+remain a separate namespace path, while legacy kernel folder/file services
+serve existing smoke clients. The next integration connects VFS mount requests
+to filesystem processes and copies enumerated entries into the VFS-owned global
+folder tree. The EROFS process currently loads the embedded image through the
+private boot-image capability; other storage devices and block I/O are not
+implemented.

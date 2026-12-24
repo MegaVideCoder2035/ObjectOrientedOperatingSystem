@@ -179,14 +179,20 @@ $(ROOT)/build/module/vfs.elf: $(ROOT)/module/Makefile \
 	$(ROOT)/module/services/mount_table.cpp
 	$(MAKE) -C $(ROOT)/module all
 
+$(ROOT)/build/module/erofs.elf: $(ROOT)/module/Makefile \
+	$(ROOT)/module/module.ld $(ROOT)/module/services/erofs.cpp \
+	$(ROOT)/module/protocols/filesystem_protocol.cpp
+	$(MAKE) -C $(ROOT)/module all
+
 $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 	$(ROOT)/build/module/abi_smoke.elf $(ROOT)/build/module/discovery.elf \
-	$(ROOT)/build/module/vfs.elf
+	$(ROOT)/build/module/vfs.elf $(ROOT)/build/module/erofs.elf
 	$(BUILD)/mkerois --output $@ --file \
 		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
 		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf --file \
 		boot/discovery.elf=$(ROOT)/build/module/discovery.elf --file \
-		boot/vfs.elf=$(ROOT)/build/module/vfs.elf
+		boot/vfs.elf=$(ROOT)/build/module/vfs.elf --file \
+		boot/erofs.elf=$(ROOT)/build/module/erofs.elf
 
 $(BUILD)/boot_erofs_image.o: $(BUILD)/boot.erofs | $(BUILD)
 	@printf '.section .rodata\n.balign 64\n.global kBootErofsImageStart\nkBootErofsImageStart:\n.incbin "%s"\n.global kBootErofsImageEnd\nkBootErofsImageEnd:\n' \

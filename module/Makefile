@@ -15,6 +15,7 @@ LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/module/module.ld
 .PHONY: all clean
 
 all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
+	$(BUILD)/erofs.elf \
 	$(BUILD)/filesystem_protocol.o
 
 $(BUILD):
@@ -22,6 +23,7 @@ $(BUILD):
 
 $(BUILD)/abi_smoke.o: $(ROOT)/module/Makefile \
 	$(ROOT)/module/examples/abi_smoke.cpp \
+	$(ROOT)/module/include/ooos/filesystem_protocol.h \
 	$(ROOT)/module/include/ooos/boot_image_protocol.h \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
 	$(ROOT)/kernel/include/ooos/folder_protocol.h \
@@ -29,9 +31,11 @@ $(BUILD)/abi_smoke.o: $(ROOT)/module/Makefile \
 	$(CC) $(CXXFLAGS) -c $(ROOT)/module/examples/abi_smoke.cpp -o $@
 
 $(BUILD)/abi_smoke.elf: $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
-	$(BUILD)/folder_protocol.o $(ROOT)/module/module.ld
+	$(BUILD)/folder_protocol.o $(BUILD)/filesystem_protocol.o \
+	$(BUILD)/erofs_runtime.o $(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
-		$(BUILD)/folder_protocol.o -o $@
+		$(BUILD)/folder_protocol.o $(BUILD)/filesystem_protocol.o \
+		$(BUILD)/erofs_runtime.o -o $@
 
 $(BUILD)/discovery.o: $(ROOT)/module/Makefile \
 	$(ROOT)/module/services/discovery.cpp \
@@ -72,6 +76,10 @@ $(BUILD)/filesystem_protocol.o: $(ROOT)/module/protocols/filesystem_protocol.cpp
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/erofs_runtime.o: $(ROOT)/core/runtime.cpp \
+	$(ROOT)/core/include/core/runtime.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/folder_protocol.o: $(ROOT)/kernel/folder_protocol.cpp \
 	$(ROOT)/kernel/include/ooos/folder_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
@@ -83,6 +91,21 @@ $(BUILD)/vfs.elf: $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 	$(LD) $(LDFLAGS) $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 		$(BUILD)/mount_table.o $(BUILD)/folder_protocol.o \
 		$(BUILD)/discovery_protocol.o -o $@
+	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
+
+$(BUILD)/erofs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/erofs.cpp \
+	$(ROOT)/module/include/ooos/boot_image_protocol.h \
+	$(ROOT)/module/include/ooos/filesystem_protocol.h \
+	$(ROOT)/core/include/ooos/erofs.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $(ROOT)/module/services/erofs.cpp -o $@
+
+$(BUILD)/erofs.elf: $(BUILD)/erofs.o $(BUILD)/filesystem_protocol.o \
+	$(BUILD)/discovery_protocol.o $(ROOT)/core/erofs_image.cpp \
+	$(BUILD)/erofs_runtime.o $(ROOT)/module/module.ld
+	$(CC) $(CXXFLAGS) -c $(ROOT)/core/erofs_image.cpp -o $(BUILD)/erofs_image.o
+	$(LD) $(LDFLAGS) $(BUILD)/erofs.o $(BUILD)/filesystem_protocol.o \
+		$(BUILD)/discovery_protocol.o $(BUILD)/erofs_image.o \
+		$(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 
 clean:

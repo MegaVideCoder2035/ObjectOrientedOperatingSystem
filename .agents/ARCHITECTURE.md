@@ -308,17 +308,17 @@ answer VFS messages; the kernel contains no per-format logic.
 
 The VFS separates the folder namespace (`vfs_namespace.h`), mount table
 (`mount_table.h`), and filesystem driver interface (`filesystem_driver.h`).
-The namespace and mount table implementation now live under `module/` with the
+The namespace and mount table implementation live under `module/` with the
 ring-3 VFS process. Folder protocol version 3 carries bounded opaque mount
-parameters. File-operation routing to filesystem-type processes remains open.
-Path lookup is POSIX-style and crosses mount boundaries. The VFS returns the
-selected driver endpoint so clients and filesystem drivers communicate through
-messages. The old kernel folder and file services remain transitional while
-their complete message paths move to the ring-3 VFS and filesystem services. The kernel uses
-its embedded EROFS reader only to load boot modules; a filesystem-type EROFS
-driver can later expose the same image through the VFS. File reads remain
-chunked over bounded messages. Requester capability tokens and per-driver
-namespaces are open work; see `docs/protocols/vfs.md`.
+parameters. The filesystem service protocol is implemented under `module/`;
+the ring-3 EROFS process is launched with a private boot-image capability and
+serves mount, enumeration, lookup, and chunked reads. Its image staging area is
+bounded to 8 MiB. A QEMU client smoke exercises that service directly. The VFS
+does not yet route mount or file requests to filesystem services, so it has not
+yet copied EROFS entries into its global folder tree. Legacy kernel folder and
+file services and the old kernel EROFS adapter remain transitional. Requester
+capability tokens and per-driver namespaces are open work; see
+`docs/protocols/vfs.md` and `docs/protocols/filesystem_service.md`.
 
 The native filesystem stores files as JSON-like binary dictionaries, allowing
 metadata and content to coexist as fields. Compatibility filesystems represent

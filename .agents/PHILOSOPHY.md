@@ -60,8 +60,9 @@ the window manager translates it into queries to the VGA driver process.
    first filesystem mounted in the VFS. It uses an OOOS-defined minimal
    read-only format, not the Linux EROFS format. It contains essential boot
    modules and their dependencies. The kernel loader reads essential modules directly from embedded EROFS. The
-   ring-3 VFS mounts EROFS first using the private kernel read capability, then
-   mounts other filesystems through the VFS.
+   ring-3 EROFS service uses the private kernel read capability and registers
+   as a filesystem process. The ring-3 VFS owns global folder IDs and mounts
+   EROFS through the filesystem service protocol before other filesystems.
 
 8. From the point of view of its fields an object is JSON-like dictionary (binary encoded).
    That is, either an integer, or string, or a list of objects, or a hash-map (with string) keys of objects.

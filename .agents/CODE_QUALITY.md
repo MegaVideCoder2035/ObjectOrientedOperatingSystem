@@ -79,3 +79,9 @@ This file tracks concrete readability and maintenance work. It complements
   parameters, enumeration, file chunks, completion, and malformed requests.
   The codec remains independent from VFS integration so that the filesystem
   boundary can be reviewed and tested before service migration.
+- 2026-12-25: built a ring-3 EROFS service around the core parser and private
+  boot-image capability. Its 8 MiB staging bound leaves room under the current
+  16 MiB module mapping limit. The direct QEMU client checks discovery,
+  mount, directory enumeration, lookup, and content read; VFS routing remains
+  separate work. The service keeps fixed storage and bounded messages, with no
+  heap dependency.

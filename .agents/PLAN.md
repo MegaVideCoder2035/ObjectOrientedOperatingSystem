@@ -27,8 +27,8 @@ bugs before adding dependent features.
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-11; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy and optional sender identity; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `core/serialization.cpp`, `core/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
-| Services/VFS | Ring-3 VFS owns the global folder tree and mount table and handles folder protocol v3; filesystem service protocol v1 is defined and host-tested but not yet consumed; transitional kernel folder/file paths still serve existing boot smoke clients | `module/services/vfs.cpp`, `module/services/vfs_namespace.cpp`, `module/services/mount_table.cpp`, `module/include/ooos/filesystem_protocol.h`, `module/protocols/filesystem_protocol.cpp`, `kernel/folder_service.cpp`, `kernel/file_service.cpp`, `docs/protocols/filesystem_service.md`, `tests/unit/protocol/` | Move EROFS service logic under `module/`, route mount/enumeration/read through filesystem processes, then retire transitional kernel paths |
-| Storage | EROFS parser is in core; kernel keeps its loader reader and exposes a bounded private boot-image read capability; filesystem service protocol v1 is available, but no filesystem process consumes it; no block-device protocol or hardware driver exists | `core/erofs_image.cpp`, `kernel/erofs/`, `kernel/kernel.cpp`, `module/include/ooos/boot_image_protocol.h`, `module/include/ooos/filesystem_protocol.h`, `docs/protocols/boot_image_capability.md`, `docs/protocols/erofs.md`, `docs/protocols/filesystem_service.md` | Implement ring-3 EROFS filesystem process; then define block protocol, RAM device, and QEMU `virtio-blk` |
+| Services/VFS | Ring-3 VFS owns the global folder tree and mount table and handles folder protocol v3; the ring-3 EROFS service consumes filesystem protocol v1 for mount, enumeration, lookup, and read; VFS routing to mounted filesystem processes is not connected; transitional kernel folder/file paths remain | `module/services/vfs.cpp`, `module/services/erofs.cpp`, `module/services/vfs_namespace.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_protocol.cpp`, `kernel/folder_service.cpp`, `kernel/file_service.cpp`, `docs/protocols/filesystem_service.md`, `tests/unit/protocol/` | Connect VFS mounts and file operations to filesystem-type processes, then retire transitional kernel paths |
+| Storage | EROFS parser is in core; kernel retains loader access and exposes a bounded private boot-image read capability; a ring-3 EROFS service is launched with that capability and is smoke-tested for mount/enumerate/lookup/read; no block-device protocol or hardware driver exists | `core/erofs_image.cpp`, `module/services/erofs.cpp`, `kernel/erofs/`, `kernel/kernel.cpp`, `module/include/ooos/boot_image_protocol.h`, `module/include/ooos/filesystem_protocol.h`, `docs/protocols/boot_image_capability.md`, `docs/protocols/erofs.md`, `docs/protocols/filesystem_service.md` | Route VFS mounts through the EROFS service; then define block protocol, RAM device, and QEMU `virtio-blk` |
 | Drivers/windowing | No hardware driver modules; ring-3 ABI, discovery, native messages, and service endpoints are available; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add block-device service protocol and QEMU `virtio-blk`; display/input are later Milestone 8 work |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 
@@ -1019,3 +1019,18 @@ requests through it and no filesystem process consumes it. Next, move the
 EROFS filesystem implementation under `module/` and connect mount,
 enumeration, and reads while keeping the reusable EROFS image parser in
 `core/`.
+
+## Completed increment: launch the ring-3 EROFS filesystem service
+
+Added `module/services/erofs.cpp`, packaged `boot/erofs.elf`, and launched it as
+a ring-3 process with the private boot-image read capability. It reads the
+image into an 8 MiB bounded staging area, registers `erofs` through discovery,
+and consumes filesystem protocol v1 for mount instances, cursor-based
+enumeration, lookup, and chunked reads. It reports create/write/directory
+creation as read-only and flush as successful. The QEMU ABI smoke client
+discovers the service, mounts an instance, enumerates `boot`, and looks up and
+reads `etc/boot.conf`. The ring-3 VFS does not yet route its mount/file requests
+to this service; the kernel EROFS wrapper remains only for transitional boot
+smokes. `make test`, `make modules`, and `make check` pass. Next, wire VFS mount
+requests to the selected filesystem process and populate VFS-owned folders by
+enumerating the mounted service.
