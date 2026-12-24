@@ -1,11 +1,10 @@
 # ELF64 Module ABI (version 1)
 
 Status: initial ABI and bounded image loader. Boot reads the ABI smoke module
-from embedded EROFS, transactionally maps its ELF segments, and starts this
-smoke image as a short-lived kernel process. General module service lifecycle
-and service registration are follow-up work. The smoke entry makes no syscalls;
-the current dispatcher accepts ring-3 syscall frames only, while modules run
-ring 0. The module service syscall boundary therefore remains unresolved.
+from embedded EROFS, transactionally maps its ELF segments, and starts it as a
+short-lived ring-3 process with user privilege. The smoke entry exits through
+the process exit syscall. General module service lifecycle and service
+registration are follow-up work.
 
 ## Executable format
 
@@ -44,20 +43,22 @@ the ELF entry point and segment count.
 
 ## Entry and startup information
 
-The module entry point has this C ABI:
+The module entry point has this C ABI and runs at ring 3:
 
 ```cpp
-uint64_t ooos_module_main(const uint8_t* startup_info);
+void ooos_module_main(const uint8_t* startup_info);
 ```
 
 The process starts with the startup-info address in `RDI`. The pointed-to
 little-endian block uses startup-info version 2 from
 `docs/protocols/native_message_abi.md`: version, initial handle count,
-discovery endpoint ID, then initial handle numbers. The module returns a u64
-exit value. Kernel services are accessed through syscalls; module images do
-not link against kernel symbols or receive kernel function pointers.
+discovery endpoint ID, then initial handle numbers. The entry is a process
+entry point and must terminate through the process exit syscall; returning
+from it is unsupported. Kernel services and hardware operations are accessed
+through kernel syscalls or message protocols; module images do not link
+against kernel symbols or receive kernel function pointers.
 
 This version defines the entry signature and image contract. The boot smoke
-launcher supplies a kernel stack and startup-info block, then tears down the
-process after the entry returns. General stack policy, capability handoff for
+launcher supplies a user stack and startup-info block, then tears down the
+process after the exit syscall. General stack policy, capability handoff for
 services, syscall service registration, and lifetime supervision remain open.

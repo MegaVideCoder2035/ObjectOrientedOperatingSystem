@@ -24,9 +24,9 @@ This file tracks concrete readability and maintenance work. It complements
 - `ModuleMemoryTarget` now isolates page operations behind callbacks and has
   host coverage. It is used by the smoke launcher; keep general process
   lifecycle and EROFS byte access as separate testable boundaries.
-- The ABI smoke module now runs as ring 0 but does not call syscalls. The
-  dispatcher currently accepts ring-3 frames only; this unresolved boundary is
-  recorded in `docs/protocols/module_abi.md` and `.agents/PLAN.md`.
+- The ABI smoke module now runs at ring 3 and exits through syscall 7. The
+  current bootstrap services still use transitional ring-0 loops; the
+  architecture docs identify moving them to ring 3 as remaining work.
 
 ## Completed quality increments
 
@@ -34,3 +34,5 @@ This file tracks concrete readability and maintenance work. It complements
   zero alignment, which the documented module ABI does not permit.
 - 2026-12-24: added a transactional page target with BSS clearing, bounded
   mapped memory, and rollback tests.
+- 2026-12-24: moved the ABI smoke launcher onto the existing ring-3 process
+  startup path and documented transitional ring-0 bootstrap services clearly.

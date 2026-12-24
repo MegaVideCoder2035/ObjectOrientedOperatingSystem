@@ -21,10 +21,11 @@ first indicating the ID of request kind, then length of the folder name, then th
 After that the process waits for reponse and reads it. If sucessful, it contains only one zero byte.
 If not, it contains 0xFF and then the error message length, then the error message.
 
-6. Some processes have userspace access level, and others have kernel space access level.
-   Among those with kernel space access are drivers. Each driver is more or less a separate programm
-   that is responsible for a device or a class of devices. They communicate through messages with the kernel
-   and with the userspace programs if necessary. Thus, exokernel architecture is enforced.
+6. Processes run at userspace access level by default. Services, modules, and
+   drivers run as ring-3 processes and request privileged hardware operations
+   from the kernel through messages or syscalls. Ring-0 processes are reserved
+   for kernel-created work; no ring-0 driver exception is currently planned.
+   Thus, exokernel architecture is enforced.
 
 Example: for each filesystem kind there's a driver process that knows how to parse this filesystem.
 When, a userspace sends request for mounting a new drive (the request is sent to a folder where mount is to take place,
@@ -40,14 +41,13 @@ the window manager translates it into queries to the VGA driver process.
    from a filesystem. Essential modules are stored in EROFS; optional modules
    may be stored on another mounted filesystem.
 
-   Bootstrap services are the exception. The VFS, its root folder service, and
-   the file service must run before the kernel can load any file from a
-   filesystem. Boot mounts the minimal read-only EROFS image at `/erofs` through
-   the VFS before other filesystem mounts. The in-memory dictionary filesystem
-   prototype is kept only for host tests; the real native filesystem remains a
-   module. Bootstrap services are part of the kernel image, but they still run
-   as separate kernel-level service processes so the message boundary stays in
-   place.
+   Current bootstrap implementations are compiled into the kernel because
+   they must run before executable files can be loaded. Their intended service
+   boundary is still a ring-3 process; these implementations are transitional
+   and must move behind the module loader. Boot mounts the minimal read-only
+   EROFS image at `/erofs` through the VFS before other filesystem mounts. The
+   in-memory dictionary filesystem prototype is kept only for host tests; the
+   real native filesystem remains a module.
 
 7. All mounted drives are to be organized into a VFS.
 
@@ -111,8 +111,9 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     they must run before any files can be loaded. Long term only the VFS and
     EROFS stay kernel-resident. Other services, including discovery and the
     native filesystem service, are loaded from EROFS or permanent storage once
-    the loader exists; they are temporary kernel bootstrap services until then.
-    They run as separate kernel-level service processes. The working VFS
+    the loader exists; they are temporary kernel bootstrap implementations
+    until then. Services run as ring-3 processes and request hardware access
+    from the kernel. The working VFS
     separates folder namespace, mounts, path lookup, and filesystem drivers,
     with POSIX-style path rules and mount-aware routing. It still uses bounded
     in-memory prototype storage; persistence comes later.
@@ -123,19 +124,19 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     `ensure_alive` is disabled when it fails or exits. Error, event, and
     restart logging through a journal and dmesg is a long-term goal.
 
-27. A kernel service process runs ring 0 with its own address space. Its code
-    is compiled into the kernel image, and its loop runs as a kernel thread.
-    Kernel service threads yield cooperatively between loop iterations. The
-    timer restarts failed `ensure_alive` services through the lifecycle manager.
+27. Services, modules, and drivers run as ring-3 processes with their own
+    address spaces. They request hardware operations from the kernel, which
+    validates and performs privileged access. No ring-0 driver launch
+    exception is currently planned.
 
-28. Loaded kernel modules call kernel services only through syscalls. They do
-    not link against kernel symbols or receive kernel function pointers.
-    Registering a module as a service uses a syscall that manages its listening
-    endpoint.
+28. Loaded modules call kernel mechanisms only through syscalls and
+    kernel-mediated requests. They do not link against kernel symbols or
+    receive kernel function pointers. Registering a module as a service uses a
+    syscall that manages its listening endpoint.
 
 29. Version 1 modules use static little-endian x86-64 ELF64 `ET_EXEC` images.
     Their entry point receives the version 2 startup-info block in `RDI` and
-    returns a 64-bit exit value. Dynamic linking, relocations, and writable
+    exits through the process exit syscall. Dynamic linking, relocations, and writable
     executable segments are outside the initial module ABI.
 
 

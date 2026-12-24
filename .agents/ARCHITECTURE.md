@@ -16,9 +16,9 @@ serialization, versioned folder/file protocols, in-kernel folder and file
 service objects, a bounded reader for the OOOS EROFS boot image format, and a
 host EROFS image builder. The kernel embeds a generated boot EROFS image and
 mounts it at `/erofs`. A bounded ELF64 module image loader and initial module
-entry ABI are implemented, and boot starts one short-lived ABI smoke module.
-General module service process creation and lifecycle are not yet wired into
-boot.
+entry ABI are implemented, and boot starts one short-lived ring-3 ABI smoke
+module as a user-privilege process. It exits through syscall 7. General module
+service registration and lifecycle are not yet wired into boot.
 
 ## Architectural boundaries
 
@@ -32,8 +32,9 @@ then creates the root kernel process and initial system processes.
 
 Hardware-specific code is isolated behind kernel interfaces. Every device
 driver is a separately built kernel module under `module/`, delivered as an
-ELF or PE executable and loaded as a kernel-level process. Drivers own a device
-or coherent device class and exchange messages with the kernel and clients.
+ELF or PE executable and loaded as a ring-3 process. Drivers own a device or
+coherent device class and request privileged hardware operations from the
+kernel while exchanging messages with clients.
 Driver code is not integrated into the kernel implementation. Early boot may
 use only minimum hardware setup and must hand off to module drivers.
 
@@ -179,18 +180,21 @@ dispatch live in `kernel/syscall_handler.cpp`, with host tests. The
 kernel-only process launch contract is decided and implemented: the launcher
 installs initial handles in the child table, writes a startup info block, and
 starts the child with only `rdi` set to that block address. Version 1 has no
-user launch syscall.
+process creation syscall; current launches are performed by the kernel.
 
 ## Privilege and object hierarchy
 
-There are user-level and kernel-level processes. A kernel-level process runs
-ring 0 and has its own address space. Kernel service process code is compiled
-into the kernel image, and its kernel thread uses a physical stack that the
-shared kernel identity mapping keeps visible in every address space. Drivers
-are kernel-level processes. A kernel-level process cannot have a user-level
-parent; this invariant is checked at process creation. The root kernel thread
-is the root of the object tree. Children inherit a parent identity, but do not
-automatically inherit mutable access to unrelated objects.
+Processes have an object parent, a privilege level, and eventually a launching
+user identity. Services, modules, and drivers run at ring 3 with separate
+address spaces. They request hardware operations from the kernel, which checks
+authorization and performs privileged access. Ring-0 process creation is
+kernel-only in the current process table; no ring-0 driver exception is
+planned. Future user and permission mechanisms must authorize elevated process
+launches using the object model and retain the identity of the user who
+launched a driver. The root kernel thread is the root of the object tree.
+Children do not automatically inherit mutable access to unrelated objects.
+Eventually every process may create processes and threads, subject to those
+authorization rules; current process creation remains a kernel API.
 
 Handles are capabilities scoped by the kernel. Possessing a handle grants only
 the operations and visibility represented by that handle; object field rules
@@ -223,9 +227,11 @@ wake waiting clients, unregister the service name, mark mounts unavailable,
 and emit one bounded line through a log sink. The service clock reads the PIT
 timer tick count.
 
-Each bootstrap service runs as a ring-0 kernel process with its own address
-space and kernel-compiled code. The service loop runs in that process's kernel
-thread and yields cooperatively to the scheduler. The timer interrupt calls
+Each current bootstrap service runs as a ring-0 kernel process with its own
+address space and kernel-compiled code. This is a transitional implementation;
+the intended service boundary is a ring-3 process. The current service loop
+runs in that process's kernel thread and yields cooperatively to the scheduler.
+The timer interrupt calls
 `ServiceProcessManager::Poll` to restart failed `ensure_alive` services. User
 processes receive the discovery endpoint ID in startup info version 2, open a
 send handle, create a public reply endpoint, and receive the discovery reply.
@@ -237,10 +243,11 @@ A QEMU user process uses this path to discover the folder service, resolve
 
 The VFS and its root folder service are built into the kernel image. They
 must operate before the loader can read any file, so they cannot be loaded
-from EROFS or another filesystem. They still run as separate kernel-level
-service processes, each with an owned public listening endpoint, so requests
-cross the message boundary. The file service and discovery service are also
-temporary kernel bootstrap services. The in-memory dictionary filesystem
+from EROFS or another filesystem. Their current implementations run as
+separate ring-0 bootstrap processes, each with an owned public listening
+endpoint, so requests cross the message boundary. The file service and
+discovery service are also transitional kernel bootstrap services. The
+intended service model is ring 3. The in-memory dictionary filesystem
 driver is kept only for host tests. The user's long-term direction is that only
 the VFS and EROFS stay kernel-resident; other services are loaded from EROFS or
 permanent storage once the loader exists.
@@ -262,8 +269,10 @@ formats and answer VFS messages; the kernel does not contain per-format logic.
 Path lookup, mount traversal, permissions, and error propagation are VFS
 responsibilities and must have defined message protocols.
 
-The VFS folder service and the file service are kernel bootstrap services as
-described above. The VFS separates the folder namespace (`vfs_namespace.h`),
+The VFS folder service and the file service are currently kernel bootstrap
+implementations, compiled into the kernel until ring-3 startup can replace
+them. The intended service model is ring 3. The VFS separates the folder
+namespace (`vfs_namespace.h`),
 mount table (`mount_table.h`), and filesystem driver interface
 (`filesystem_driver.h`). Path lookup is POSIX-style and crosses mount
 boundaries. The folder service returns the mounted service ID and public
@@ -296,7 +305,7 @@ format parsing; EROFS is the only in-kernel filesystem subsystem.
 
 ### Modules and source layout
 
-`module/` contains separately built kernel-level services and device drivers.
+`module/` contains separately built ring-3 services and device drivers.
 Each module has an explicit entry point and message protocol, is linked as a
 static little-endian x86-64 ELF64 `ET_EXEC` initially (PE may be supported by
 the loader later), and is loaded from EROFS when essential or another
@@ -306,18 +315,18 @@ them to a transactional address-space target. It rejects dynamic linking,
 relocations, overlapping segments, and segments requesting both write and
 execute access. Page tables do not yet enforce NX; EFER.NXE and per-page
 execute permissions are a long-term memory-protection goal. The version 1
-entry receives startup-info version 2 in `RDI` and returns a u64 exit value.
-The current smoke module does not call services. Kernel module syscall entry is
-not implemented: the dispatcher accepts ring-3 frames, while modules are
-specified as ring-0 processes. Resolve this boundary before starting service
-modules.
+entry receives startup-info version 2 in `RDI` and runs in ring 3. Modules
+terminate through the process exit syscall; returning from the entry function
+is not a supported exit path. The smoke module exercises this syscall. Loaded
+modules request privileged operations through kernel syscalls or message
+protocols; they cannot access hardware directly.
 
 Loaded modules call kernel services only through syscalls. They do not link
 against kernel symbols and do not receive a kernel function pointer table.
 Service registration for a loaded module will be a syscall that registers the
-module's listening endpoint. Module process creation, EROFS loader integration,
-general service lifecycle, and the exact service registration syscall format
-are still open.
+module's listening endpoint. General service lifecycle and the exact service
+registration syscall format are still open. Ring-3 process launch from EROFS
+is implemented for the smoke module only.
 
 ### Drivers and devices
 

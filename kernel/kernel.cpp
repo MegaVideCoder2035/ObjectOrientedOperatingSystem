@@ -41,8 +41,7 @@ ProcessId g_current_process = 0;
 ServiceProcessManager g_boot_lifecycle;
 BootServiceManager g_boot_services;
 ModuleMemoryTarget g_module_memory_target;
-ModuleEntry g_module_entry = nullptr;
-uint64_t g_module_startup_info_address = 0;
+ProcessId g_module_smoke_process = 0;
 
 bool UserRangeMapped(ProcessId process_id, uint64_t address, uint64_t length);
 bool UserRangeWritable(ProcessId process_id, uint64_t address,
@@ -1400,16 +1399,6 @@ void QueueKernelStackFree(uint64_t stack_physical) {
   EnterUserFromKernel(&user_context, next_info.address_space_root);
 }
 
-[[noreturn]] void RunModuleProcess(void*) {
-  if (g_module_entry == nullptr || g_module_startup_info_address == 0)
-    Panic("module process entry missing");
-  const uint64_t exit_value = g_module_entry(
-      reinterpret_cast<const uint8_t*>(g_module_startup_info_address));
-  if (exit_value != 0) Panic("module smoke process returned an error");
-  WriteSerialLine("OOOS: module ABI smoke process returned");
-  ExitKernelThreadCurrent();
-}
-
 bool DestroyKernelServiceProcess(ProcessId process) {
   ProcessInfo info{};
   if (!g_processes.Get(process, &info) ||
@@ -1487,7 +1476,7 @@ bool EnsureKernelServiceThread(ProcessId process, void (*entry)(void*),
 bool LaunchErofsModuleProcess(uint32_t discovery_endpoint) {
   if (g_module_smoke_image_size == 0 || discovery_endpoint == 0) return false;
   ProcessId process = 0;
-  if (g_processes.Create(g_processes.RootProcess(), Privilege::kKernel,
+  if (g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
                          &process) != ProcessStatus::kOk) {
     return false;
   }
@@ -1532,6 +1521,8 @@ bool LaunchErofsModuleProcess(uint32_t discovery_endpoint) {
 
   constexpr uint64_t kModuleStartupAddress =
       kModuleMaximumAddress - kModulePageSize;
+  constexpr uint64_t kModuleStackAddress =
+      kModuleMaximumAddress - 3 * kModulePageSize;
   const uint64_t startup_page = AllocatePage();
   if (startup_page == 0 ||
       MapPageInAddressSpace(info.address_space_root, kModuleStartupAddress,
@@ -1542,34 +1533,25 @@ bool LaunchErofsModuleProcess(uint32_t discovery_endpoint) {
     (void)g_processes.Destroy(process);
     return false;
   }
-  uint8_t* startup_info = reinterpret_cast<uint8_t*>(startup_page);
-  wire::Write32(startup_info, StartupInfoLayout::kVersion);
-  wire::Write32(startup_info + StartupInfoLayout::kHandleCountOffset, 0);
-  wire::Write32(startup_info + StartupInfoLayout::kDiscoveryEndpointOffset,
-                discovery_endpoint);
-
-  const uint64_t kernel_stack = AllocatePage();
-  if (kernel_stack == 0) {
+  const uint64_t user_stack = AllocatePage();
+  if (user_stack == 0 ||
+      MapPageInAddressSpace(info.address_space_root, kModuleStackAddress,
+                            user_stack, kPageWritable | kPageUser) !=
+          MemoryStatus::kOk) {
+    if (user_stack != 0) (void)FreePage(user_stack);
     (void)g_scheduler.Exit(process);
     (void)g_processes.Destroy(process);
     return false;
   }
-  const uint64_t stack_top = kernel_stack + kPageSize;
-  *reinterpret_cast<uint64_t*>(stack_top - 8) =
-      reinterpret_cast<uint64_t>(&KernelThreadReturned);
-  g_module_entry = reinterpret_cast<ModuleEntry>(loaded.entry_point);
-  g_module_startup_info_address = kModuleStartupAddress;
-  KernelContext context =
-      InitialKernelContext(info, stack_top, RunModuleProcess, nullptr);
-  context.rdi = 0;
-  if (g_processes.SetKernelContext(process, context) != ProcessStatus::kOk ||
-      g_scheduler.Enqueue(process) != ProcessStatus::kOk) {
-    (void)g_processes.SetKernelContext(process, KernelContext{});
-    (void)FreePage(kernel_stack);
+  const uint64_t stack_top = kModuleStackAddress + kModulePageSize;
+  if (g_launcher.Launch(process, loaded.entry_point, stack_top - 8,
+                        kModuleStartupAddress, KernelProcessMemoryWriter(),
+                        discovery_endpoint) != ProcessStatus::kOk) {
     (void)g_scheduler.Exit(process);
     (void)g_processes.Destroy(process);
     return false;
   }
+  g_module_smoke_process = process;
   return true;
 }
 
@@ -1713,6 +1695,7 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
 
   g_processes.Initialize();
   g_scheduler.Initialize(&g_processes);
+  g_launcher.Initialize(&g_processes, &g_scheduler, &g_messages.Handles());
   g_boot_lifecycle.Initialize(ServiceClock{nullptr, ReadServiceClock});
   g_boot_services.Initialize();
   g_boot_services.SetErofsImage(BootErofsImageData(), BootErofsImageSize());
@@ -2180,7 +2163,6 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   const uint8_t* user_codes[] = {first.bytes, second.bytes, third.bytes};
   const uint32_t user_code_sizes[] = {first.size, second.size, third.size};
 
-  g_launcher.Initialize(&g_processes, &g_scheduler, &g_messages.Handles());
   g_syscalls.Initialize(
       &g_processes, &g_messages,
       UserRangeCheck{nullptr, KernelUserRangeMapped, KernelUserRangeWritable});
@@ -2494,7 +2476,10 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
     ActivateAddressSpace(next_info.address_space_root);
     if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
       Panic("unable to destroy user process");
-    WriteSerialLine("OOOS: user process exited");
+    WriteSerialLine(process_id == g_module_smoke_process
+                         ? "OOOS: module ABI smoke process exited"
+                         : "OOOS: user process exited");
+    if (process_id == g_module_smoke_process) g_module_smoke_process = 0;
     g_current_process = next_process;
     RestoreKernelContext(&kernel_context);
   }
@@ -2502,7 +2487,10 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
   // Destroy the old address space only after switching away from it.
   if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
     Panic("unable to destroy user process");
-  WriteSerialLine("OOOS: user process exited");
+  WriteSerialLine(process_id == g_module_smoke_process
+                       ? "OOOS: module ABI smoke process exited"
+                       : "OOOS: user process exited");
+  if (process_id == g_module_smoke_process) g_module_smoke_process = 0;
 }
 
 void WriteRejectionMarker(MessageStatus status) {

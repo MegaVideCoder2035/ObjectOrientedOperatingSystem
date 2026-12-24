@@ -121,11 +121,13 @@ endpoint ID and receives the discovery reply on the reply handle.
 
 ## Service process execution
 
-In the kernel, the discovery service, folder service, and file service run as
-separate ring-0 kernel processes. Each has its own address
+Currently, the discovery service, folder service, and file service run as
+separate transitional ring-0 bootstrap processes. Each has its own address
 space and a kernel stack shared through the kernel identity mapping. The
 service loop is compiled into the kernel and yields cooperatively to the
-scheduler between loop iterations. `BootServiceManager::RunServiceThread`
+scheduler between loop iterations. The intended service model is ring 3;
+loaded services request hardware access through the kernel. In the current
+bootstrap implementation, `BootServiceManager::RunServiceThread`
 steps its lifecycle entry, and the timer interrupt calls
 `ServiceProcessManager::Poll` to restart failed `ensure_alive` services.
 The service thread blocks itself after a failure and restarts from the
