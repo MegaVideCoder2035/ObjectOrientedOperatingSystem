@@ -900,3 +900,14 @@ statuses, and process-exit cleanup. Host protocol tests cover maximum names,
 capacity, ownership, invalid inputs, and owner-wide removal. This helper is
 ready for the ring-3 discovery service entry point; boot still uses the
 transitional kernel discovery implementation.
+
+## Completed increment: build the ring-3 discovery service image
+
+Added a freestanding discovery service entry point that uses
+`ReceiveWithSender`, `OpenSendHandleWithOwner`, the shared discovery protocol
+codec, and the tested fixed-capacity registry. It validates registration and
+reply endpoint ownership and consumes generic process-exit events. `make
+modules` builds `build/module/discovery.elf`; the ELF linker places large-model
+`.lbss` in the writable PT_LOAD segment and the build checks for that segment.
+The image is not yet packaged or launched by boot; the existing bootstrap
+discovery process remains active until integration.

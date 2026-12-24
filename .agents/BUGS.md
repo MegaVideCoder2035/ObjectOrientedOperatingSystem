@@ -249,3 +249,10 @@ mounts, read-only create/write, and the test-only dictionary driver.
 - Process-exit event sends use bounded endpoint queues. Delivery retry under
   indefinite service backpressure remains an explicit future boundary in
   `docs/protocols/process_events.md`.
+
+- Finding 18: the first large-code-model discovery ELF put its `.lbss` registry
+  into the executable segment. The service would fault when mutating its
+  registry. Fixed the module linker script to place large-model text and data
+  sections in the matching PT_LOAD segments, and made `make modules` assert a
+  writable segment for discovery. `llvm-readelf -l` confirms distinct R E and
+  RW segments.

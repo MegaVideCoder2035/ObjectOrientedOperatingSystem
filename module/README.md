@@ -2,14 +2,14 @@
 
 Module source lives under this directory and follows
 [`docs/protocols/module_abi.md`](../docs/protocols/module_abi.md). The current
-build target is a minimal freestanding ELF64 ABI smoke image:
+build targets are freestanding ELF64 images:
 
 ```sh
 make -C module
 ```
 
-The output is `build/module/abi_smoke.elf`. Kernel builds package it in the
-embedded EROFS image. Boot maps it into a user address space, then starts it as
-a ring-3 process. The smoke module registers its public endpoint through
-discovery, echoes one bounded request, and exits. Process exit removes the
-registration automatically.
+The output includes `build/module/abi_smoke.elf` and
+`build/module/discovery.elf`. The ABI smoke image is packaged in EROFS and
+started as a ring-3 process. The discovery service image is built and checked
+for a writable BSS segment; boot packaging and launch are the next increment.
+Both use the module ABI entry point and kernel syscalls only.

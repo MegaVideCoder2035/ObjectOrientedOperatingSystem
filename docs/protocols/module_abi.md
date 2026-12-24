@@ -15,6 +15,9 @@ segments must be readable, have nonzero memory size, have file size no greater
 than memory size, and fit completely in the image and in the low module address
 window `[0x0000008000000000, 0x0000008040000000)`. PML4 entry 0 is reserved
 for the kernel's shared identity mapping, so module images use entry 1.
+Module C++ sources use the large x86-64 code model because this link window is
+above the signed 2 GiB range. The linker places `.lbss` and other large-model
+sections in their corresponding writable or executable `PT_LOAD` segments.
 Segments cannot overlap. Alignment must be
 one or a power of two and the file and virtual addresses must be congruent.
 The entry point must lie in an executable load segment.

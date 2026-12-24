@@ -56,7 +56,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
            reinterpret_cast<uint64_t>(&discovery_send)) != 0 ||
       Call(kCreateEndpoint, 1, reinterpret_cast<uint64_t>(&service_receive),
            reinterpret_cast<uint64_t>(&service_endpoint)) != 0 ||
-      Call(kCreateEndpoint, 0, reinterpret_cast<uint64_t>(&reply_receive),
+      Call(kCreateEndpoint, 1, reinterpret_cast<uint64_t>(&reply_receive),
            reinterpret_cast<uint64_t>(&reply_endpoint)) != 0) {
     Fail();
   }
