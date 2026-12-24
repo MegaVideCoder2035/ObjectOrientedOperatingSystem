@@ -139,6 +139,20 @@ bool ProcessTable::GetUserContext(
   return true;
 }
 
+ProcessStatus ProcessTable::SetWakeResult(ProcessId process_id,
+                                           uint64_t result) {
+  for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
+    if (!slots_[index].occupied || slots_[index].info.id != process_id)
+      continue;
+    ProcessInfo& info = slots_[index].info;
+    if (info.privilege == Privilege::kKernel) return ProcessStatus::kOk;
+    if (!info.user_context.valid) return ProcessStatus::kInvalidState;
+    info.user_context.registers[14] = result;
+    return ProcessStatus::kOk;
+  }
+  return ProcessStatus::kInvalidProcess;
+}
+
 ProcessStatus ProcessTable::SetKernelContext(
     ProcessId process_id, const KernelContext& context) {
   for (uint32_t index = 0; index < kMaximumProcesses; ++index) {

@@ -34,11 +34,20 @@ struct ServiceThreadSink {
                          void (*entry)(void*), void* argument) = nullptr;
   void (*yield)(void* context) = nullptr;
   void (*block)(void* context) = nullptr;
+  // Stops and releases a service process, including its kernel stack. The
+  // manager destroys the process entry when the sink does not do it.
+  void (*release)(void* context, ProcessId process) = nullptr;
 };
 
 class BootServiceManager {
  public:
   void Initialize();
+  // Sets the embedded boot EROFS image bytes. The bytes must stay valid while
+  // the manager is running. Boot startup mounts this image at /erofs.
+  void SetErofsImage(const uint8_t* image, uint32_t size) {
+    erofs_image_ = image;
+    erofs_image_size_ = size;
+  }
   void SetLogSink(const ServiceLogSink& sink) { log_ = sink; }
   void SetWakeSink(const ServiceWakeSink& sink) { wake_ = sink; }
   void SetThreadSink(const ServiceThreadSink& sink) { thread_ = sink; }
@@ -46,8 +55,8 @@ class BootServiceManager {
                       EndpointId filesystem_endpoint);
   ServiceStatus Start(ObjectId owner, EndpointTable* endpoints);
 
-  // Starts the kernel-resident folder, native filesystem, and discovery
-  // bootstrap services as separate kernel-level service processes. Each
+  // Starts the kernel-resident folder, file, and discovery bootstrap services
+  // as separate kernel-level service processes. Each
   // service owns a public listening endpoint, is registered in the service
   // registry, and is supervised by `lifecycle` with ensure_alive set.
   ServiceStatus StartProcesses(ProcessTable* processes,
@@ -95,10 +104,12 @@ class BootServiceManager {
   static void DiscoveryThreadEntry(void* context);
   void RunServiceThread(uint32_t role);
 
-  bool BringUpService(const char* name, ProcessId process,
+  bool BringUpService(const char* name, ProcessId* process,
                       EndpointId* endpoint, ServiceId* service);
-  void TearDownService(ProcessId process, EndpointId* endpoint,
+  void TearDownService(const char* name, const char* reason,
+                       ProcessId* process, EndpointId* endpoint,
                        ServiceId* service);
+  void ResetStartupState();
   void EmitLog(const char* name, const char* reason);
   void ApplyWakes(const WakeList& wakes);
   ServiceStatus MountSystemTree(ServiceId folder_service,
@@ -124,6 +135,8 @@ class BootServiceManager {
   ServiceProcessId folder_service_process_ = 0;
   ServiceProcessId filesystem_service_process_ = 0;
   ServiceProcessId discovery_service_process_ = 0;
+  const uint8_t* erofs_image_ = nullptr;
+  uint32_t erofs_image_size_ = 0;
   ServiceLogSink log_;
   ServiceWakeSink wake_;
   ServiceThreadSink thread_;

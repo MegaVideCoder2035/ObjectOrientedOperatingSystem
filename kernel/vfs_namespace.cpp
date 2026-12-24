@@ -5,8 +5,17 @@ namespace {
 
 bool ValidName(const char* name, uint32_t maximum) {
   if (name == nullptr || name[0] == '\0') return false;
+  if (name[0] == '.' &&
+      (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'))) {
+    return false;
+  }
   for (uint32_t index = 0; index < maximum; ++index) {
-    if (name[index] == '\0') return true;
+    const unsigned char character = static_cast<unsigned char>(name[index]);
+    if (character == '\0') return true;
+    if (character == '/' || character == '\\' || character < 0x20 ||
+        character == 0x7F) {
+      return false;
+    }
   }
   return false;
 }

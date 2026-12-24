@@ -105,8 +105,9 @@ with `kOk` with `kMalformed`.
 - Connection objects, bulk data streams, and concurrent request handling have
   no wire format yet.
 - The long-term rule is that only the VFS and EROFS stay kernel-resident.
-  Discovery and the native filesystem service are temporary kernel bootstrap
-  services until the loader can start them from EROFS or permanent storage.
+  Discovery, the folder service, and the file service are temporary kernel
+  bootstrap services until the loader can start them from EROFS or permanent
+  storage.
 
 ## Client handoff
 
@@ -120,8 +121,8 @@ endpoint ID and receives the discovery reply on the reply handle.
 
 ## Service process execution
 
-In the kernel, the discovery service, folder service, and native filesystem
-service run as separate ring-0 kernel processes. Each has its own address
+In the kernel, the discovery service, folder service, and file service run as
+separate ring-0 kernel processes. Each has its own address
 space and a kernel stack shared through the kernel identity mapping. The
 service loop is compiled into the kernel and yields cooperatively to the
 scheduler between loop iterations. `BootServiceManager::RunServiceThread`

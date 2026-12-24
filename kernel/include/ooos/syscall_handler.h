@@ -12,12 +12,15 @@
 
 namespace ooos {
 
-// Checks that a user range is mapped and user-accessible. The kernel adapter
-// uses UserRangeMapped. Host tests supply their own check.
+// Checks that a user range is mapped, user-accessible, and, for output ranges,
+// writable. The kernel adapter uses UserRangeMapped and UserRangeWritable. Host
+// tests supply their own checks.
 struct UserRangeCheck {
   void* context;
   bool (*mapped)(void* context, ObjectId process, uint64_t address,
                  uint64_t length);
+  bool (*writable)(void* context, ObjectId process, uint64_t address,
+                   uint64_t length);
 };
 
 // Result of one native message syscall. The kernel applies the wakes, then
@@ -44,10 +47,11 @@ class SyscallHandler {
 
  private:
   bool Mapped(ObjectId process, uint64_t address, uint64_t length) const;
+  bool Writable(ObjectId process, uint64_t address, uint64_t length) const;
 
   ProcessTable* processes_ = nullptr;
   NativeMessages* messages_ = nullptr;
-  UserRangeCheck range_check_{nullptr, nullptr};
+  UserRangeCheck range_check_{nullptr, nullptr, nullptr};
 };
 
 }  // namespace ooos

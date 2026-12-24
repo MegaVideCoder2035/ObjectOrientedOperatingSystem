@@ -54,9 +54,9 @@ DiscoveryProtocolStatus DiscoveryService::Dispatch(EndpointTable* endpoints,
   }
   uint8_t request_wire[kMaximumDiscoveryMessageSize]{};
   uint32_t request_length = 0;
-  if (endpoints->Receive(service_endpoint, owner, request_wire,
-                         sizeof(request_wire), &request_length,
-                         nullptr) != MessageStatus::kOk) {
+  if (endpoints->ReceiveFitting(service_endpoint, owner, request_wire,
+                                sizeof(request_wire), &request_length,
+                                nullptr) != MessageStatus::kOk) {
     return DiscoveryProtocolStatus::kInvalidRequest;
   }
   uint8_t reply_wire[kMaximumDiscoveryMessageSize]{};
@@ -70,10 +70,9 @@ DiscoveryProtocolStatus DiscoveryService::Dispatch(EndpointTable* endpoints,
       DiscoveryProtocolStatus::kOk) {
     return DiscoveryProtocolStatus::kInvalidRequest;
   }
-  if (endpoints->Send(request.reply_endpoint, owner, reply_wire,
-                      reply_length, wakes) != MessageStatus::kOk) {
-    return DiscoveryProtocolStatus::kInvalidRequest;
-  }
+  // A bad or closed reply endpoint is a client error, not a service failure.
+  (void)endpoints->Send(request.reply_endpoint, owner, reply_wire,
+                        reply_length, wakes);
   return DiscoveryProtocolStatus::kOk;
 }
 

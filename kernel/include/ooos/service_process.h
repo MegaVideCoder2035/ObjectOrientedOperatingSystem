@@ -73,6 +73,9 @@ class ServiceProcessManager {
   ServiceProcessStatus Step(ServiceProcessId service);
   // Controlled shutdown. Stops the service and cancels any pending restart.
   ServiceProcessStatus Stop(ServiceProcessId service);
+  // Removes a service entry. A running service gets its stop callback first.
+  // Used to roll back a partial bootstrap startup.
+  ServiceProcessStatus Remove(ServiceProcessId service);
   // Reports an exit or failure while the service is running.
   ServiceProcessStatus ReportFailure(ServiceProcessId service);
   // Restarts due ensure_alive services. Returns the number of restarts tried.

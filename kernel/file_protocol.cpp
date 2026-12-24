@@ -13,7 +13,7 @@ bool ValidRequest(FileRequest request) {
 
 bool ValidFileStatus(FileStatus status) {
   return static_cast<uint8_t>(status) <=
-         static_cast<uint8_t>(FileStatus::kInvalidContent);
+         static_cast<uint8_t>(FileStatus::kReadOnly);
 }
 
 }  // namespace

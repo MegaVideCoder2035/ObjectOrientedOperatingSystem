@@ -104,9 +104,11 @@ Each endpoint is a group of Go-like channels. Every sender connects to the
 single reader by its own channel. Queue space is reserved per sender, so one
 sender cannot fill another sender's space.
 
-- Each sender channel holds at most 64 KiB of queued messages. One message
-  payload may use the full channel. Each message is charged at least its node
-  header size, so zero-length messages also use space.
+- Each sender channel holds at most 64 KiB of queued messages. Queue usage
+  charges the per-message node header (16 bytes) plus the payload, so zero-
+  length messages also use space. The maximum payload is
+  `kMaximumMessageSize` = 64 KiB - 16 bytes, which leaves room for one header
+  in an empty channel.
 - Message storage can grow dynamically. One endpoint buffer is at most 64 MiB.
   The limit is a maximum, not a fixed allocation size.
 - If a sender's channel is full, `Send` copies the payload into a pending

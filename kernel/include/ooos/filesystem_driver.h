@@ -22,6 +22,7 @@ enum class FileStatus {
   kPermissionDenied,
   kBufferTooSmall,
   kInvalidContent,
+  kReadOnly,
 };
 
 // Filesystem driver interface. The VFS calls only this explicit interface for

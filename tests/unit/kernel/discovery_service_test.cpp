@@ -169,13 +169,13 @@ int DispatchThroughEndpoint() {
   OOOS_CHECK(endpoints.Create(1, true, &service_endpoint) == MessageStatus::kOk);
   OOOS_CHECK(endpoints.Create(7, true, &reply_endpoint) == MessageStatus::kOk);
   ooos::ServiceId id = 0;
-  OOOS_CHECK(registry.Register("native-fs", 1, service_endpoint, &id) ==
+  OOOS_CHECK(registry.Register("file", 1, service_endpoint, &id) ==
              ServiceStatus::kOk);
 
   uint8_t request_wire[kMaximumDiscoveryMessageSize] = {};
   uint32_t request_length = 0;
   const DiscoveryRequestMessage request =
-      LookupRequest("native-fs", 55, reply_endpoint);
+      LookupRequest("file", 55, reply_endpoint);
   OOOS_CHECK(EncodeDiscoveryRequest(request, request_wire,
                                     sizeof(request_wire), &request_length) ==
              DiscoveryProtocolStatus::kOk);

@@ -27,6 +27,12 @@ bool SyscallHandler::Mapped(ObjectId process, uint64_t address,
   return range_check_.mapped(range_check_.context, process, address, length);
 }
 
+bool SyscallHandler::Writable(ObjectId process, uint64_t address,
+                              uint64_t length) const {
+  if (range_check_.writable == nullptr) return false;
+  return range_check_.writable(range_check_.context, process, address, length);
+}
+
 SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
                                       const uint64_t* registers) {
   SyscallOutcome outcome{MessageStatus::kInvalidMessage, false, {}};
@@ -61,9 +67,9 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
       const uint32_t capacity = static_cast<uint32_t>(registers[kRdxIndex]);
       const uint64_t out_length = registers[kR10Index];
       MessageStatus status = MessageStatus::kOk;
-      if (!Mapped(caller, out_length, sizeof(uint32_t))) {
+      if (!Writable(caller, out_length, sizeof(uint32_t))) {
         status = MessageStatus::kPermissionDenied;
-      } else if (capacity != 0 && !Mapped(caller, buffer, capacity)) {
+      } else if (capacity != 0 && !Writable(caller, buffer, capacity)) {
         status = MessageStatus::kPermissionDenied;
       } else {
         status = messages_->Receive(
@@ -78,7 +84,7 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
       const Handle handle = static_cast<Handle>(registers[kRdiIndex]);
       const uint64_t ready_output = registers[kRsiIndex];
       MessageStatus status = MessageStatus::kOk;
-      if (!Mapped(caller, ready_output, sizeof(uint32_t))) {
+      if (!Writable(caller, ready_output, sizeof(uint32_t))) {
         status = MessageStatus::kPermissionDenied;
       } else {
         bool ready = false;
@@ -103,8 +109,8 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
       const uint64_t out_handle = registers[kRsiIndex];
       const uint64_t out_endpoint = registers[kRdxIndex];
       MessageStatus status = MessageStatus::kOk;
-      if (!Mapped(caller, out_handle, sizeof(uint32_t)) ||
-          !Mapped(caller, out_endpoint, sizeof(uint32_t))) {
+      if (!Writable(caller, out_handle, sizeof(uint32_t)) ||
+          !Writable(caller, out_endpoint, sizeof(uint32_t))) {
         status = MessageStatus::kPermissionDenied;
       } else {
         Handle handle = kInvalidHandle;
@@ -126,7 +132,7 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
       MessageStatus status = MessageStatus::kOk;
       if (processes_ == nullptr || !processes_->Get(caller, &info)) {
         status = MessageStatus::kPermissionDenied;
-      } else if (!Mapped(caller, out_handle, sizeof(uint32_t))) {
+      } else if (!Writable(caller, out_handle, sizeof(uint32_t))) {
         status = MessageStatus::kPermissionDenied;
       } else {
         Handle handle = kInvalidHandle;

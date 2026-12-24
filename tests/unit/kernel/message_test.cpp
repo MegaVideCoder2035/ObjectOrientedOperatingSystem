@@ -253,7 +253,8 @@ int PerSenderChannelLimit() {
 
   // Many small messages fill the sender channel by charged size.
   uint8_t block[1024]{};
-  const uint32_t count = kSenderChannelBytes / sizeof(block);
+  const uint32_t count =
+      kSenderChannelBytes / (sizeof(block) + ooos::kMessageNodeOverhead);
   for (uint32_t index = 0; index < count; ++index) {
     OOOS_CHECK(endpoints.Send(endpoint, 2, block, sizeof(block)) ==
                MessageStatus::kOk);
@@ -573,6 +574,24 @@ int AllocationFailure() {
   return 0;
 }
 
+int WakeListOverflow() {
+  WakeList wakes;
+  for (uint32_t index = 0; index < WakeList::kMaximumEvents; ++index) {
+    OOOS_CHECK(wakes.Add(index + 1, MessageStatus::kOk));
+  }
+  OOOS_CHECK(!wakes.Overflowed());
+  OOOS_CHECK(wakes.Count() == WakeList::kMaximumEvents);
+  OOOS_CHECK(!wakes.Add(99, MessageStatus::kOk));
+  OOOS_CHECK(wakes.Overflowed());
+  OOOS_CHECK(wakes.Count() == WakeList::kMaximumEvents);
+  // A zero process is ignored without marking overflow.
+  WakeList empty;
+  OOOS_CHECK(!empty.Add(0, MessageStatus::kOk));
+  OOOS_CHECK(!empty.Overflowed());
+  OOOS_CHECK(empty.Count() == 0);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -589,6 +608,7 @@ int main() {
       {"message.blocked_receive_delivery", BlockedReceiveDelivery},
       {"message.cancel_sender_exit", CancelSenderExit},
       {"message.allocation_failure", AllocationFailure},
+      {"message.wake_list_overflow", WakeListOverflow},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

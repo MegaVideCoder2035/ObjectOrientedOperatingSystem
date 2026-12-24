@@ -1,6 +1,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <string>
+#include <vector>
 
 #include "ooos/discovery_protocol.h"
 #include "ooos/file_protocol.h"
@@ -9,9 +11,21 @@
 #include "ooos/process.h"
 #include "ooos/service_manager.h"
 #include "ooos/service_process.h"
+#include "support/erofs_image.h"
 #include "test_harness.h"
 
 namespace {
+
+std::vector<uint8_t> TestErofsImage() {
+  std::vector<uint8_t> big(100);
+  for (uint32_t index = 0; index < big.size(); ++index)
+    big[index] = static_cast<uint8_t>(index * 3 + 1);
+  const std::vector<ooos_test::ErofsTestFile> files = {
+      {"etc/boot.conf", ooos_test::Bytes("hello")},
+      {"etc/big.bin", big},
+  };
+  return ooos_test::BuildErofsImage(files);
+}
 
 using ooos::BootServiceManager;
 using ooos::DecodeDiscoveryReply;
@@ -88,8 +102,11 @@ struct FakeClock {
 
 struct ThreadCapture {
   uint32_t launches;
+  uint32_t releases;
   ProcessId last_process;
+  ProcessId last_release;
   void (*last_entry)(void*);
+  uint32_t fail_on_launch;
 };
 
 bool EnsureThread(void* context, ProcessId process, void (*entry)(void*),
@@ -99,7 +116,17 @@ bool EnsureThread(void* context, ProcessId process, void (*entry)(void*),
   ++capture->launches;
   capture->last_process = process;
   capture->last_entry = entry;
+  if (capture->fail_on_launch != 0 &&
+      capture->launches == capture->fail_on_launch) {
+    return false;
+  }
   return true;
+}
+
+void ReleaseThread(void* context, ProcessId process) {
+  ThreadCapture* capture = static_cast<ThreadCapture*>(context);
+  ++capture->releases;
+  capture->last_release = process;
 }
 
 uint64_t ReadClock(void* context) {
@@ -146,9 +173,11 @@ int StartAndRouteRequests() {
   lifecycle.Initialize(ServiceClock{&clock, ReadClock});
   BootServiceManager manager;
   manager.Initialize();
+  const std::vector<uint8_t> image = TestErofsImage();
+  manager.SetErofsImage(image.data(), static_cast<uint32_t>(image.size()));
   ThreadCapture threads{};
   manager.SetThreadSink(ServiceThreadSink{&threads, EnsureThread, nullptr,
-                                         nullptr});
+                                         nullptr, ReleaseThread});
 
   ProcessId folder_process = 0;
   ProcessId filesystem_process = 0;
@@ -190,7 +219,7 @@ int StartAndRouteRequests() {
   ooos::ServiceId service = 0;
   OOOS_CHECK(manager.LookupService("folder", &service) == ServiceStatus::kOk);
   OOOS_CHECK(service == manager.FolderServiceId());
-  OOOS_CHECK(manager.LookupService("native-fs", &service) ==
+  OOOS_CHECK(manager.LookupService("file", &service) ==
              ServiceStatus::kOk);
   OOOS_CHECK(service == manager.FilesystemServiceId());
   EndpointId folder_endpoint = 0;
@@ -199,7 +228,7 @@ int StartAndRouteRequests() {
   bool filesystem_public = false;
   OOOS_CHECK(manager.ServiceEndpoint("folder", &folder_endpoint) ==
              ServiceStatus::kOk);
-  OOOS_CHECK(manager.ServiceEndpoint("native-fs", &filesystem_endpoint) ==
+  OOOS_CHECK(manager.ServiceEndpoint("file", &filesystem_endpoint) ==
              ServiceStatus::kOk);
   EndpointId discovery_endpoint = 0;
   bool discovery_public = false;
@@ -217,8 +246,7 @@ int StartAndRouteRequests() {
                  MessageStatus::kOk &&
              discovery_public);
   OOOS_CHECK(manager.LookupMount("/system", &service) == ServiceStatus::kOk);
-  OOOS_CHECK(manager.LookupMount("/system/storage", &service) ==
-             ServiceStatus::kOk);
+  OOOS_CHECK(manager.LookupMount("/erofs", &service) == ServiceStatus::kOk);
 
   const ObjectId client = 42;
   EndpointId reply_endpoint = 0;
@@ -269,8 +297,8 @@ int StartAndRouteRequests() {
   path_request.request = FolderRequest::kLookupPath;
   path_request.folder = manager.FileSystem().Root();
   path_request.reply_endpoint = reply_endpoint;
-  const char storage_path[] = "/system/storage";
-  path_request.name_length = 15;
+  const char storage_path[] = "/erofs/etc";
+  path_request.name_length = 10;
   for (uint32_t index = 0; index < path_request.name_length; ++index)
     path_request.name[index] = storage_path[index];
   OOOS_CHECK(EncodeFolderRequest(path_request, request_wire,
@@ -330,7 +358,8 @@ int StartAndRouteRequests() {
   OOOS_CHECK(discovery_reply.status == ServiceStatus::kOk);
   OOOS_CHECK(discovery_reply.endpoint == folder_endpoint);
 
-  // File create and read travel through the native-fs service process.
+  // EROFS files travel through the file service process. Create is rejected
+  // with kReadOnly.
   FileRequestMessage file_request{};
   file_request.version = kFileProtocolVersion;
   file_request.request_id = 9;
@@ -357,11 +386,38 @@ int StartAndRouteRequests() {
   OOOS_CHECK(DecodeFileReply(reply_wire, reply_length, &file_reply) ==
              FileProtocolStatus::kOk);
   OOOS_CHECK(file_reply.request_id == file_request.request_id);
+  OOOS_CHECK(file_reply.status == FileStatus::kReadOnly);
+
+  // Look up etc/boot.conf on the read-only EROFS mount.
+  FileRequestMessage file_lookup{};
+  file_lookup.version = kFileProtocolVersion;
+  file_lookup.request_id = 11;
+  file_lookup.request = FileRequest::kLookup;
+  file_lookup.object = storage_folder;
+  file_lookup.reply_endpoint = reply_endpoint;
+  file_lookup.payload_length = 9;
+  const char lookup_name[] = "boot.conf";
+  for (uint32_t index = 0; index < file_lookup.payload_length; ++index)
+    file_lookup.payload[index] = static_cast<uint8_t>(lookup_name[index]);
+  OOOS_CHECK(EncodeFileRequest(file_lookup, file_wire, sizeof(file_wire),
+                               &file_length) == FileProtocolStatus::kOk);
+  OOOS_CHECK(endpoints.Send(filesystem_endpoint, client, file_wire,
+                            file_length) == MessageStatus::kOk);
+  OOOS_CHECK(lifecycle.Step(manager.FilesystemServiceProcess()) ==
+             ServiceProcessStatus::kOk);
+  reply_length = 0;
+  OOOS_CHECK(endpoints.Receive(reply_endpoint, client, reply_wire,
+                               sizeof(reply_wire), &reply_length, nullptr) ==
+             MessageStatus::kOk);
+  OOOS_CHECK(DecodeFileReply(reply_wire, reply_length, &file_reply) ==
+             FileProtocolStatus::kOk);
+  OOOS_CHECK(file_reply.request_id == file_lookup.request_id);
   OOOS_CHECK(file_reply.status == FileStatus::kOk);
   OOOS_CHECK(file_reply.file != 0);
+  OOOS_CHECK(file_reply.total_length == 5);
   const FileId created_file = file_reply.file;
 
-  // Write, lookup, and read travel through the routed native-fs process.
+  // A write to an EROFS file is rejected with kReadOnly.
   FileRequestMessage file_write{};
   file_write.version = kFileProtocolVersion;
   file_write.request_id = 10;
@@ -385,32 +441,7 @@ int StartAndRouteRequests() {
   OOOS_CHECK(DecodeFileReply(reply_wire, reply_length, &file_reply) ==
              FileProtocolStatus::kOk);
   OOOS_CHECK(file_reply.request_id == file_write.request_id);
-  OOOS_CHECK(file_reply.status == FileStatus::kOk);
-
-  FileRequestMessage file_lookup{};
-  file_lookup.version = kFileProtocolVersion;
-  file_lookup.request_id = 11;
-  file_lookup.request = FileRequest::kLookup;
-  file_lookup.object = storage_folder;
-  file_lookup.reply_endpoint = reply_endpoint;
-  file_lookup.payload_length = 8;
-  for (uint32_t index = 0; index < 8; ++index)
-    file_lookup.payload[index] = static_cast<uint8_t>(file_name[index]);
-  OOOS_CHECK(EncodeFileRequest(file_lookup, file_wire, sizeof(file_wire),
-                               &file_length) == FileProtocolStatus::kOk);
-  OOOS_CHECK(endpoints.Send(filesystem_endpoint, client, file_wire,
-                            file_length) == MessageStatus::kOk);
-  OOOS_CHECK(lifecycle.Step(manager.FilesystemServiceProcess()) ==
-             ServiceProcessStatus::kOk);
-  reply_length = 0;
-  OOOS_CHECK(endpoints.Receive(reply_endpoint, client, reply_wire,
-                               sizeof(reply_wire), &reply_length, nullptr) ==
-             MessageStatus::kOk);
-  OOOS_CHECK(DecodeFileReply(reply_wire, reply_length, &file_reply) ==
-             FileProtocolStatus::kOk);
-  OOOS_CHECK(file_reply.request_id == file_lookup.request_id);
-  OOOS_CHECK(file_reply.status == FileStatus::kOk);
-  OOOS_CHECK(file_reply.file == created_file);
+  OOOS_CHECK(file_reply.status == FileStatus::kReadOnly);
 
   FileRequestMessage file_read{};
   file_read.version = kFileProtocolVersion;
@@ -438,48 +469,44 @@ int StartAndRouteRequests() {
   OOOS_CHECK(file_reply.content_length == 5);
   OOOS_CHECK(file_reply.content[0] == 'h' && file_reply.content[4] == 'o');
 
-  // Large files travel in chunks: 100 bytes in 45-byte chunks.
+  // Large EROFS files travel in chunks: 100 bytes in 45-byte chunks.
   uint8_t big_content[100]{};
   for (uint32_t index = 0; index < sizeof(big_content); ++index)
     big_content[index] = static_cast<uint8_t>(index * 3 + 1);
+  FileRequestMessage big_lookup{};
+  big_lookup.version = kFileProtocolVersion;
+  big_lookup.request_id = 15;
+  big_lookup.request = FileRequest::kLookup;
+  big_lookup.object = storage_folder;
+  big_lookup.reply_endpoint = reply_endpoint;
+  big_lookup.payload_length = 7;
+  const char big_name[] = "big.bin";
+  for (uint32_t index = 0; index < big_lookup.payload_length; ++index)
+    big_lookup.payload[index] = static_cast<uint8_t>(big_name[index]);
+  OOOS_CHECK(EncodeFileRequest(big_lookup, file_wire, sizeof(file_wire),
+                               &file_length) == FileProtocolStatus::kOk);
+  OOOS_CHECK(endpoints.Send(filesystem_endpoint, client, file_wire,
+                            file_length) == MessageStatus::kOk);
+  OOOS_CHECK(lifecycle.Step(manager.FilesystemServiceProcess()) ==
+             ServiceProcessStatus::kOk);
+  reply_length = 0;
+  OOOS_CHECK(endpoints.Receive(reply_endpoint, client, reply_wire,
+                               sizeof(reply_wire), &reply_length, nullptr) ==
+             MessageStatus::kOk);
+  OOOS_CHECK(DecodeFileReply(reply_wire, reply_length, &file_reply) ==
+             FileProtocolStatus::kOk);
+  OOOS_CHECK(file_reply.request_id == big_lookup.request_id);
+  OOOS_CHECK(file_reply.status == FileStatus::kOk);
+  OOOS_CHECK(file_reply.total_length == sizeof(big_content));
+  const FileId big_file = file_reply.file;
   const uint32_t chunk_offsets[] = {0, 45, 90};
   const uint32_t chunk_sizes[] = {45, 45, 10};
-  for (uint32_t chunk = 0; chunk < 3; ++chunk) {
-    FileRequestMessage write_request{};
-    write_request.version = kFileProtocolVersion;
-    write_request.request_id = 20 + chunk;
-    write_request.request = FileRequest::kWrite;
-    write_request.object = created_file;
-    write_request.reply_endpoint = reply_endpoint;
-    write_request.offset = chunk_offsets[chunk];
-    write_request.payload_length = chunk_sizes[chunk];
-    for (uint32_t index = 0; index < chunk_sizes[chunk]; ++index)
-      write_request.payload[index] =
-          big_content[chunk_offsets[chunk] + index];
-    OOOS_CHECK(EncodeFileRequest(write_request, file_wire, sizeof(file_wire),
-                                 &file_length) == FileProtocolStatus::kOk);
-    OOOS_CHECK(endpoints.Send(filesystem_endpoint, client, file_wire,
-                              file_length) == MessageStatus::kOk);
-    OOOS_CHECK(lifecycle.Step(manager.FilesystemServiceProcess()) ==
-               ServiceProcessStatus::kOk);
-    reply_length = 0;
-    OOOS_CHECK(endpoints.Receive(reply_endpoint, client, reply_wire,
-                                 sizeof(reply_wire), &reply_length, nullptr) ==
-               MessageStatus::kOk);
-    OOOS_CHECK(DecodeFileReply(reply_wire, reply_length, &file_reply) ==
-               FileProtocolStatus::kOk);
-    OOOS_CHECK(file_reply.request_id == write_request.request_id);
-    OOOS_CHECK(file_reply.status == FileStatus::kOk);
-    OOOS_CHECK(file_reply.offset == chunk_offsets[chunk]);
-    OOOS_CHECK(file_reply.total_length ==
-               chunk_offsets[chunk] + chunk_sizes[chunk]);
-  }
   for (uint32_t chunk = 0; chunk < 3; ++chunk) {
     FileRequestMessage read_request{};
     read_request.version = kFileProtocolVersion;
     read_request.request_id = 30 + chunk;
     read_request.request = FileRequest::kRead;
-    read_request.object = created_file;
+    read_request.object = big_file;
     read_request.reply_endpoint = reply_endpoint;
     read_request.offset = chunk_offsets[chunk];
     OOOS_CHECK(EncodeFileRequest(read_request, file_wire, sizeof(file_wire),
@@ -508,7 +535,7 @@ int StartAndRouteRequests() {
   end_request.version = kFileProtocolVersion;
   end_request.request_id = 40;
   end_request.request = FileRequest::kRead;
-  end_request.object = created_file;
+  end_request.object = big_file;
   end_request.reply_endpoint = reply_endpoint;
   end_request.offset = sizeof(big_content);
   OOOS_CHECK(EncodeFileRequest(end_request, file_wire, sizeof(file_wire),
@@ -551,6 +578,11 @@ int StartAndRouteRequests() {
 
   OOOS_CHECK(lifecycle.ReportFailure(manager.FolderServiceProcess()) ==
              ServiceProcessStatus::kOk);
+  // The failed service process is released and removed from the process table.
+  OOOS_CHECK(threads.releases == 1);
+  OOOS_CHECK(threads.last_release == folder_process);
+  ProcessInfo released_info{};
+  OOOS_CHECK(!processes.Get(folder_process, &released_info));
   OOOS_CHECK(manager.ServiceEndpoint("folder", &folder_endpoint) ==
              ServiceStatus::kNotFound);
   OOOS_CHECK(manager.LookupService("folder", &service) ==
@@ -570,7 +602,12 @@ int StartAndRouteRequests() {
   clock.now_ms = kInitialRestartDelayMs;
   OOOS_CHECK(lifecycle.Poll() == 1);
   OOOS_CHECK(threads.launches == 4);
-  OOOS_CHECK(threads.last_process == folder_process);
+  // A restart creates a fresh process and stack instead of reusing the failed
+  // one.
+  OOOS_CHECK(threads.last_process != folder_process);
+  ProcessInfo restarted_info{};
+  OOOS_CHECK(processes.Get(threads.last_process, &restarted_info));
+  OOOS_CHECK(restarted_info.privilege == Privilege::kKernel);
   OOOS_CHECK(lifecycle.Get(manager.FolderServiceProcess(), &folder_lifecycle));
   OOOS_CHECK(folder_lifecycle.state == ServiceProcessState::kRunning);
   OOOS_CHECK(manager.LookupService("folder", &service) == ServiceStatus::kOk);
@@ -585,17 +622,276 @@ int StartAndRouteRequests() {
                  MessageStatus::kOk &&
              folder_public);
 
-  // A controlled stop tears down the service and does not restart it.
+  // A controlled stop tears down the service, releases its process, and does
+  // not restart it.
   OOOS_CHECK(lifecycle.Stop(manager.FilesystemServiceProcess()) ==
              ServiceProcessStatus::kOk);
-  OOOS_CHECK(manager.LookupService("native-fs", &service) ==
+  OOOS_CHECK(threads.releases == 2);
+  OOOS_CHECK(threads.last_release == filesystem_process);
+  OOOS_CHECK(!processes.Get(filesystem_process, &released_info));
+  OOOS_CHECK(manager.LookupService("file", &service) ==
              ServiceStatus::kNotFound);
-  OOOS_CHECK(manager.LookupMount("/system/storage", &service) ==
+  OOOS_CHECK(manager.LookupMount("/erofs", &service) ==
              ServiceStatus::kInvalidMount);
   OOOS_CHECK(log.count == 2);
-  OOOS_CHECK(std::strcmp(log.line, "service native-fs stopped") == 0);
+  OOOS_CHECK(std::strcmp(log.line, "service file stopped") == 0);
   clock.now_ms += kInitialRestartDelayMs;
   OOOS_CHECK(lifecycle.Poll() == 0);
+
+  endpoints.Shutdown();
+  OOOS_CHECK(allocator.frees == allocator.allocations);
+  return 0;
+}
+
+int ClientErrorsDoNotFailServices() {
+  TestAllocator allocator{0, 0};
+  FakeClock clock{0};
+  ProcessTable processes;
+  processes.Initialize();
+  EndpointTable endpoints;
+  endpoints.Initialize(MessageMemory{&allocator, TestAllocate, TestFree});
+  ServiceProcessManager lifecycle;
+  lifecycle.Initialize(ServiceClock{&clock, ReadClock});
+  BootServiceManager manager;
+  manager.Initialize();
+  const std::vector<uint8_t> image = TestErofsImage();
+  manager.SetErofsImage(image.data(), static_cast<uint32_t>(image.size()));
+  ThreadCapture threads{};
+  LogCapture log{};
+  manager.SetThreadSink(ServiceThreadSink{&threads, EnsureThread, nullptr,
+                                         nullptr, ReleaseThread});
+  manager.SetLogSink(ooos::ServiceLogSink{&log, CaptureLog});
+
+  ProcessId folder_process = 0;
+  ProcessId filesystem_process = 0;
+  OOOS_CHECK(manager.StartProcesses(&processes, &endpoints, &lifecycle,
+                                    &folder_process,
+                                    &filesystem_process) ==
+             ServiceStatus::kOk);
+  EndpointId folder_endpoint = 0;
+  EndpointId filesystem_endpoint = 0;
+  EndpointId discovery_endpoint = 0;
+  OOOS_CHECK(manager.ServiceEndpoint("folder", &folder_endpoint) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(manager.ServiceEndpoint("file", &filesystem_endpoint) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(manager.ServiceEndpoint("discovery", &discovery_endpoint) ==
+             ServiceStatus::kOk);
+
+  const ObjectId attacker = 500;
+  const ObjectId client = 501;
+  EndpointId reply_endpoint = 0;
+  OOOS_CHECK(endpoints.Create(client, true, &reply_endpoint) ==
+             MessageStatus::kOk);
+
+  // An oversized message from one sender does not block a fitting request
+  // from another sender and does not fail or restart the folder service.
+  uint8_t oversized[kMaximumFolderMessageSize + 1] = {};
+  OOOS_CHECK(endpoints.Send(folder_endpoint, attacker, oversized,
+                            sizeof(oversized)) == MessageStatus::kOk);
+  FolderRequestMessage request{};
+  request.version = kFolderProtocolVersion;
+  request.request_id = 0x1234;
+  request.request = FolderRequest::kLookup;
+  request.folder = manager.FileSystem().Root();
+  request.reply_endpoint = reply_endpoint;
+  request.name_length = 6;
+  const char name[] = "system";
+  for (uint32_t index = 0; index < request.name_length; ++index)
+    request.name[index] = name[index];
+  uint8_t request_wire[kMaximumFolderMessageSize] = {};
+  uint32_t request_length = 0;
+  OOOS_CHECK(EncodeFolderRequest(request, request_wire,
+                                 sizeof(request_wire), &request_length) ==
+             FolderProtocolStatus::kOk);
+  OOOS_CHECK(endpoints.Send(folder_endpoint, client, request_wire,
+                            request_length) == MessageStatus::kOk);
+  OOOS_CHECK(lifecycle.Step(manager.FolderServiceProcess()) ==
+             ServiceProcessStatus::kOk);
+  uint8_t reply_wire[kMaximumFolderMessageSize] = {};
+  uint32_t reply_length = 0;
+  FolderReplyMessage reply{};
+  OOOS_CHECK(endpoints.Receive(reply_endpoint, client, reply_wire,
+                               sizeof(reply_wire), &reply_length, nullptr) ==
+             MessageStatus::kOk);
+  OOOS_CHECK(DecodeFolderReply(reply_wire, reply_length, &reply) ==
+             FolderProtocolStatus::kOk);
+  OOOS_CHECK(reply.request_id == request.request_id);
+  OOOS_CHECK(reply.status == ServiceStatus::kOk);
+  ServiceProcessInfo info{};
+  OOOS_CHECK(lifecycle.Get(manager.FolderServiceProcess(), &info) &&
+             info.state == ServiceProcessState::kRunning);
+
+  // A malformed folder request is discarded without failing the service.
+  const uint8_t malformed[1] = {0};
+  OOOS_CHECK(endpoints.Send(folder_endpoint, 502, malformed, 1) ==
+             MessageStatus::kOk);
+  OOOS_CHECK(lifecycle.Step(manager.FolderServiceProcess()) ==
+             ServiceProcessStatus::kOk);
+  OOOS_CHECK(lifecycle.Get(manager.FolderServiceProcess(), &info) &&
+             info.state == ServiceProcessState::kRunning);
+
+  // A request whose reply endpoint is closed does not fail the service.
+  EndpointId closed_reply = 0;
+  OOOS_CHECK(endpoints.Create(503, true, &closed_reply) ==
+             MessageStatus::kOk);
+  OOOS_CHECK(endpoints.Close(closed_reply, 503) == MessageStatus::kOk);
+  request.request_id = 0x1235;
+  request.reply_endpoint = closed_reply;
+  OOOS_CHECK(EncodeFolderRequest(request, request_wire,
+                                 sizeof(request_wire), &request_length) ==
+             FolderProtocolStatus::kOk);
+  OOOS_CHECK(endpoints.Send(folder_endpoint, 503, request_wire,
+                            request_length) == MessageStatus::kOk);
+  OOOS_CHECK(lifecycle.Step(manager.FolderServiceProcess()) ==
+             ServiceProcessStatus::kOk);
+  OOOS_CHECK(lifecycle.Get(manager.FolderServiceProcess(), &info) &&
+             info.state == ServiceProcessState::kRunning);
+
+  // The file and discovery services also stay running after malformed input.
+  OOOS_CHECK(endpoints.Send(filesystem_endpoint, 504, malformed, 1) ==
+             MessageStatus::kOk);
+  OOOS_CHECK(lifecycle.Step(manager.FilesystemServiceProcess()) ==
+             ServiceProcessStatus::kOk);
+  OOOS_CHECK(lifecycle.Get(manager.FilesystemServiceProcess(), &info) &&
+             info.state == ServiceProcessState::kRunning);
+  OOOS_CHECK(endpoints.Send(discovery_endpoint, 505, malformed, 1) ==
+             MessageStatus::kOk);
+  OOOS_CHECK(lifecycle.Step(manager.DiscoveryServiceProcess()) ==
+             ServiceProcessStatus::kOk);
+  OOOS_CHECK(lifecycle.Get(manager.DiscoveryServiceProcess(), &info) &&
+             info.state == ServiceProcessState::kRunning);
+
+  OOOS_CHECK(log.count == 0);
+  ooos::ServiceId service = 0;
+  OOOS_CHECK(manager.LookupService("folder", &service) == ServiceStatus::kOk);
+  OOOS_CHECK(manager.LookupService("file", &service) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(manager.LookupService("discovery", &service) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(manager.LookupMount("/system", &service) == ServiceStatus::kOk);
+
+  endpoints.Shutdown();
+  OOOS_CHECK(allocator.frees == allocator.allocations);
+  return 0;
+}
+
+int LegacyStartRollback() {
+  TestAllocator allocator{0, 0};
+  EndpointTable endpoints;
+  endpoints.Initialize(MessageMemory{&allocator, TestAllocate, TestFree});
+  BootServiceManager manager;
+  manager.Initialize();
+  const std::vector<uint8_t> image = TestErofsImage();
+  manager.SetErofsImage(image.data(), static_cast<uint32_t>(image.size()));
+
+  // One free endpoint slot: folder startup succeeds, file creation fails.
+  for (uint32_t index = 0; index < 15; ++index) {
+    EndpointId id = 0;
+    OOOS_CHECK(endpoints.Create(99, true, &id) == MessageStatus::kOk);
+    OOOS_CHECK(id == (index | (1u << 16)));
+  }
+  OOOS_CHECK(manager.Start(7, &endpoints) == ServiceStatus::kTableFull);
+  bool public_endpoint = false;
+  const EndpointId partial = 15 | (1u << 16);
+  OOOS_CHECK(endpoints.Access(partial, &public_endpoint) ==
+             MessageStatus::kEndpointClosed);
+  ooos::ServiceId service = 0;
+  OOOS_CHECK(manager.LookupService("folder", &service) ==
+             ServiceStatus::kNotFound);
+
+  endpoints.Shutdown();
+  OOOS_CHECK(allocator.frees == allocator.allocations);
+
+  // A repeated legacy start fails at registration and closes its new endpoints.
+  endpoints.Initialize(MessageMemory{&allocator, TestAllocate, TestFree});
+  BootServiceManager second;
+  second.Initialize();
+  second.SetErofsImage(image.data(), static_cast<uint32_t>(image.size()));
+  OOOS_CHECK(second.Start(1, &endpoints) == ServiceStatus::kOk);
+  EndpointId old_folder_endpoint = 0;
+  OOOS_CHECK(second.ServiceEndpoint("folder", &old_folder_endpoint) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(second.Start(1, &endpoints) == ServiceStatus::kTableFull);
+  const EndpointId new_folder = 2 | (1u << 16);
+  const EndpointId new_filesystem = 3 | (1u << 16);
+  OOOS_CHECK(endpoints.Access(new_folder, &public_endpoint) ==
+             MessageStatus::kEndpointClosed);
+  OOOS_CHECK(endpoints.Access(new_filesystem, &public_endpoint) ==
+             MessageStatus::kEndpointClosed);
+  EndpointId current_folder_endpoint = 0;
+  OOOS_CHECK(second.ServiceEndpoint("folder", &current_folder_endpoint) ==
+                 ServiceStatus::kOk &&
+             current_folder_endpoint == old_folder_endpoint);
+  OOOS_CHECK(second.LookupMount("/system", &service) == ServiceStatus::kOk);
+  OOOS_CHECK(second.LookupMount("/erofs", &service) == ServiceStatus::kOk);
+
+  endpoints.Shutdown();
+  OOOS_CHECK(allocator.frees == allocator.allocations);
+  return 0;
+}
+
+int RollbackPartialStartup() {
+  TestAllocator allocator{0, 0};
+  FakeClock clock{0};
+  ProcessTable processes;
+  processes.Initialize();
+  EndpointTable endpoints;
+  endpoints.Initialize(MessageMemory{&allocator, TestAllocate, TestFree});
+  ServiceProcessManager lifecycle;
+  lifecycle.Initialize(ServiceClock{&clock, ReadClock});
+  BootServiceManager manager;
+  manager.Initialize();
+  const std::vector<uint8_t> image = TestErofsImage();
+  manager.SetErofsImage(image.data(), static_cast<uint32_t>(image.size()));
+  ThreadCapture threads{};
+  // Let the folder service start, then fail the file service thread launch.
+  threads.fail_on_launch = 2;
+  LogCapture log{};
+  manager.SetThreadSink(ServiceThreadSink{&threads, EnsureThread, nullptr,
+                                         nullptr, ReleaseThread});
+  manager.SetLogSink(ooos::ServiceLogSink{&log, CaptureLog});
+
+  ProcessId folder_process = 0;
+  ProcessId filesystem_process = 0;
+  OOOS_CHECK(manager.StartProcesses(&processes, &endpoints, &lifecycle,
+                                    &folder_process,
+                                    &filesystem_process) ==
+             ServiceStatus::kTableFull);
+  OOOS_CHECK(folder_process == 0 && filesystem_process == 0);
+  // Both started services released their processes and the created processes
+  // are gone.
+  OOOS_CHECK(threads.releases == 2);
+  ProcessInfo leftover{};
+  for (ProcessId id = 2; id <= 4; ++id) {
+    OOOS_CHECK(!processes.Get(id, &leftover));
+  }
+  // No lifecycle entries, registry names, or mounts remain.
+  ServiceProcessId lifecycle_service = 0;
+  OOOS_CHECK(!lifecycle.LookupName("folder", &lifecycle_service));
+  OOOS_CHECK(!lifecycle.LookupName("file", &lifecycle_service));
+  OOOS_CHECK(!lifecycle.LookupName("discovery", &lifecycle_service));
+  ooos::ServiceId service = 0;
+  OOOS_CHECK(manager.LookupService("folder", &service) ==
+             ServiceStatus::kNotFound);
+  OOOS_CHECK(manager.LookupService("file", &service) ==
+             ServiceStatus::kNotFound);
+  OOOS_CHECK(manager.LookupMount("/system", &service) ==
+             ServiceStatus::kNotFound);
+  OOOS_CHECK(manager.LookupMount("/erofs", &service) ==
+             ServiceStatus::kNotFound);
+  OOOS_CHECK(manager.DiscoveryEndpoint() == static_cast<EndpointId>(-1));
+
+  // A later complete startup succeeds from the rolled-back state.
+  threads.fail_on_launch = 0;
+  OOOS_CHECK(manager.StartProcesses(&processes, &endpoints, &lifecycle,
+                                    &folder_process,
+                                    &filesystem_process) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(folder_process != 0 && filesystem_process != 0);
+  OOOS_CHECK(manager.LookupService("folder", &service) == ServiceStatus::kOk);
+  OOOS_CHECK(manager.LookupMount("/system", &service) == ServiceStatus::kOk);
+  OOOS_CHECK(manager.DiscoveryEndpoint() != 0);
 
   endpoints.Shutdown();
   OOOS_CHECK(allocator.frees == allocator.allocations);
@@ -608,6 +904,11 @@ int main() {
   const TestCase tests[] = {
       {"boot_service_process.start_and_route_requests",
        StartAndRouteRequests},
+      {"boot_service_process.client_errors_do_not_fail_services",
+       ClientErrorsDoNotFailServices},
+      {"boot_service_process.legacy_start_rollback", LegacyStartRollback},
+      {"boot_service_process.rollback_partial_startup",
+       RollbackPartialStartup},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

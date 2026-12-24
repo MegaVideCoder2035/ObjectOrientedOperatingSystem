@@ -41,18 +41,22 @@ the window manager translates it into queries to the VGA driver process.
    may be stored on another mounted filesystem.
 
    Bootstrap services are the exception. The VFS, its root folder service, and
-   the native filesystem service must run before the kernel can load any file
-   from a filesystem. They are part of the kernel image, but they still run as
-   separate kernel-level service processes so the message boundary stays in
+   the file service must run before the kernel can load any file from a
+   filesystem. Boot mounts the minimal read-only EROFS image at `/erofs` through
+   the VFS before other filesystem mounts. The in-memory dictionary filesystem
+   prototype is kept only for host tests; the real native filesystem remains a
+   module. Bootstrap services are part of the kernel image, but they still run
+   as separate kernel-level service processes so the message boundary stays in
    place.
 
 7. All mounted drives are to be organized into a VFS.
 
    EROFS (Essential Read-Only Filesystem) is an OOOS boot subsystem and the
-   first filesystem mounted in the VFS. It contains essential boot modules and
-   their dependencies. The kernel mounts EROFS before starting other services
-   or mounting other filesystems; other filesystems are then mounted through
-   the VFS.
+   first filesystem mounted in the VFS. It uses an OOOS-defined minimal
+   read-only format, not the Linux EROFS format. It contains essential boot
+   modules and their dependencies. The kernel mounts EROFS before starting
+   other services or mounting other filesystems; other filesystems are then
+   mounted through the VFS.
 
 8. From the point of view of its fields an object is JSON-like dictionary (binary encoded).
    That is, either an integer, or string, or a list of objects, or a hash-map (with string) keys of objects.
@@ -123,5 +127,10 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     is compiled into the kernel image, and its loop runs as a kernel thread.
     Kernel service threads yield cooperatively between loop iterations. The
     timer restarts failed `ensure_alive` services through the lifecycle manager.
+
+28. Loaded kernel modules call kernel services only through syscalls. They do
+    not link against kernel symbols or receive kernel function pointers.
+    Registering a module as a service uses a syscall that manages its listening
+    endpoint.
 
 

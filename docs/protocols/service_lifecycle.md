@@ -7,9 +7,11 @@ services. The code that implements this framework is
 
 ## Bootstrap services
 
-The VFS, the root folder service, and the native filesystem service are
-bootstrap services. They are part of the kernel image because no file can be
-loaded from a filesystem before they work.
+The VFS, the root folder service, and the file service are bootstrap services.
+They are part of the kernel image because no file can be loaded from a
+filesystem before they work. Boot mounts the embedded read-only EROFS image at
+`/erofs` through the VFS before other filesystem mounts. The in-memory
+dictionary filesystem driver is kept only for host tests.
 
 - They run as separate kernel-level service processes. The kernel does not
   handle their requests through direct C++ calls on the request path.
@@ -32,10 +34,15 @@ the shared kernel identity mapping makes visible in every address space. The
 service loop calls `ServiceProcessManager::Step` and then yields cooperatively
 to the scheduler. Kernel service threads are not preempted by the timer; the
 timer still counts ticks and calls `ServiceProcessManager::Poll` to restart due
-services. A failed service thread blocks itself and the lifecycle start
-callback prepares and wakes it again after backoff. `BootServiceManager`
-exposes a `ServiceThreadSink` so host tests can keep driving services without
-kernel threads.
+services. A timer tick that interrupts a ring-0 service thread defers `Poll`
+to the thread's next yield or block point, so a restart never mutates VFS,
+mount, or registry state during a service step. When a service fails or stops, the manager releases its process and
+frees its kernel stack. An exiting service thread switches to the next process
+before it destroys its own address space, and the stack page is freed after
+the switch. A restart creates a new service process and stack. A process entry
+that the `ServiceThreadSink::release` callback does not destroy is destroyed by
+the manager. `BootServiceManager` exposes a `ServiceThreadSink` so host tests
+can keep driving services without kernel threads.
 
 ## States
 
@@ -56,7 +63,10 @@ A kernel boot service has an `ensure_alive` flag.
   service from `kStopped` to `kRunning`. A failed start is handled as a
   failure of the service.
 - `Step` runs one service loop iteration while the service is `kRunning`. A
-  step that fails is handled as a service failure.
+  step that fails is handled as a service failure. A malformed, oversized, or
+  undeliverable client request is not a service failure: the dispatcher uses a
+  fitting receive, discards the bad request, and keeps the service running.
+  Only a broken listening endpoint fails the step.
 - `Stop` is the controlled shutdown path. It calls the service stop callback,
   closes the owned endpoint, unregisters the service, and moves the service to
   `kStopped`. A stopped service is not restarted, even when it has
@@ -126,6 +136,21 @@ still writes directly to COM1.
 
 The prototype only logs failure and stop lines through the manager sink. Log
 lines are truncated to 63 bytes including the null terminator.
+
+## Bootstrap startup rollback
+
+`BootServiceManager::StartProcesses` rolls back partial startup. If process
+creation, lifecycle registration, a service start, or mounting the system tree
+fails, the manager removes the registered lifecycle entries (stopping any
+running service through its stop callback), destroys created service
+processes, and resets the registry, VFS, and startup state. The manager keeps
+its log, wake, and thread sinks, so boot code or a test can try startup again.
+The legacy `Start(owner, endpoints)` path also closes its endpoints and removes
+partial registry and mount state when a later startup step fails.
+
+Message wake delivery stores a result in a saved user context only for user
+processes. Kernel service processes have no user context, and a wake result for
+them is ignored without a panic.
 
 ## Open work
 

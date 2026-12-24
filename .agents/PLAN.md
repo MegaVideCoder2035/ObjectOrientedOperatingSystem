@@ -8,6 +8,10 @@ the work required to make it a real, isolated operating system.
 Each milestone has a concrete implementation path, an explicit boundary for
 what is not yet complete, and a reviewable completion condition.
 
+Current priority: continue Milestone 7 increments toward EROFS-first boot and
+loading services from files. Fix new correctness bugs before new features when
+they are found. All findings in `.agents/BUGS.md` are fixed.
+
 ## Current state at a glance
 
 | Area | State | Main evidence | Next boundary |
@@ -19,8 +23,8 @@ what is not yet complete, and a reviewable completion condition.
 | Objects | Policy helpers and process-scoped handle tables with rights have host tests | `kernel/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-9; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
-| Services/VFS | Folder, native filesystem, and discovery services run as ring-0 kernel bootstrap service processes with own address spaces, public endpoints, cooperative kernel loops, and ensure_alive supervision; failure side effects, timer clock, startup-info discovery handoff, and QEMU user discovery plus full create/write/lookup/read file flow work; VFS splits namespace, mount table, driver interface, and POSIX path lookup with mount-aware routing; chunked file I/O works with file protocol version 2; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/filesystem.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Requester capability checks and per-driver namespaces |
-| Storage | Volatile fixed-size tables | `kernel/filesystem.cpp`, `kernel/compat_fs.cpp` | Block device and persistence |
+| Services/VFS | Folder, file, and discovery services run as ring-0 kernel bootstrap service processes with own address spaces, public endpoints, cooperative kernel loops, and ensure_alive supervision; failure side effects, timer clock, startup-info discovery handoff, and QEMU user discovery plus `/erofs/etc/boot.conf` lookup/read and read-only checks work; VFS splits namespace, mount table, driver interface, and POSIX path lookup with mount-aware routing; EROFS is mounted at `/erofs`; chunked file I/O works with file protocol version 2; the in-memory dictionary driver is only for host tests; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Requester capability checks and per-driver namespaces |
+| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs` first through the file service; create and write return `kReadOnly`; host builder packages checked-in boot files; `DictionaryFileSystem` and compatibility files remain host-test/prototype code; module loading is open | `kernel/erofs/erofs_image.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/erofs/boot_image.cpp`, `tools/mkerois.cpp`, `boot/`, `docs/protocols/erofs.md` | Module loading, block device, and persistence |
 | Drivers/windowing | Not started | No module/ or userspace/ subsystem exists | Separately loaded modules and userspace window manager |
 | Executables/compatibility | Not started | No loader or compatibility library exists | ELF loader, POSIX layer, later PE/WinAPI |
 
@@ -369,12 +373,18 @@ other mounted filesystems. Application and library sources belong in
 
 ### Implementation path
 
-1. Define module ABI, entry point, capability handoff, executable validation,
-   loading, and lifecycle. Establish `module/` and `userspace/` build roots.
-2. Implement minimal read-only EROFS under `kernel/erofs/`: bounded parsing,
-   version and feature checks, path lookup, and reads. Package essential boot
-   modules and dependencies in a boot image. Mount EROFS into VFS before
-   starting other services or mounting any other filesystem.
+1. [partial] Define module ABI, entry point, capability handoff, executable
+   validation, loading, and lifecycle. Establish `module/` and `userspace/`
+   build roots. The boundary decision is recorded: loaded modules call kernel
+   services only through syscalls, and service registration will be a syscall.
+2. [done] Implement minimal read-only EROFS under `kernel/erofs/`: bounded
+   parsing, version and feature checks, path lookup, entry enumeration, and
+   reads. Version 1 uses a custom minimal OOOS format
+   (`docs/protocols/erofs.md`). A host image builder, embedded boot packaging,
+   boot smoke test, and read-only VFS driver are implemented. Boot mounts EROFS
+   at `/erofs` first through the file service; create and write return
+   `kReadOnly`. The in-memory dictionary driver is kept only for host tests.
+   Loading modules remains open in step 1.
 3. Define a block-device message protocol for geometry, bounded block reads
    and writes, flush, read-only/removable flags, timeouts, and errors. Build a
    RAM-backed device module, then a QEMU driver module. Drivers expose blocks;
@@ -509,6 +519,26 @@ These are required before calling the corresponding subsystem complete:
 
 This order closes the prototype's most serious correctness and isolation gaps
 before adding devices, windows, executable formats, or API compatibility.
+
+## Completed increment: second review pass bug fixes
+
+A second code review pass found five more issues in `.agents/BUGS.md` and all
+are fixed. Service dispatchers now use `ReceiveFitting` and discard malformed,
+oversized, or undeliverable client requests without failing the service; the
+manager steps treat request-level errors as non-fatal. Both legacy
+`BootServiceManager::Start` overloads roll back endpoints, registry entries,
+and mounts on failure. Timer ticks that interrupt ring-0 service threads defer
+service restarts to the next yield or block point. Kernel service thread stack
+allocation failure now frees the page and clears the context. Existing
+intermediate page-table entries gain the user bit when a user mapping needs it.
+
+Host tests added: `boot_service_process.client_errors_do_not_fail_services` and
+`boot_service_process.legacy_start_rollback`. The boot address-space smoke test
+checks supervisor-then-user mapping in a shared table.
+
+`make test` passes with 94 tests. `make kernel` builds `kernel.elf`. `make
+check` prints `QEMU boot check passed`. The timer deferral and kernel stack
+failure paths were compiled and boot-checked but not exercised at runtime.
 
 ## Completed increment: protocol version and request ID
 
@@ -1065,3 +1095,136 @@ native filesystem service process.
 
 Remaining for Milestone 6B: requester capability checks (deferred) and
 per-driver namespaces.
+
+## Completed increment: code review bug fixes
+
+This increment fixes findings 1, 2, 3, and 7 from `.agents/BUGS.md`.
+
+- Finding 1 (wake overflow): `WakeList::Add` returns a bool and sets
+  `Overflowed()` when the fixed list is full. `ApplyMessageWakes` panics on
+  overflow instead of silently dropping a wakeup. `message.wake_list_overflow`
+  covers the full-list case.
+- Finding 2 (path-breaking names): `FolderTree` and `DictionaryFileSystem`
+  now reject `.`, `..`, `/`, `\`, and control bytes (`0x00`-`0x1F`, `0x7F`)
+  as names. `vfs.name_validation` covers folder and file create and lookup.
+  `docs/protocols/vfs.md` records the rule.
+- Finding 3 (writable user outputs): `UserRangeCheck` has a `writable`
+  callback. `SyscallHandler` uses it for `Receive` buffer/length, `Poll`
+  ready output, and `CreateEndpoint`/`OpenSendHandle` outputs. The kernel
+  adapter checks the page writable bit in `UserRangeWritable` and in
+  `KernelWriteUserBytes`/`KernelWriteUserU32`, so blocked receives and launch
+  startup-info writes also require writable user pages.
+  `syscall_handler.read_only_output_buffers` covers it.
+- Finding 7 (message accounting): `ChargeFor` now charges
+  `sizeof(MessageNode) + length` (16-byte header plus payload). To keep one
+  full-size message fitting an empty channel, `kMaximumMessageSize` is now
+  `kSenderChannelBytes - kMessageNodeOverhead` (64 KiB - 16 bytes) and
+  `kMessageNodeOverhead` is exposed in `message.h`. Host message tests and
+  `docs/protocols/native_message_abi.md` are updated.
+
+`make test` passes with 89 tests. `make kernel` builds the image. `make check`
+passes through QEMU boot.
+
+## Completed increment: remaining code review bug fixes
+
+This increment fixes findings 4, 5, and 6 from `.agents/BUGS.md`.
+
+- Finding 4 (kernel service process cleanup): `ServiceThreadSink` has a
+  `release` callback. On failure or stop, `BootServiceManager::TearDownService`
+  logs, releases the service process, and destroys the process table entry if
+  the sink did not. A restart creates a fresh kernel process and stack.
+  `kernel/kernel.cpp` implements `KernelThreadRelease`, which destroys a
+  non-current kernel process and frees its stack page, and
+  `ExitKernelThreadCurrent`, which switches away, destroys the current address
+  space, and queues its stack page for free after the switch. Pending stacks
+  are freed on kernel thread resume, service launch, syscalls, timer
+  interrupts, block, and release.
+- Finding 5 (bootstrap startup rollback): `ServiceProcessManager::Remove`
+  removes an entry and stops a running service. `StartProcesses` rolls back
+  process creation, lifecycle registration, service start, and mount failures
+  by removing registered entries, destroying created processes, and resetting
+  registry, VFS, and startup state while keeping the sinks.
+- Finding 6 (wake delivery): `ProcessTable::SetWakeResult` stores a result in
+  a saved user context for user processes, ignores the result for kernel
+  processes, and returns `kInvalidState` when a user process has no saved
+  context. `ApplyMessageWakes` uses it and no longer panics for kernel service
+  processes.
+
+`docs/protocols/service_lifecycle.md` records the release, restart, rollback,
+and wake behavior. New host tests are `boot_service_process.rollback_partial_startup`,
+`service_process.remove`, and `scheduler.wake_result`; the existing
+`boot_service_process.start_and_route_requests` test checks process release and
+fresh process creation on restart.
+
+`make test` passes with 92 tests. `make kernel` builds the image. `make check`
+passes through QEMU boot.
+
+## Completed increment: custom EROFS format and bounded reader
+
+The project owner chose a custom minimal OOOS EROFS format instead of the Linux
+EROFS format, and chose syscalls only as the way loaded modules call kernel
+services. `ARCHITECTURE.md` and `PHILOSOPHY.md` now record both decisions.
+
+`docs/protocols/erofs.md` defines EROFS version 1: a 64-byte superblock, an
+80-byte entry table with normalized relative paths, and file data offsets.
+Limits are 16 MiB per image, 128 entries, 63-character paths, and 4 MiB per
+file. The kernel reader in `kernel/include/ooos/erofs.h` and
+`kernel/erofs/erofs_image.cpp` validates the whole image before use and offers
+bounded lookup and chunked reads.
+
+The kernel build links `erofs_image.o`. Host test `tests/unit/kernel/erofs_test.cpp`
+covers valid lookup and chunked reads, empty images, zero-length files, invalid
+paths, invalid reads, malformed superblocks, malformed entries, duplicate
+paths, and oversized images.
+
+`make test` passes with 102 tests. `make kernel` builds `kernel.elf`. EROFS is
+not yet mounted or connected to boot, `make check` was not rerun after this
+increment, and the module entry ABI and service registration syscall are still
+open.
+
+## Completed increment: EROFS host image builder and embedded boot image
+
+`tools/mkerois.cpp` is a host tool that builds OOOS EROFS version 1 images. It
+takes `--output <image>` and repeated `--file <image-path>=<host-path>`
+arguments, validates paths and limits, sorts entries by path, and writes a
+deterministic image. `docs/protocols/erofs.md` documents the tool and its
+rejections.
+
+The kernel Makefile builds `build/kernel/mkerois`, creates
+`build/kernel/boot.erofs` from `boot/etc/boot.conf`, and includes the image in
+`.rodata` through a generated assembly object. `kernel/erofs/boot_image.cpp`
+exposes the image bytes through `ooos/erofs_boot_image.h`.
+
+`RunErofsBootImageSmokeTest()` in `kernel/kernel.cpp` initializes an
+`ErofsImage` from the embedded bytes, checks the entry count, looks up
+`etc/boot.conf`, reads and compares its content, and checks that a missing path
+returns `kNotFound`. The check prints `OOOS: EROFS boot image smoke test
+passed`, and `make check` asserts that marker.
+
+The builder rejects duplicate paths, invalid paths, and missing host files in
+manual checks. `make test` passes with 102 tests. `make kernel` builds
+`kernel.elf`. `make check` passes through QEMU boot. EROFS is not yet mounted
+in the VFS. The module entry ABI, ELF loader, and service registration syscall
+are still open.
+
+## Completed increment: EROFS mount in VFS and read-only file service
+
+The VFS now mounts the embedded OOOS EROFS image at `/erofs` as the first
+filesystem. `ErofsFileSystem` creates the folders implied by image paths below
+the mount folder, exposes file lookup/read/size through the VFS driver
+interface, and returns `kReadOnly` for create and write. Folders outside the
+image return `kNotFound`. `FileStatus::kReadOnly` is added to the file protocol
+and documented in `docs/protocols/file_protocol.md`.
+
+Boot service startup now registers the folder, file, and discovery bootstrap
+services. `BootServiceManager::SetErofsImage` supplies the embedded image;
+startup mounts EROFS at `/erofs` before the `/system` folder-service mount and
+fails if the image is missing or invalid. The in-memory `DictionaryFileSystem`
+is removed from the kernel boot and VFS path, and kept only for host tests in
+`tests/unit/kernel/filesystem_test.cpp`.
+
+The QEMU user process resolves `/erofs/etc`, looks up and reads `boot.conf`,
+and checks that create and write return `kReadOnly`. `make test` passes with
+106 tests. `make kernel` builds `kernel.elf`. `make check` passes through QEMU
+boot with the `OOOS: EROFS VFS smoke test passed` marker. ELF module loading,
+the module entry ABI, and the service registration syscall are still open.

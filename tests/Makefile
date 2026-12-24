@@ -11,7 +11,8 @@ SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/handle.o $(BUILD)/native_messages.o $(BUILD)/process.o \
 	$(BUILD)/process_launch.o $(BUILD)/syscall_handler.o \
 	$(BUILD)/service_process.o $(BUILD)/service.o $(BUILD)/vfs_namespace.o \
-	$(BUILD)/mount_table.o $(BUILD)/filesystem.o \
+	$(BUILD)/mount_table.o $(BUILD)/filesystem.o $(BUILD)/erofs_image.o \
+	$(BUILD)/erofs_file_system.o \
 	$(BUILD)/vfs.o $(BUILD)/folder_service.o $(BUILD)/file_service.o \
 	$(BUILD)/service_manager.o $(BUILD)/process_stubs.o
 
@@ -140,8 +141,21 @@ $(BUILD)/filesystem.o: $(ROOT)/kernel/filesystem.cpp \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
+$(BUILD)/erofs_image.o: $(ROOT)/kernel/erofs/erofs_image.cpp \
+	$(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/erofs_file_system.o: $(ROOT)/kernel/erofs/erofs_file_system.cpp \
+	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
+	$(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
+	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
 $(BUILD)/vfs.o: $(ROOT)/kernel/vfs.cpp $(ROOT)/kernel/include/ooos/vfs.h \
-	$(ROOT)/kernel/include/ooos/filesystem.h \
+	$(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
 	$(ROOT)/kernel/include/ooos/mount_table.h \
 	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)

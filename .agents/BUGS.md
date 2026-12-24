@@ -1,0 +1,186 @@
+# OOOS Code Review Findings
+
+Date: 2026-12-23 (review pass, no code changes made)
+
+## Fixed on 2026-12-24
+
+- Finding 1: `WakeList::Add` returns a bool and sets `Overflowed()` when full.
+  `ApplyMessageWakes` panics on overflow instead of dropping a wakeup. Host
+  test `message.wake_list_overflow` covers it.
+- Finding 2: folder and file name validation rejects `.`, `..`, `/`, `\`, and
+  control bytes. Host test `vfs.name_validation` covers it. `vfs.md` updated.
+- Finding 3: `UserRangeCheck` has a writable callback. `SyscallHandler` uses it
+  for all output buffers, and `KernelWriteUserBytes`/`KernelWriteUserU32` and
+  `UserRangeWritable` check the writable page bit. Host test
+  `syscall_handler.read_only_output_buffers` covers it.
+- Finding 7: `ChargeFor` now charges `sizeof(MessageNode) + length` (16-byte
+  header plus payload). `kMaximumMessageSize` is 64 KiB - 16 bytes so one
+  full-size message still fits a channel. Message test adjusted, ABI doc
+  updated.
+- Finding 4: service failure and stop now release the service process and free
+  its kernel stack (`ServiceThreadSink::release`). Restart creates a fresh
+  kernel process and stack instead of reusing the failed blocked process.
+  Child processes are destroyed when the release sink does not do it. A
+  service thread can release itself by switching away before destroying its
+  address space and queuing its stack page for free after the switch.
+- Finding 5: `StartProcesses` rolls back partial startup. It removes
+  registered lifecycle entries through the new `ServiceProcessManager::Remove`
+  (which stops a running service), destroys created processes, and resets
+  registry, VFS, and startup state while keeping the sinks. Host test
+  `boot_service_process.rollback_partial_startup` covers this.
+- Finding 6: message wake results use `ProcessTable::SetWakeResult`. It writes
+  the saved user frame result for user processes, ignores the result for
+  kernel processes, and returns an error when a user process has no saved
+  context. `ApplyMessageWakes` no longer panics for kernel service processes.
+  Host test `scheduler.wake_result` and `service_process.remove` cover the new
+  behavior.
+
+All findings are now fixed.
+
+## Second review pass on 2026-12-24
+
+Status: findings 8-12 are fixed on 2026-12-24.
+
+### 8. High: client request errors can fail bootstrap services
+
+- `FolderService::Dispatch`, `FileService::Dispatch`, and
+  `DiscoveryService::Dispatch` return an error when a received message is
+  malformed, when the request buffer is too small (any message over 64 bytes),
+  or when the reply `Send` fails.
+- `BootServiceManager::FolderStep`, `FileStep`, and `DiscoveryStep` return that
+  error as a step failure. `ServiceProcessManager::Step` then applies the
+  failure policy: unregisters the service, marks mounts unavailable, releases
+  its process, and restarts it.
+- A user process with a public send handle can send a malformed short message,
+  an oversized message, or a request with a closed/full reply endpoint to force
+  folder, native-fs, or discovery services to fail.
+- The dispatchers also use `Receive` instead of `ReceiveFitting`. One sender's
+  oversized message at the head of its channel blocks fitting requests from all
+  other senders.
+- Fixed: all three dispatchers use `ReceiveFitting`, ignore reply send failures,
+  and the manager steps treat request-level errors as non-fatal. Host test
+  `boot_service_process.client_errors_do_not_fail_services` covers oversized,
+  malformed, and closed-reply requests for all three services. Protocol docs
+  updated.
+
+### 9. Medium: legacy `BootServiceManager::Start` leaves partial state on failure
+
+- `Start(owner, folder_endpoint, filesystem_endpoint)` registers `folder`, then
+  `native-fs`. If the second registration or `MountSystemTree` fails, the
+  first registration, created folders, or mounts stay behind.
+- `Start(owner, EndpointTable*)` creates two endpoints and does not close them
+  if the second create fails or if routing startup fails.
+-   The newer `StartProcesses` path has rollback, but this legacy path still
+  leaves global state behind.
+- Fixed: both legacy `Start` overloads now unregister, reset, or close partial
+  state on failure. Host test `boot_service_process.legacy_start_rollback`
+  covers endpoint and registration rollback.
+
+### 10. Low/latent: timer poll runs while a ring-0 service step is active
+
+- `TimerInterrupt` calls `g_boot_lifecycle.Poll()` before it checks whether the
+  interrupted frame is from user or kernel mode.
+- Ring-0 service threads run with interrupts enabled, so a timer tick can run
+  `Poll` during a folder/file/discovery step. A restart callback can then
+  mutate the VFS, mount table, or registry that the interrupted step is using.
+-   Timer-triggered restarts should be deferred while a ring-0 service thread is
+  active and run at a safe yield or block point.
+- Fixed: `TimerInterrupt` sets a pending flag for ring-0 frames, and
+  `KernelThreadYieldCurrent`/`BlockKernelThreadCurrent` run `Poll` at the safe
+  point. Documented in `service_lifecycle.md`. QEMU boot check still passes,
+  but no host test can exercise interrupt timing.
+
+### 11. Low: `EnsureKernelServiceThread` leaks a stack page on failure
+
+- On first launch, the function allocates a stack page, then sets the kernel
+  context and enqueues the process. If `SetKernelContext` or `Enqueue` fails,
+  the allocated page is not freed and the process keeps the partial context.
+- Fixed: the first-launch failure paths clear the context and free the stack
+  page. The kernel builds and the boot check passes; the failure path is not
+  triggered by host tests.
+
+### 12. Low/latent: page mappings do not add user permission to existing tables
+
+- `MapPageInAddressSpace` creates new intermediate page-table entries with
+  `kPageUser` when the mapping requests it, but `GetTable` does not add the
+  user bit to an existing intermediate entry.
+- A supervisor mapping created under a PML4/PDPT/PD entry first, followed by a
+  user mapping in the same table, produces an effective mapping without
+  `kPageUser`. `UserRangeMapped` then rejects that user page.
+- Fixed: `GetTable` adds `kPageUser` to an existing intermediate entry when a
+  user mapping requests it. `RunAddressSpaceSmokeTest` now maps a supervisor
+  page before a user page in the same table and checks effective flags. QEMU
+  boot check passes.
+
+## Scope
+
+- Read `.agents/PHILOSOPHY.md`, `.agents/GUIDELINES.md`, `.agents/ARCHITECTURE.md`, and `.agents/PLAN.md`.
+- Inspected current implementation in `core/`, `kernel/`, `docs/protocols/`, and `tests/`.
+- Ran `make test` (host unit tests): passed (`Host unit tests passed`).
+- Did not run `make check` (QEMU) in this pass.
+
+## Overall assessment
+
+- The codebase is directionally aligned with the documented architecture: a small freestanding kernel mechanism, handle-based message transport, bounded versioned protocol codecs, service processes/lifecycle, and a VFS split into namespace/mount/driver layers.
+- Strong areas: explicit wire formats (`kernel/include/ooos/wire.h`, protocol codecs), bounded serialization, handle-right checks, endpoint generation IDs, and a growing host-test surface (`tests/unit/` covers core, object policy, handles/messages/native messages, scheduler/process launch, services/protocols/VFS).
+- Main cleanliness issue: `kernel/kernel.cpp` is a very large mixed-responsibility file (boot, adapters, kernel-global state, many smoke tests, syscall dispatch, process switching, and a full embedded user-mode smoke program). This makes audit/maintenance harder and blurs “kernel mechanism” vs. test harness.
+
+## Findings (prioritized)
+
+### 1. High: blocked-process wakeups can be silently dropped
+
+- `WakeList::Add()` silently ignores events when full (`kernel/include/ooos/message.h:56-66`, `kMaximumEvents == 32`).
+- Endpoint close/release already mutates state before/while emitting wakes: waiters are removed/freed and endpoints are cleared (`kernel/message.cpp:59-108`), but if a wake is dropped the target process is never rescheduled and never gets a result status.
+- With current fixed limits (16 processes/endpoints) this is hard to hit, but it is an unchecked invariant and violates the guideline to never silently drop/truncate protocol/control data. A dropped wake would strand a blocked sender/receiver.
+
+### 2. High: VFS/file name validation accepts path-breaking names
+
+- Folder and file name validation only checks non-empty/max length (`kernel/vfs_namespace.cpp:6-14`, `kernel/filesystem.cpp:6-14`). It does not reject `.`, `..`, path separators, or control bytes.
+- Create/lookup use this validation directly (`kernel/vfs_namespace.cpp:54-106`, `kernel/filesystem.cpp:34-76`), so namespace entries can be created that are ambiguous with POSIX path semantics implemented by `ResolvePath` (`kernel/vfs.cpp:55-126`).
+- This is a namespace integrity/correctness bug at a service boundary; the VFS/protocol layer should reject invalid name components explicitly.
+
+### 3. Medium: user-pointer checks validate mapping/user bit, not writability
+
+- `UserRangeMapped()` checks canonical range and that pages are present and user-accessible, but not writable (`kernel/kernel.cpp:2019-2043`).
+- Syscall paths use it for kernel-written user outputs (receive buffer/length, poll/create/open out params, startup-info writes via adapters) (`kernel/syscall_handler.cpp:39-158`, `kernel/kernel.cpp:80-112`).
+- Because CR0.WP is not enabled in boot (`kernel/boot.S:55-62`), ring-0 writes to read-only user pages will succeed silently. That weakens address-space protection and makes behavior depend on CR0.WP configuration.
+
+### 4. Medium: kernel service-thread/process cleanup is incomplete on failure/stop
+
+- Kernel service stacks are allocated as raw physical pages on first launch and the address is only kept as `stack_top`; there is no free path (`kernel/kernel.cpp:1314-1347`).
+- Service failure/stop tears down endpoint/registry/mount state (`kernel/service_manager.cpp:248-357`), but the service OS process is left blocked and is not destroyed; restart reuses the blocked process/stack (`kernel/kernel.cpp:1349-1420`, `kernel/service_process.cpp:130-205`).
+- For the current fixed bootstrap services this is mostly a leak/lifecycle cleanliness issue; it becomes more serious if services become dynamic.
+
+### 5. Medium: partial bootstrap startup is not rolled back
+
+- `BootServiceManager::StartProcesses()` creates kernel processes, stores manager state, registers/starts lifecycle services, then mounts the system tree (`kernel/service_manager.cpp:398-478`).
+- On registration/start/mount failure it returns an error without undoing already-created processes, registry entries, endpoints, or started services. Current boot panics on failure (`kernel/kernel.cpp:1657-1665`), so impact is limited now, but the API leaves partial global state behind.
+
+### 6. Low/latent: wake delivery assumes a saved user context
+
+- `ApplyMessageWakes()` always writes the wake status into a saved user context (`kernel/kernel.cpp:2104-2116`), and `SetUserResult()` panics if no user context exists (`kernel/kernel.cpp:2093-2102`).
+- Current kernel service threads use poll/yield/block loops (not blocking message syscalls), so this is safe today; but any future kernel-process blocking send/receive would hit a panic on wake.
+
+### 7. Low: message byte accounting slightly undercounts real allocation
+
+- Endpoint quotas charge `ChargeFor(length)` (`sizeof(MessageNode)+sizeof(u32)*2`, min 16) (`kernel/message.cpp:21-25`, `232-309`), but actual allocations are `sizeof(MessageNode) + length` and nodes are freed by that size.
+- Accounting is internally consistent (insert/consume use the same charge), but it underestimates real heap use by node-header overhead and makes the configured limits less precise than they appear.
+
+## Notes / non-bugs from inspection
+
+- Did not confirm a “promotion deadlock” suspicion: `DeliverToReceiverWaiter()` only promotes waiting senders after successfully delivering/waking a blocked receiver, and normal receive paths promote only after consuming a message (`kernel/message.cpp:418-520`).
+- The declared-but-unused `RemoveSendWaiter()` prototype (`kernel/include/ooos/message.h`) is dead API surface, not a behavior bug.
+- No TODO/FIXME/HACK markers were found under `kernel/`, `core/`, or `docs/protocols/`.
+
+## Suggested next checks (no code changes made)
+
+1. Add a unit test that forces wake overflow (or assert the invariant) around endpoint close/process teardown.
+2. Add protocol/VFS tests rejecting `.`/`..` and slash-containing names.
+3. Add a syscall test for read-only user output buffers (and decide whether to enforce writability in `UserRangeMapped`).
+4. Add a service-lifecycle test covering failed `StartProcesses()` rollback/resource ownership.
+
+## EROFS mount increment (2026-12-24)
+
+No new bugs found in the EROFS VFS mount increment. The bootstrap file service
+is now registered as `file` instead of `native-fs`; host tests cover EROFS
+mounts, read-only create/write, and the test-only dictionary driver.

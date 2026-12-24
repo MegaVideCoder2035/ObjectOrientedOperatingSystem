@@ -87,6 +87,11 @@ uint64_t* GetTable(uint64_t* parent, uint32_t index, uint64_t flags,
   } else if ((parent[index] & kLargePageBit) != 0) {
     *status = MemoryStatus::kInvalidAddress;
     return nullptr;
+  } else {
+    // A later user mapping may share an existing table created by a
+    // supervisor mapping. Effective permissions AND all levels, so make sure
+    // the intermediate entry carries the user bit when it is needed.
+    parent[index] |= flags & kPageUser;
   }
   return Table(parent[index]);
 }

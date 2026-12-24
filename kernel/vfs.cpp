@@ -5,32 +5,31 @@ namespace {
 
 FileStatus DriverCreate(void* context, FolderId parent, const char* name,
                         ObjectId owner, FileId* file) {
-  return static_cast<DictionaryFileSystem*>(context)->Create(parent, name,
-                                                              owner, file);
+  return static_cast<ErofsFileSystem*>(context)->Create(parent, name, owner,
+                                                        file);
 }
 
 FileStatus DriverLookup(void* context, FolderId parent, const char* name,
                         FileId* file) {
-  return static_cast<DictionaryFileSystem*>(context)->Lookup(parent, name,
-                                                              file);
+  return static_cast<ErofsFileSystem*>(context)->Lookup(parent, name, file);
 }
 
 FileStatus DriverRead(void* context, FileId file, ObjectId requester,
                       uint32_t offset, uint8_t* output, uint32_t capacity,
                       uint32_t* length) {
-  return static_cast<DictionaryFileSystem*>(context)->Read(
+  return static_cast<ErofsFileSystem*>(context)->Read(
       file, requester, offset, output, capacity, length);
 }
 
 FileStatus DriverWrite(void* context, FileId file, ObjectId requester,
                        uint32_t offset, const uint8_t* input,
                        uint32_t length) {
-  return static_cast<DictionaryFileSystem*>(context)->Write(
+  return static_cast<ErofsFileSystem*>(context)->Write(
       file, requester, offset, input, length);
 }
 
 FileStatus DriverSize(void* context, FileId file, uint32_t* length) {
-  return static_cast<DictionaryFileSystem*>(context)->Size(file, length);
+  return static_cast<ErofsFileSystem*>(context)->Size(file, length);
 }
 
 }  // namespace
@@ -38,8 +37,9 @@ FileStatus DriverSize(void* context, FileId file, uint32_t* length) {
 void VirtualFileSystem::Initialize() {
   folders_.Initialize();
   mounts_.Initialize();
-  files_.Initialize();
-  driver_.Initialize(&files_, DriverCreate, DriverLookup, DriverRead,
+  erofs_image_ = ErofsImage{};
+  erofs_.Initialize();
+  driver_.Initialize(&erofs_, DriverCreate, DriverLookup, DriverRead,
                      DriverWrite, DriverSize);
 }
 
@@ -136,6 +136,30 @@ ServiceStatus VirtualFileSystem::MountFolder(FolderId folder,
                                               ServiceId service) {
   if (!folders_.IsValid(folder)) return ServiceStatus::kInvalidMount;
   return mounts_.Mount(folder, service);
+}
+
+ServiceStatus VirtualFileSystem::MountErofs(FolderId folder,
+                                             const uint8_t* image_data,
+                                             uint32_t image_size,
+                                             ServiceId service) {
+  if (!folders_.IsValid(folder) || image_data == nullptr || image_size == 0 ||
+      service == 0) {
+    return ServiceStatus::kInvalidMount;
+  }
+  if (erofs_image_.IsInitialized()) return ServiceStatus::kAlreadyMounted;
+  if (erofs_image_.Initialize(image_data, image_size) != ErofsStatus::kOk)
+    return ServiceStatus::kInvalidMount;
+  if (!erofs_.Mount(&erofs_image_, &folders_, folder)) {
+    erofs_.Initialize();
+    erofs_image_ = ErofsImage{};
+    return ServiceStatus::kInvalidMount;
+  }
+  const ServiceStatus status = mounts_.Mount(folder, service);
+  if (status != ServiceStatus::kOk) {
+    erofs_.Initialize();
+    erofs_image_ = ErofsImage{};
+  }
+  return status;
 }
 
 ServiceStatus VirtualFileSystem::MountedService(const char* path,

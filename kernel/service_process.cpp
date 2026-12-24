@@ -164,6 +164,21 @@ ServiceProcessStatus ServiceProcessManager::Stop(ServiceProcessId service) {
   return ServiceProcessStatus::kOk;
 }
 
+ServiceProcessStatus ServiceProcessManager::Remove(ServiceProcessId service) {
+  if (service == 0 || service > kMaximumServices) {
+    return ServiceProcessStatus::kInvalidService;
+  }
+  Entry& entry = entries_[service - 1];
+  if (!entry.occupied) return ServiceProcessStatus::kInvalidService;
+  if (entry.state == ServiceProcessState::kRunning &&
+      entry.callbacks.stop != nullptr) {
+    entry.callbacks.stop(entry.callbacks.context);
+  }
+  entry = Entry{};
+  entry.state = ServiceProcessState::kStopped;
+  return ServiceProcessStatus::kOk;
+}
+
 ServiceProcessStatus ServiceProcessManager::ReportFailure(
     ServiceProcessId service) {
   if (service == 0 || service > kMaximumServices) {

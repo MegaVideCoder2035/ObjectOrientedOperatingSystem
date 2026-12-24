@@ -113,9 +113,9 @@ FileProtocolStatus FileService::Dispatch(EndpointTable* endpoints,
   uint8_t request_wire[kMaximumFileMessageSize]{};
   uint32_t request_length = 0;
   ObjectId requester = 0;
-  if (endpoints->Receive(service_endpoint, owner, request_wire,
-                         sizeof(request_wire), &request_length,
-                         &requester) != MessageStatus::kOk) {
+  if (endpoints->ReceiveFitting(service_endpoint, owner, request_wire,
+                                sizeof(request_wire), &request_length,
+                                &requester) != MessageStatus::kOk) {
     return FileProtocolStatus::kInvalidRequest;
   }
   uint8_t reply_wire[kMaximumFileMessageSize]{};
@@ -130,10 +130,9 @@ FileProtocolStatus FileService::Dispatch(EndpointTable* endpoints,
       FileProtocolStatus::kOk) {
     return FileProtocolStatus::kInvalidRequest;
   }
-  if (endpoints->Send(request.reply_endpoint, owner, reply_wire, reply_length,
-                      wakes) != MessageStatus::kOk) {
-    return FileProtocolStatus::kInvalidRequest;
-  }
+  // A bad or closed reply endpoint is a client error, not a service failure.
+  (void)endpoints->Send(request.reply_endpoint, owner, reply_wire,
+                        reply_length, wakes);
   return FileProtocolStatus::kOk;
 }
 

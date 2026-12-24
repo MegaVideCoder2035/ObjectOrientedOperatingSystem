@@ -115,6 +115,7 @@ or above 64, an unsupported version, an unknown status, a content length over
 | 5 | `kPermissionDenied` | caller may not perform the operation |
 | 6 | `kBufferTooSmall` | caller buffer is too small |
 | 7 | `kInvalidContent` | content is invalid or too long |
+| 8 | `kReadOnly` | the mounted filesystem is read-only, or a file cannot be changed on it |
 
 ## Chunked reads and writes
 
@@ -140,9 +141,11 @@ Requests for create and lookup are not chunked; names are at most 31 bytes.
 - File IDs and reply endpoint IDs are raw 32-bit identifiers, not capability
   handles. Requester authorization is deferred; owner checks use the
   kernel-supplied sender process ID.
-- The in-kernel dictionary driver stores at most 16 files and 128 bytes per
-  file. The protocol chunk size is 45 bytes, so a 128-byte file takes three
-  chunks. Larger files need a larger driver limit only, not a protocol change.
+- The mounted EROFS boot filesystem is read-only. Create and Write return
+  `kReadOnly`. EROFS files can be larger than one protocol chunk; readers join
+  chunk replies until `total_length` is reached. The in-memory dictionary
+  driver is kept only for host tests and stores at most 16 files and 128 bytes
+  per file.
 - The protocol does not define file permissions or requester authorization
   fields.
 - Names are byte strings without a specified character set or normalization

@@ -77,6 +77,9 @@ class ProcessTable {
                                const ProcessInfo::UserContext& context);
   bool GetUserContext(ProcessId process_id,
                       ProcessInfo::UserContext* context) const;
+  // Stores a message wake result in the saved user frame. Kernel processes
+  // have no user frame, so the result is ignored for them.
+  ProcessStatus SetWakeResult(ProcessId process_id, uint64_t result);
   ProcessStatus SetKernelContext(ProcessId process_id,
                                  const KernelContext& context);
   bool GetKernelContext(ProcessId process_id, KernelContext* context) const;

@@ -3,7 +3,8 @@
 
 #include <stdint.h>
 
-#include "ooos/filesystem.h"
+#include "ooos/erofs.h"
+#include "ooos/erofs_file_system.h"
 #include "ooos/filesystem_driver.h"
 #include "ooos/mount_table.h"
 #include "ooos/vfs_namespace.h"
@@ -28,6 +29,12 @@ class VirtualFileSystem {
   }
   ServiceStatus Mount(const char* path, ServiceId service);
   ServiceStatus MountFolder(FolderId folder, ServiceId service);
+  // Mounts the embedded read-only EROFS image at `folder` for `service`. The
+  // image bytes must stay valid while the VFS is mounted. Only one EROFS image
+  // can be mounted. The image must be mounted before other filesystem mounts.
+  ServiceStatus MountErofs(FolderId folder, const uint8_t* image_data,
+                           uint32_t image_size, ServiceId service);
+  bool ErofsMounted() const { return erofs_image_.IsInitialized(); }
   ServiceStatus MountedService(const char* path, ServiceId* service) const;
   ServiceStatus SetMountAvailable(ServiceId service, bool available);
   ServiceStatus RebindMount(ServiceId previous_service,
@@ -52,7 +59,8 @@ class VirtualFileSystem {
  private:
   FolderTree folders_;
   MountTable mounts_;
-  DictionaryFileSystem files_;
+  ErofsImage erofs_image_;
+  ErofsFileSystem erofs_;
   FileSystemDriver driver_;
 };
 

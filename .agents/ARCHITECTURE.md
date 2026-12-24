@@ -12,9 +12,12 @@ prototype boundaries. The current repository is a bootable freestanding C++20
 kernel with GRUB/Multiboot boot, CPU exception dispatch, physical and virtual
 memory management, processes with a scheduler and saved user context,
 handle-based message endpoints with blocking send and receive, bounded
-serialization, versioned folder/file protocols, and in-kernel folder and file
-service objects. An ELF loader, modules, drivers, and persistent filesystems
-do not exist yet.
+serialization, versioned folder/file protocols, in-kernel folder and file
+service objects, a bounded reader for the OOOS EROFS boot image format, and a
+host EROFS image builder. The kernel embeds a generated boot EROFS image and
+validates it at boot; EROFS is not yet mounted in the VFS or used to load
+files. An ELF loader, modules, drivers, and persistent filesystems do not exist
+yet.
 
 ## Architectural boundaries
 
@@ -40,6 +43,16 @@ the first filesystem mounted in the VFS. It carries essential boot modules and
 their dependencies. Only after EROFS is mounted may other filesystems be
 initialized and mounted. Optional modules may be loaded from any later mounted
 filesystem.
+
+The EROFS on-disk format is an OOOS-defined minimal read-only format, not the
+Linux EROFS format. Version 1 uses a fixed superblock, a flat entry table of
+normalized relative paths, and file data offsets. The format is documented in
+`docs/protocols/erofs.md`. The bounded reader in `kernel/include/ooos/erofs.h`
+and `kernel/erofs/erofs_image.cpp` validates the whole image before use. The
+host builder `tools/mkerois.cpp` creates version 1 images from checked-in boot
+files under `boot/`. The build embeds the generated image in the kernel as
+read-only data, and a boot smoke test validates and reads it. Boot mounting in
+the VFS is not yet implemented.
 
 ### Shared core logic
 
@@ -79,16 +92,17 @@ The kernel is a small mechanism layer. Its responsibilities are:
 - Basic synchronization objects needed to coordinate processes.
 - The kernel-level global service registry and the discovery service endpoint.
 - A minimal boot service manager that starts and supervises kernel-resident
-  bootstrap services, including the VFS folder service and the native
-  filesystem service.
+  bootstrap services, including the VFS folder service and the VFS file
+  service. Boot mounts the embedded read-only EROFS image at `/erofs` first.
 - A minimal boot-time system process launcher and fatal-error reporting.
 
 The kernel should not parse ordinary filesystem formats, implement window
 policy, or expose a growing collection of operation-specific system calls.
 Those belong in separately loaded service modules and are reached through
-messages. The VFS namespace and its bootstrap folder and native filesystem
-services are the exception: they must run before any file can be loaded, so
-they are part of the kernel image and run as kernel-level service processes.
+messages. The VFS namespace and its bootstrap folder and file services are the
+exception: they must run before any file can be loaded, so they are part of
+the kernel image and run as kernel-level service processes. The in-memory
+native dictionary driver exists only for host tests.
 Format parsing for compatibility filesystems and optional drivers belongs in
 modules. EROFS is the bootstrapping filesystem exception: its minimal read-only
 implementation is part of the kernel so the loader can read essential modules
@@ -203,7 +217,7 @@ move to the loader when it exists.
 
 The kernel now implements the service process lifecycle with `ensure_alive`
 backoff, the discovery protocol codec and service handler, and
-`BootServiceManager::StartProcesses` for the folder, native-fs, and discovery
+`BootServiceManager::StartProcesses` for the folder, file, and discovery
 bootstrap services. Failure and stop side effects close the service endpoint,
 wake waiting clients, unregister the service name, mark mounts unavailable,
 and emit one bounded line through a log sink. The service clock reads the PIT
@@ -216,8 +230,8 @@ thread and yields cooperatively to the scheduler. The timer interrupt calls
 processes receive the discovery endpoint ID in startup info version 2, open a
 send handle, create a public reply endpoint, and receive the discovery reply.
 A QEMU user process uses this path to discover the folder service, resolve
-`/system/storage` to the mounted native-fs endpoint, and create, write, look up,
-and read a file through syscalls and service processes.
+`/erofs/etc` to the mounted EROFS file endpoint, look up and read
+`boot.conf`, and check that create and write return `kReadOnly`.
 
 ### Bootstrap services and the service manager
 
@@ -225,10 +239,11 @@ The VFS and its root folder service are built into the kernel image. They
 must operate before the loader can read any file, so they cannot be loaded
 from EROFS or another filesystem. They still run as separate kernel-level
 service processes, each with an owned public listening endpoint, so requests
-cross the message boundary. The native filesystem service and discovery service
-are also temporary kernel bootstrap services. The user's long-term direction is
-that only the VFS and EROFS stay kernel-resident; other services are loaded
-from EROFS or permanent storage once the loader exists.
+cross the message boundary. The file service and discovery service are also
+temporary kernel bootstrap services. The in-memory dictionary filesystem
+driver is kept only for host tests. The user's long-term direction is that only
+the VFS and EROFS stay kernel-resident; other services are loaded from EROFS or
+permanent storage once the loader exists.
 
 The kernel boot service manager starts these services and tracks their
 lifecycle state. A service may be marked `ensure_alive`. The manager restarts
@@ -247,20 +262,24 @@ formats and answer VFS messages; the kernel does not contain per-format logic.
 Path lookup, mount traversal, permissions, and error propagation are VFS
 responsibilities and must have defined message protocols.
 
-The VFS folder service and the native filesystem service are kernel bootstrap
-services as described above. The VFS now separates the folder namespace
-(`vfs_namespace.h`), mount table (`mount_table.h`), and filesystem driver
-interface (`filesystem_driver.h`). Path lookup is POSIX-style and crosses
-mount boundaries. The folder service returns the mounted service ID and
-public endpoint ID, so a client routes file operations to the mounted service.
-File reads and writes are chunked over small bounded messages. Each chunk
-carries a byte offset, and replies report the chunk offset and the file size.
-Client code should use a standard file API or library that splits large writes
-into chunks and joins read chunks, so applications do not manage chunking
-themselves. The namespace and native driver storage are still bounded
-in-memory prototypes; compatibility filesystem parsers (FAT, EXT) and optional
-drivers remain separate modules loaded later. Requester capability tokens and
-per-driver namespaces are open work; see `docs/protocols/vfs.md`.
+The VFS folder service and the file service are kernel bootstrap services as
+described above. The VFS separates the folder namespace (`vfs_namespace.h`),
+mount table (`mount_table.h`), and filesystem driver interface
+(`filesystem_driver.h`). Path lookup is POSIX-style and crosses mount
+boundaries. The folder service returns the mounted service ID and public
+endpoint ID, so a client routes file operations to the mounted service. Boot
+mounts the embedded read-only EROFS image at `/erofs` first through
+`VirtualFileSystem::MountErofs`. The read-only EROFS driver
+(`erofs_file_system.h`) creates the folders implied by image paths, serves
+lookup and reads, and returns `kReadOnly` for create and write. File reads are
+chunked over small bounded messages. Each chunk carries a byte offset, and
+replies report the chunk offset and the file size. Client code should use a
+standard file API or library that splits large writes into chunks and joins
+read chunks, so applications do not manage chunking themselves. The in-memory
+`DictionaryFileSystem` driver is kept only for host tests. Compatibility
+filesystem parsers (FAT, EXT) and optional drivers remain separate modules
+loaded later. Requester capability tokens and per-driver namespaces are open
+work; see `docs/protocols/vfs.md`.
 
 The native filesystem stores files as JSON-like binary dictionaries, allowing
 metadata and content to coexist as fields. Compatibility filesystems represent
@@ -284,6 +303,12 @@ loaded from EROFS when essential or another filesystem when optional.
 `userspace/` contains user-level applications and libraries. The loader
 validates executable images and grants modules only capabilities needed for
 their device or service role.
+
+Loaded modules call kernel services only through syscalls. They do not link
+against kernel symbols and do not receive a kernel function pointer table.
+Service registration for a loaded module will be a syscall that registers the
+module's listening endpoint. The module entry ABI and the exact service
+registration syscall format are still to be defined.
 
 ### Drivers and devices
 
@@ -339,5 +364,8 @@ native message ABI is decided and recorded in
 channels, blocking and close behavior, status values, and message wire rules.
 The service model and the initial boot-service discovery contract are decided
 in `docs/protocols/service_discovery.md`. The service process lifecycle and
-restart policy are in `docs/protocols/service_lifecycle.md`. Record later
-choices in protocol documentation and cover them with tests.
+restart policy are in `docs/protocols/service_lifecycle.md`. The EROFS format
+is decided in `docs/protocols/erofs.md`: a custom minimal OOOS read-only format,
+not Linux EROFS. Loaded modules use syscalls only to call kernel services, and
+service registration will be a syscall. Record later choices in protocol
+documentation and cover them with tests.

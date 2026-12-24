@@ -156,6 +156,35 @@ int StartStepStop() {
   return 0;
 }
 
+int RemoveService() {
+  FakeClock clock{0};
+  ServiceProcessManager manager;
+  Initialize(&manager, &clock);
+  FakeService service;
+  ServiceProcessId id = 0;
+  OOOS_CHECK(manager.Register("folder", true, CallbacksFor(&service), &id) ==
+             ServiceProcessStatus::kOk);
+  OOOS_CHECK(manager.Start(id) == ServiceProcessStatus::kOk);
+  // Removing a running service calls its stop callback and frees the entry.
+  OOOS_CHECK(manager.Remove(id) == ServiceProcessStatus::kOk);
+  OOOS_CHECK(service.stops == 1);
+  ServiceProcessInfo info{};
+  OOOS_CHECK(!manager.Get(id, &info));
+  ServiceProcessId looked_up = 0;
+  OOOS_CHECK(!manager.LookupName("folder", &looked_up));
+  OOOS_CHECK(manager.Remove(id) == ServiceProcessStatus::kInvalidService);
+  OOOS_CHECK(manager.Remove(0) == ServiceProcessStatus::kInvalidService);
+  // The name can be registered again after removal.
+  ServiceProcessId again = 0;
+  OOOS_CHECK(manager.Register("folder", true, CallbacksFor(&service),
+                              &again) == ServiceProcessStatus::kOk);
+  OOOS_CHECK(again != 0);
+  // Removing a service that was not started does not call stop.
+  OOOS_CHECK(manager.Remove(again) == ServiceProcessStatus::kOk);
+  OOOS_CHECK(service.stops == 1);
+  return 0;
+}
+
 int EnsureAliveRestartBackoff() {
   FakeClock clock{0};
   ServiceProcessManager manager;
@@ -281,6 +310,7 @@ int main() {
   const TestCase tests[] = {
       {"service_process.register_validation", RegisterValidation},
       {"service_process.start_step_stop", StartStepStop},
+      {"service_process.remove", RemoveService},
       {"service_process.ensure_alive_restart_backoff",
        EnsureAliveRestartBackoff},
       {"service_process.failed_start_and_disabled_services",

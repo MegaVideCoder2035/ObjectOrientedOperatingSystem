@@ -4,6 +4,8 @@ CC := $(TOOLCHAIN)/bin/clang
 CXX := $(TOOLCHAIN)/bin/clang++
 LD := $(TOOLCHAIN)/bin/ld.lld
 OBJCOPY := $(TOOLCHAIN)/bin/llvm-objcopy
+HOST_CXX ?= clang++
+HOST_CXXFLAGS ?= -std=c++20 -Wall -Wextra -Werror -O2
 
 BUILD := $(ROOT)/build/kernel
 ISO_ROOT := $(BUILD)/iso-root
@@ -32,7 +34,9 @@ $(BUILD)/boot_info.o: $(ROOT)/kernel/boot_info.cpp \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
-	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/kernel/include/ooos/kernel_allocator.h \
+	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/kernel/include/ooos/erofs_boot_image.h \
+	$(ROOT)/kernel/include/ooos/kernel_allocator.h \
 	$(ROOT)/kernel/include/ooos/memory.h \
 	$(ROOT)/kernel/include/ooos/message.h $(ROOT)/kernel/include/ooos/process_launch.h \
 	$(ROOT)/kernel/include/ooos/serial.h \
@@ -124,6 +128,34 @@ $(BUILD)/filesystem.o: $(ROOT)/kernel/filesystem.cpp \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/erofs_image.o: $(ROOT)/kernel/erofs/erofs_image.cpp \
+	$(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/erofs_file_system.o: $(ROOT)/kernel/erofs/erofs_file_system.cpp \
+	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
+	$(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
+	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/mkerois: $(ROOT)/tools/mkerois.cpp | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) $< -o $@
+
+$(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf
+	$(BUILD)/mkerois --output $@ --file \
+		etc/boot.conf=$(ROOT)/boot/etc/boot.conf
+
+$(BUILD)/boot_erofs_image.o: $(BUILD)/boot.erofs | $(BUILD)
+	@printf '.section .rodata\n.balign 64\n.global kBootErofsImageStart\nkBootErofsImageStart:\n.incbin "%s"\n.global kBootErofsImageEnd\nkBootErofsImageEnd:\n' \
+		"$(BUILD)/boot.erofs" > $(BUILD)/boot_erofs_image.S
+	$(CC) $(ASFLAGS) $(BUILD)/boot_erofs_image.S -o $@
+
+$(BUILD)/boot_image.o: $(ROOT)/kernel/erofs/boot_image.cpp \
+	$(ROOT)/kernel/include/ooos/erofs_boot_image.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/compat_fs.o: $(ROOT)/kernel/compat_fs.cpp \
 	$(ROOT)/kernel/include/ooos/compat_fs.h $(ROOT)/kernel/include/ooos/object.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -133,7 +165,8 @@ $(BUILD)/folder_protocol.o: $(ROOT)/kernel/folder_protocol.cpp \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/vfs.o: $(ROOT)/kernel/vfs.cpp $(ROOT)/kernel/include/ooos/vfs.h \
-	$(ROOT)/kernel/include/ooos/filesystem.h \
+	$(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
 	$(ROOT)/kernel/include/ooos/mount_table.h \
 	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
@@ -179,12 +212,13 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 	$(BUILD)/native_messages.o $(BUILD)/syscall_handler.o \
 	$(BUILD)/serialization.o $(BUILD)/service.o $(BUILD)/service_process.o \
 	$(BUILD)/discovery_protocol.o $(BUILD)/discovery_service.o \
-	$(BUILD)/filesystem.o $(BUILD)/compat_fs.o $(BUILD)/folder_protocol.o \
-	$(BUILD)/vfs_namespace.o $(BUILD)/mount_table.o \
+	$(BUILD)/erofs_image.o $(BUILD)/erofs_file_system.o $(BUILD)/boot_image.o \
+	$(BUILD)/boot_erofs_image.o $(BUILD)/compat_fs.o \
+	$(BUILD)/folder_protocol.o $(BUILD)/vfs_namespace.o $(BUILD)/mount_table.o \
 	$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/folder_service.o \
 	$(BUILD)/file_protocol.o $(BUILD)/file_service.o $(BUILD)/runtime.o \
 	$(BUILD)/allocator.o $(BUILD)/kernel_allocator.o \
-	$(ROOT)/kernel/linker.ld
+	$(BUILD)/mkerois $(BUILD)/boot.erofs $(ROOT)/kernel/linker.ld
 	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/serial.o \
 		$(BUILD)/cpu.o $(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o \
 		$(BUILD)/process_launch.o \
@@ -193,7 +227,8 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 		$(BUILD)/serialization.o \
 		$(BUILD)/service.o $(BUILD)/service_process.o \
 		$(BUILD)/discovery_protocol.o $(BUILD)/discovery_service.o \
-		$(BUILD)/filesystem.o $(BUILD)/compat_fs.o \
+		$(BUILD)/erofs_image.o $(BUILD)/erofs_file_system.o $(BUILD)/boot_image.o \
+		$(BUILD)/boot_erofs_image.o $(BUILD)/compat_fs.o \
 		$(BUILD)/folder_protocol.o $(BUILD)/vfs_namespace.o \
 		$(BUILD)/mount_table.o \
 		$(BUILD)/vfs.o $(BUILD)/service_manager.o \
@@ -240,9 +275,9 @@ check: $(KERNEL)
 	grep -F "OOOS: folder protocol smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: folder service smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: file service smoke test passed" "$$serial_log"; \
-	grep -F "OOOS: dictionary filesystem smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: compatibility filesystem smoke test passed" "$$serial_log"; \
-	grep -F "OOOS: VFS smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: EROFS VFS smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: EROFS boot image smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: boot service smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: service process smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: kernel service process scheduled" "$$serial_log"; \

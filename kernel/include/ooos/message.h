@@ -12,9 +12,13 @@ namespace ooos {
 // identifier therefore cannot refer to a later endpoint that reuses the slot.
 using EndpointId = uint32_t;
 
-// Space reserved for one sender channel. One message may use the full channel.
+// Space reserved for one sender channel. Queue accounting charges the
+// per-message node header plus the payload, so the maximum payload leaves room
+// for that header inside one sender channel.
 constexpr uint32_t kSenderChannelBytes = 64u * 1024u;
-constexpr uint32_t kMaximumMessageSize = kSenderChannelBytes;
+constexpr uint32_t kMessageNodeOverhead = 16u;
+constexpr uint32_t kMaximumMessageSize =
+    kSenderChannelBytes - kMessageNodeOverhead;
 // Maximum total queued message storage for one endpoint.
 constexpr uint64_t kEndpointBufferBytes = 64ull * 1024ull * 1024ull;
 
@@ -59,18 +63,27 @@ class WakeList {
 
   WakeList() : count_(0) {}
 
-  void Add(ObjectId process, MessageStatus status) {
-    if (process == 0 || count_ >= kMaximumEvents) return;
+  // Returns false when the event was not stored. A full list sets
+  // Overflowed() so callers never silently lose a wakeup.
+  bool Add(ObjectId process, MessageStatus status) {
+    if (process == 0) return false;
+    if (count_ >= kMaximumEvents) {
+      overflowed_ = true;
+      return false;
+    }
     events_[count_].process = process;
     events_[count_].status = status;
     ++count_;
+    return true;
   }
   uint32_t Count() const { return count_; }
+  bool Overflowed() const { return overflowed_; }
   const MessageWake& At(uint32_t index) const { return events_[index]; }
 
  private:
   MessageWake events_[kMaximumEvents];
   uint32_t count_;
+  bool overflowed_ = false;
 };
 
 // Writes into a receiver's user buffer when a blocked Receive completes. The

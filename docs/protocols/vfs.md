@@ -3,7 +3,8 @@
 Status: prototype. This document defines the VFS namespace, POSIX-style path
 rules, mount behavior, filesystem driver boundary, and routing rules for the
 kernel VFS. The code is in `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`,
-`kernel/mount_table.cpp`, and `kernel/filesystem.cpp`.
+`kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, and the
+host-test-only `kernel/filesystem.cpp`.
 
 ## Interfaces
 
@@ -14,8 +15,13 @@ kernel VFS. The code is in `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`,
 - `kernel/include/ooos/filesystem_driver.h` defines `FileStatus`, file limits,
   and `FileSystemDriver`. The driver interface uses explicit function pointers,
   so it has no global-constructor dependency in the freestanding kernel.
+- `kernel/include/ooos/erofs_file_system.h` defines the read-only EROFS
+  driver. It creates the folders implied by image paths and exposes image
+  files through the driver interface.
 - `kernel/include/ooos/vfs.h` defines `VirtualFileSystem`. It combines the
-  namespace, mount table, path resolver, and driver calls.
+  namespace, mount table, path resolver, EROFS reader, and driver calls.
+- The in-memory `DictionaryFileSystem` is kept for host tests only. It is not
+  part of the kernel boot path or the VFS driver path.
 
 ## Path rules
 
@@ -27,6 +33,9 @@ kernel VFS. The code is in `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`,
   folder.
 - An empty or null path is invalid. A null output folder is invalid.
 - A component is at most `kMaximumFolderName` = 31 bytes.
+- Folder and file names cannot be `.` or `..`, and cannot contain `/`, `\`,
+  or control bytes (`0x00`-`0x1F`, `0x7F`). Names that break path semantics
+  are rejected with `kInvalidName`.
 - A full path is at most `kMaximumFolderPath` = 44 bytes.
 - The root folder has ID 1 and starts as its own parent.
 - Folder IDs are allocated in order and are not reused by the prototype tree.
@@ -61,9 +70,16 @@ one mount.
 - The file service accepts create and lookup requests for a folder only when
   the folder's nearest mounted service matches its own service ID. A mismatch
   returns `kNotFound`.
-- In this prototype the folder namespace and file driver storage are shared in
-  kernel memory. The service processes and endpoints are separate. A later
-  increment can give each mounted driver its own directory namespace.
+- In this prototype the VFS mounts one embedded read-only EROFS image at
+  `/erofs` through `MountErofs`. Other folders such as `/system` can still be
+  mounted to services, but file operations only reach the EROFS driver.
+- EROFS is mounted first during boot, before other filesystem mounts. Its
+  image paths become folders below `/erofs`, and `/erofs` is mounted to the
+  file service ID. A client resolves `/erofs/etc`, gets the file service
+  endpoint, and sends lookup and read requests there.
+- The folder namespace and file driver storage are shared in kernel memory.
+  The service processes and endpoints are separate. A later increment can give
+  each mounted service driver its own directory namespace.
 
 ## File operations
 
@@ -72,20 +88,21 @@ file ID for read and write. Read and write requests carry a byte offset. The
 VFS calls the filesystem driver interface for create, lookup, offset read,
 offset write, and size.
 
-Limits:
+Limits and behavior:
 
-- Maximum file name: 31 bytes.
-- Maximum stored content: 128 bytes for the in-memory driver.
+- Maximum file name: 31 bytes. EROFS image path components must fit this VFS
+  limit.
+- The mounted EROFS image is read-only. Create and Write return `kReadOnly`
+  for EROFS folders and files. Unmounted folders and missing files return
+  `kNotFound`.
 - Maximum protocol content per request or reply: 45 bytes
   (`kMaximumFileMessageSize` minus the 19-byte header).
 - File reads and writes are chunked. Clients send one chunk per request and
   join read chunks until the reported file size is reached. A standard client
   library or file API should hide this chunking from applications.
-- Reads at or past the end return zero bytes with the file size. Writes grow
-  the file and zero-fill any gap. A zero-length write at offset 0 truncates
-  the file.
-- The dictionary driver stores at most 16 files. Owners may write their files;
-  other requesters get `kPermissionDenied` on write.
+- Reads at or past the end return zero bytes with the file size.
+- The in-memory dictionary driver is only for host tests. It stores at most 16
+  files and 128 bytes per file; owners may write their files.
 
 ## Open work
 
@@ -95,4 +112,5 @@ Limits:
 - Per-mount directory namespaces and a mount cross-service protocol are not
   implemented; the prototype shares one folder tree.
 - Names are byte strings without a defined character set or normalization.
-  Dot and dot-dot are handled by the path parser, not stored as folder names.
+  Dot and dot-dot are rejected as stored folder and file names. The path
+  parser still accepts them as path components.

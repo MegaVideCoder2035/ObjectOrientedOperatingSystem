@@ -15,8 +15,9 @@ EndpointId MakeEndpointId(uint32_t slot, uint32_t generation) {
 }  // namespace
 
 uint64_t EndpointTable::ChargeFor(uint32_t length) const {
-  const uint64_t header = sizeof(void*) + sizeof(uint32_t) + sizeof(uint32_t);
-  return length < header ? header : length;
+  static_assert(sizeof(MessageNode) == kMessageNodeOverhead,
+                "message node header size must match the public constant");
+  return sizeof(MessageNode) + length;
 }
 
 void EndpointTable::Initialize(const MessageMemory& memory,

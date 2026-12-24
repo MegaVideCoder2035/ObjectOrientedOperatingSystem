@@ -146,6 +146,31 @@ int UserContext() {
   return 0;
 }
 
+int WakeResult() {
+  ProcessTable processes;
+  processes.Initialize();
+  ProcessId user = 0;
+  OOOS_CHECK(CreateUser(&processes, &user));
+  // A user process without a saved context rejects a wake result.
+  OOOS_CHECK(processes.SetWakeResult(user, 7) ==
+             ProcessStatus::kInvalidState);
+  ProcessInfo::UserContext context{};
+  context.registers[14] = 0;
+  context.valid = true;
+  OOOS_CHECK(processes.SetUserContext(user, context) == ProcessStatus::kOk);
+  OOOS_CHECK(processes.SetWakeResult(user, 0x99) == ProcessStatus::kOk);
+  OOOS_CHECK(processes.GetUserContext(user, &context));
+  OOOS_CHECK(context.registers[14] == 0x99);
+  // Kernel processes ignore wake results and need no user context.
+  ProcessId kernel = 0;
+  OOOS_CHECK(processes.Create(processes.RootProcess(), Privilege::kKernel,
+                              &kernel) == ProcessStatus::kOk);
+  OOOS_CHECK(processes.SetWakeResult(kernel, 5) == ProcessStatus::kOk);
+  OOOS_CHECK(processes.SetWakeResult(9999, 5) ==
+             ProcessStatus::kInvalidProcess);
+  return 0;
+}
+
 int RoundRobin() {
   ProcessTable processes;
   processes.Initialize();
@@ -243,6 +268,7 @@ int main() {
       {"scheduler.table_full", TableFull},
       {"scheduler.state_transitions", StateTransitions},
       {"scheduler.user_context", UserContext},
+      {"scheduler.wake_result", WakeResult},
       {"scheduler.round_robin", RoundRobin},
       {"scheduler.block_wake_and_exit", BlockWakeAndExit},
       {"scheduler.destroy", Destroy},

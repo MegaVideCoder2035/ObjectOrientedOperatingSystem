@@ -146,7 +146,7 @@ int ReplyRoundTrip() {
 
   // Every defined status encodes.
   for (uint8_t status = 0;
-       status <= static_cast<uint8_t>(FileStatus::kInvalidContent); ++status) {
+       status <= static_cast<uint8_t>(FileStatus::kReadOnly); ++status) {
     reply.status = static_cast<FileStatus>(status);
     reply.content_length = 0;
     OOOS_CHECK(EncodeFileReply(reply, encoded, sizeof(encoded), &length) ==
@@ -216,7 +216,7 @@ int InvalidEncode() {
              FileProtocolStatus::kInvalidRequest);
   reply.version = kFileProtocolVersion;
   reply.status = static_cast<FileStatus>(
-      static_cast<uint8_t>(FileStatus::kInvalidContent) + 1);
+      static_cast<uint8_t>(FileStatus::kReadOnly) + 1);
   OOOS_CHECK(EncodeFileReply(reply, encoded, sizeof(encoded), &length) ==
              FileProtocolStatus::kInvalidRequest);
   reply.status = FileStatus::kOk;
@@ -299,7 +299,7 @@ int MalformedDecode() {
   OOOS_CHECK(DecodeFileReply(reply_bytes, kFileReplyHeaderSize, &reply) ==
              FileProtocolStatus::kMalformed);
   reply_bytes[0] = kFileProtocolVersion;
-  reply_bytes[5] = static_cast<uint8_t>(FileStatus::kInvalidContent) + 1;
+  reply_bytes[5] = static_cast<uint8_t>(FileStatus::kReadOnly) + 1;
   OOOS_CHECK(DecodeFileReply(reply_bytes, kFileReplyHeaderSize, &reply) ==
              FileProtocolStatus::kMalformed);
   return 0;

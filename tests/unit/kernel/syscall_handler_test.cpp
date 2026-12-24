@@ -69,6 +69,7 @@ bool CopyU32(void* context, ObjectId process, uint64_t address,
 // host pointers used as user buffers.
 struct TestRange {
   uint64_t rejected_address;
+  uint64_t read_only_address;
   bool reject_all;
 };
 
@@ -79,6 +80,14 @@ bool RangeMapped(void* context, ObjectId process, uint64_t address,
   TestRange* range = static_cast<TestRange*>(context);
   if (range->reject_all) return false;
   if (address == range->rejected_address) return false;
+  return true;
+}
+
+bool RangeWritable(void* context, ObjectId process, uint64_t address,
+                   uint64_t length) {
+  if (!RangeMapped(context, process, address, length)) return false;
+  TestRange* range = static_cast<TestRange*>(context);
+  if (address == range->read_only_address) return false;
   return true;
 }
 
@@ -101,10 +110,11 @@ int Initialize(Fixture* fixture) {
       HandleMemory{&fixture->allocator, TestAllocate, TestFree},
       MessageUserCopy{nullptr, CopyBytes, CopyU32});
   fixture->range.rejected_address = kBadAddress;
+  fixture->range.read_only_address = 0;
   fixture->range.reject_all = false;
   fixture->handler.Initialize(
       &fixture->processes, &fixture->messages,
-      UserRangeCheck{&fixture->range, RangeMapped});
+      UserRangeCheck{&fixture->range, RangeMapped, RangeWritable});
   if (fixture->processes.Create(fixture->processes.RootProcess(),
                                 Privilege::kUser, &fixture->owner) !=
       ProcessStatus::kOk) {
@@ -391,6 +401,46 @@ int NormalAndBlockingFlow() {
   return 0;
 }
 
+int ReadOnlyOutputBuffers() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  Handle receive_handle = 0;
+  EndpointId endpoint = 0;
+  OOOS_CHECK(fixture.messages.CreateEndpoint(fixture.owner, true,
+                                             &receive_handle, &endpoint) ==
+             MessageStatus::kOk);
+  Handle send_handle = 0;
+  OOOS_CHECK(fixture.messages.OpenSendHandle(fixture.sender, Privilege::kUser,
+                                             endpoint, &send_handle) ==
+             MessageStatus::kOk);
+
+  uint32_t out = 0;
+  fixture.range.read_only_address = reinterpret_cast<uint64_t>(&out);
+  // Output-only syscall arguments are rejected when the page is not writable.
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.owner, NativeSyscall::kCreateEndpoint, 1,
+      reinterpret_cast<uint64_t>(&out), reinterpret_cast<uint64_t>(&out));
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kOpenSendHandle,
+                   endpoint, reinterpret_cast<uint64_t>(&out));
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kPoll,
+                   receive_handle, reinterpret_cast<uint64_t>(&out));
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kReceive,
+                   receive_handle, 0, 0, reinterpret_cast<uint64_t>(&out));
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  // Send's input buffer only needs to be readable.
+  uint8_t payload[1] = {7};
+  outcome = Invoke(&fixture, fixture.sender, NativeSyscall::kSend, send_handle,
+                   reinterpret_cast<uint64_t>(payload), 1);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
 int OpenSendHandlePrivilege() {
   Fixture fixture{};
   OOOS_CHECK(Initialize(&fixture) == 0);
@@ -430,6 +480,7 @@ int main() {
       {"syscall_handler.stale_handles", StaleHandles},
       {"syscall_handler.normal_and_blocking_flow", NormalAndBlockingFlow},
       {"syscall_handler.open_send_handle_privilege", OpenSendHandlePrivilege},
+      {"syscall_handler.read_only_output_buffers", ReadOnlyOutputBuffers},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }
