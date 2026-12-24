@@ -51,6 +51,10 @@ class ServiceRegistry {
   ServiceStatus Get(ServiceId service, ObjectId requester,
                     ObjectId* owner, EndpointId* endpoint) const;
   ServiceStatus Unregister(ServiceId service, ObjectId owner);
+  // Removes every registration owned by a process and returns their IDs in
+  // `services`, which must have room for kMaximumServices entries.
+  uint32_t UnregisterOwner(ObjectId owner, ServiceId* services,
+                           uint32_t capacity);
 
  private:
   struct Entry {

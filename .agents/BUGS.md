@@ -220,3 +220,13 @@ mounts, read-only create/write, and the test-only dictionary driver.
   would remain allocated. Fixed by exiting and destroying the process before
   returning; failure of either cleanup step now panics as an invariant
   violation. The path cannot be triggered through normal boot inputs.
+
+## Discovery registration lifecycle review (2026-12-24)
+
+- Finding 17: a process could register a discovery name and exit without
+  unregistering it. The endpoint closed during message cleanup, so lookups
+  returned `kNotFound`, but the registry slot stayed occupied and reduced the
+  bounded service capacity. Fixed by removing all registrations owned by the
+  exiting process and marking its mounts unavailable before endpoint teardown.
+  Host coverage verifies owner-wide removal, and QEMU boots a module that exits
+  with a live registration and asserts the cleanup marker.

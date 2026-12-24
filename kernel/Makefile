@@ -304,6 +304,7 @@ check: $(KERNEL)
 	grep -F "OOOS: EROFS VFS smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: EROFS boot image smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: EROFS module ELF load smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: module service registration cleaned on exit" "$$serial_log"; \
 	grep -F "OOOS: module ABI smoke process exited" "$$serial_log"; \
 	grep -F "OOOS: boot service smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: service process smoke test passed" "$$serial_log"; \

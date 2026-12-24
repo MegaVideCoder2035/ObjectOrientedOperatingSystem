@@ -98,6 +98,32 @@ int ServiceRegistryTableFull() {
   return 0;
 }
 
+int ServiceRegistryUnregisterOwner() {
+  ServiceRegistry services;
+  services.Initialize();
+  ServiceId first = 0;
+  ServiceId second = 0;
+  ServiceId other = 0;
+  OOOS_CHECK(services.Register("first", 7, 11, &first) == ServiceStatus::kOk);
+  OOOS_CHECK(services.Register("second", 7, 12, &second) == ServiceStatus::kOk);
+  OOOS_CHECK(services.Register("other", 8, 13, &other) == ServiceStatus::kOk);
+
+  ServiceId removed[ServiceRegistry::kMaximumServices]{};
+  OOOS_CHECK(services.UnregisterOwner(0, removed,
+                                      ServiceRegistry::kMaximumServices) == 0);
+  OOOS_CHECK(services.UnregisterOwner(7, removed,
+                                      ServiceRegistry::kMaximumServices) == 2);
+  OOOS_CHECK((removed[0] == first && removed[1] == second) ||
+             (removed[0] == second && removed[1] == first));
+  ServiceId looked_up = 0;
+  OOOS_CHECK(services.Lookup("first", &looked_up) == ServiceStatus::kNotFound);
+  OOOS_CHECK(services.Lookup("second", &looked_up) ==
+             ServiceStatus::kNotFound);
+  OOOS_CHECK(services.Lookup("other", &looked_up) == ServiceStatus::kOk);
+  OOOS_CHECK(looked_up == other);
+  return 0;
+}
+
 int FolderTreeBasics() {
   FolderTree folders;
   folders.Initialize();
@@ -257,6 +283,7 @@ int main() {
   const TestCase tests[] = {
       {"service.registry_basics", ServiceRegistryBasics},
       {"service.registry_table_full", ServiceRegistryTableFull},
+      {"service.registry_unregister_owner", ServiceRegistryUnregisterOwner},
       {"service.folder_tree_basics", FolderTreeBasics},
       {"service.folder_tree_limits", FolderTreeLimits},
       {"service.folder_tree_parent", FolderTreeParent},

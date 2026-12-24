@@ -115,9 +115,9 @@ with `kOk` with `kMalformed`.
 
 - Discovery replies carry raw endpoint IDs. Authorization relies on the public
   endpoint flag and on `OpenSendHandle`.
-- There is no TTL, caching, lease, or service version field. A service that
-  exits without unregistering can leave a stale name until kernel-side process
-  cleanup is connected to the registry.
+- There is no TTL, caching, lease, or service version field. Kernel process
+  exit cleanup removes registrations owned by the exiting process and marks
+  its mounts unavailable.
 - Connection objects, bulk data streams, and concurrent request handling have
   no wire format yet.
 - The long-term rule is that only the VFS and EROFS stay kernel-resident.

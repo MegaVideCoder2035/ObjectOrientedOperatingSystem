@@ -119,4 +119,18 @@ ServiceStatus ServiceRegistry::Unregister(ServiceId service, ObjectId owner) {
   return ServiceStatus::kOk;
 }
 
+uint32_t ServiceRegistry::UnregisterOwner(ObjectId owner, ServiceId* services,
+                                          uint32_t capacity) {
+  if (owner == 0 || services == nullptr || capacity < kMaximumServices)
+    return 0;
+  uint32_t count = 0;
+  for (uint32_t index = 0; index < kMaximumServices; ++index) {
+    Entry& entry = entries_[index];
+    if (!entry.occupied || entry.owner != owner) continue;
+    services[count++] = entry.id;
+    entry = Entry{};
+  }
+  return count;
+}
+
 }  // namespace ooos

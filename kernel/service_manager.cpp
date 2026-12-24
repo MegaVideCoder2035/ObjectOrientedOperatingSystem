@@ -11,6 +11,15 @@ void BootServiceManager::Initialize() {
   thread_ = ServiceThreadSink{};
 }
 
+uint32_t BootServiceManager::ProcessExited(ObjectId owner) {
+  ServiceId services[ServiceRegistry::kMaximumServices]{};
+  const uint32_t count = registry_.UnregisterOwner(
+      owner, services, ServiceRegistry::kMaximumServices);
+  for (uint32_t index = 0; index < count; ++index)
+    (void)filesystem_.SetMountAvailable(services[index], false);
+  return count;
+}
+
 void BootServiceManager::ResetStartupState() {
   registry_.Initialize();
   filesystem_.Initialize();

@@ -89,27 +89,5 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     Fail();
   }
 
-  uint8_t unregister_request[11 + kServiceNameLength]{};
-  unregister_request[0] = kDiscoveryVersion;
-  Write32(unregister_request + 1, kDiscoveryRequestId + 1);
-  unregister_request[5] = 3;  // Unregister.
-  Write32(unregister_request + 6, reply_endpoint);
-  unregister_request[10] = kServiceNameLength;
-  for (uint32_t index = 0; index < kServiceNameLength; ++index)
-    unregister_request[11 + index] =
-        static_cast<uint8_t>(kServiceName[index]);
-  if (Call(kSend, discovery_send,
-           reinterpret_cast<uint64_t>(unregister_request),
-           sizeof(unregister_request)) != 0) {
-    Fail();
-  }
-  reply_length = 0;
-  if (Call(kReceive, reply_receive, reinterpret_cast<uint64_t>(reply),
-           sizeof(reply), reinterpret_cast<uint64_t>(&reply_length)) != 0 ||
-      reply_length != sizeof(reply) || reply[0] != kDiscoveryVersion ||
-      Read32(reply + 1) != kDiscoveryRequestId + 1 || reply[5] != 0 ||
-      Read32(reply + 6) != service_endpoint) {
-    Fail();
-  }
   Exit();
 }

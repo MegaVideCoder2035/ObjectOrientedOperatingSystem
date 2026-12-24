@@ -54,6 +54,8 @@ class BootServiceManager {
   ServiceStatus Start(ObjectId owner, EndpointId folder_endpoint,
                       EndpointId filesystem_endpoint);
   ServiceStatus Start(ObjectId owner, EndpointTable* endpoints);
+  // Drops registrations and mount availability for a process that exited.
+  uint32_t ProcessExited(ObjectId owner);
 
   // Starts the kernel-resident folder, file, and discovery bootstrap services
   // as separate kernel-level service processes. Each

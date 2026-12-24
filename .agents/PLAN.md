@@ -823,11 +823,22 @@ Discovery protocol version 1 now supports lookup, register, and unregister.
 Registration records the sender as owner and requires the named service
 endpoint to be public and owned by that sender. Unregistration requires the
 service owner (or root kernel process). The ABI smoke module creates a public
-endpoint, registers and unregisters `module-smoke` through discovery, checks
-both replies, and only then exits. This checks ring-3 message syscalls and the
-existing discovery server without adding a service-specific syscall.
+endpoint, registers `module-smoke` through discovery, checks the reply, and
+exits. This checks ring-3 message syscalls and the existing discovery server
+without adding a service-specific syscall.
 
 Host tests cover encoding, owner checks, public endpoint requirements, and
-register/unregister results. `make check` asserts the module process exit
-marker, which is emitted only after both discovery transactions succeed.
-Process-exit cleanup for unexpected module termination remains open.
+register/unregister results. `make check` asserts the module exit cleanup
+marker, proving the kernel removes its registration automatically.
+
+## Completed increment: unregister services on process exit
+
+Process exit now removes all discovery registrations owned by the exiting
+process and marks those service mounts unavailable before process endpoints are
+destroyed. This prevents stale names from consuming the bounded registry and
+prevents clients from finding services after their owner exits. The ring-3
+smoke module leaves its registration active so QEMU exercises this cleanup.
+
+`.agents/BUGS.md` records finding 17. Host tests cover owner-wide registry
+cleanup while preserving other owners' services. `make check` asserts the
+module registration cleanup marker.

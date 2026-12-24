@@ -1372,6 +1372,7 @@ void QueueKernelStackFree(uint64_t stack_physical) {
       !g_processes.GetKernelContext(current, &context)) {
     Panic("kernel service exit missing process");
   }
+  (void)g_boot_services.ProcessExited(current);
   __asm__ volatile("cli");
   const uint64_t stack_physical =
       context.stack_top >= kPageSize ? context.stack_top - kPageSize : 0;
@@ -2460,6 +2461,7 @@ void BlockAndSwitchUserProcess(uint64_t* registers, uint64_t* frame,
 void ExitUserProcess(uint64_t* registers, uint64_t* frame,
                      ProcessId process_id) {
   WakeList wakes;
+  const uint32_t service_count = g_boot_services.ProcessExited(process_id);
   g_messages.DestroyProcess(process_id, &wakes);
   ApplyMessageWakes(wakes);
   if (g_scheduler.Exit(process_id) != ProcessStatus::kOk)
@@ -2476,10 +2478,15 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
     ActivateAddressSpace(next_info.address_space_root);
     if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
       Panic("unable to destroy user process");
-    WriteSerialLine(process_id == g_module_smoke_process
-                         ? "OOOS: module ABI smoke process exited"
-                         : "OOOS: user process exited");
-    if (process_id == g_module_smoke_process) g_module_smoke_process = 0;
+    if (process_id == g_module_smoke_process) {
+      if (service_count == 0)
+        Panic("module service registration survived process exit");
+      WriteSerialLine("OOOS: module service registration cleaned on exit");
+      WriteSerialLine("OOOS: module ABI smoke process exited");
+      g_module_smoke_process = 0;
+    } else {
+      WriteSerialLine("OOOS: user process exited");
+    }
     g_current_process = next_process;
     RestoreKernelContext(&kernel_context);
   }
@@ -2487,10 +2494,15 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
   // Destroy the old address space only after switching away from it.
   if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
     Panic("unable to destroy user process");
-  WriteSerialLine(process_id == g_module_smoke_process
-                       ? "OOOS: module ABI smoke process exited"
-                       : "OOOS: user process exited");
-  if (process_id == g_module_smoke_process) g_module_smoke_process = 0;
+  if (process_id == g_module_smoke_process) {
+    if (service_count == 0)
+      Panic("module service registration survived process exit");
+    WriteSerialLine("OOOS: module service registration cleaned on exit");
+    WriteSerialLine("OOOS: module ABI smoke process exited");
+    g_module_smoke_process = 0;
+  } else {
+    WriteSerialLine("OOOS: user process exited");
+  }
 }
 
 void WriteRejectionMarker(MessageStatus status) {

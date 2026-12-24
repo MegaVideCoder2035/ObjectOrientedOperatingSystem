@@ -39,3 +39,5 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-24: discovery registration validates the sender against endpoint
   ownership before writing registry state; protocol tests cover owner and
   endpoint visibility checks.
+- 2026-12-24: process exit now removes every registry entry owned by that
+  process and marks corresponding mounts unavailable before endpoint teardown.
