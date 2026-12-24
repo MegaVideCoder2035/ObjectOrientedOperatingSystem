@@ -34,8 +34,9 @@ then creates the root kernel process and initial system processes.
 Hardware-specific code is isolated behind kernel interfaces. Every device
 driver is a separately built kernel module under `module/`, delivered as an
 ELF or PE executable and loaded as a ring-3 process. Drivers own a device or
-coherent device class and request privileged hardware operations from the
-kernel while exchanging messages with clients.
+coherent device class. The kernel grants per-device capability handles, and
+drivers request only the privileged operations allowed by those handles while
+exchanging messages with clients.
 Driver code is not integrated into the kernel implementation. Early boot may
 use only minimum hardware setup and must hand off to module drivers.
 
@@ -45,7 +46,8 @@ then mounts EROFS as the first filesystem through the kernel read capability.
 EROFS (Essential Read-Only Filesystem) carries essential boot modules and their
 dependencies. Only after EROFS is mounted by VFS may other filesystems be
 initialized and mounted. Optional modules may be loaded from any later mounted
-filesystem. The current boot path still has transitional kernel-owned VFS state.
+filesystem. The ring-3 VFS now owns its namespace and mount table; legacy
+kernel folder and file services remain transitional.
 
 The EROFS on-disk format is an OOOS-defined minimal read-only format, not the
 Linux EROFS format. Version 1 uses a fixed superblock, a flat entry table of
@@ -212,8 +214,9 @@ process creation syscall; current launches are performed by the kernel.
 
 Processes have an object parent, a privilege level, and eventually a launching
 user identity. Services, modules, and drivers run at ring 3 with separate
-address spaces. They request hardware operations from the kernel, which checks
-authorization and performs privileged access. Ring-0 process creation is
+address spaces. They request hardware operations from the kernel through
+per-device capability handles, which limit access to the assigned device and
+allowed operations. The kernel performs privileged access. Ring-0 process creation is
 kernel-only in the current process table; no ring-0 driver exception is
 planned. Future user and permission mechanisms must authorize elevated process
 launches using the object model and retain the identity of the user who
@@ -356,12 +359,13 @@ launch from EROFS is implemented for the smoke module only.
 
 ### Drivers and devices
 
-Each driver module process owns one device or a coherent device class. It receives
-requests from kernel services and, where appropriate, user processes. Driver
-protocols describe initialization, capabilities, request/reply formats,
-timeouts, and device failure reporting. The VGA driver is an early display
-target; COM1 remains the standard debug log path and must be usable before the
-general logging service is available.
+Each driver module process owns one device or a coherent device class. It
+receives requests from kernel services and, where appropriate, user processes.
+The kernel grants a capability handle for that device and mediates privileged
+operations; a driver cannot access arbitrary hardware. Driver protocols
+describe initialization, capabilities, request/reply formats, timeouts, and
+device failure reporting. COM1 remains the standard debug log path and must be
+usable before the general logging service is available.
 
 ### Window system
 

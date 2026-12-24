@@ -23,7 +23,8 @@ If not, it contains 0xFF and then the error message length, then the error messa
 
 6. Processes run at userspace access level by default. Services, modules, and
    drivers run as ring-3 processes and request privileged hardware operations
-   from the kernel through messages or syscalls. Ring-0 processes are reserved
+   from the kernel through per-device capability handles and kernel-mediated
+   requests. Ring-0 processes are reserved
    for kernel-created work; no ring-0 driver exception is currently planned.
    Thus, exokernel architecture is enforced.
 
@@ -131,8 +132,9 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     restart logging through a journal and dmesg is a long-term goal.
 
 27. Services, modules, and drivers run as ring-3 processes with their own
-    address spaces. They request hardware operations from the kernel, which
-    validates and performs privileged access. No ring-0 driver launch
+    address spaces. The kernel grants per-device capability handles and
+    validates and performs the privileged operations allowed by each handle.
+    No ring-0 driver launch
     exception is currently planned.
 
 28. Loaded modules call kernel mechanisms only through syscalls and

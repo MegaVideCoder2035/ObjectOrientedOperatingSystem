@@ -8,13 +8,13 @@ the work required to make it a real, isolated operating system.
 Each milestone has a concrete implementation path, an explicit boundary for
 what is not yet complete, and a reviewable completion condition.
 
-Current priority: continue Milestone 7 increments toward EROFS-first boot and
-loading services from files. Generic serialization, wire helpers, object
-policy, and the reusable EROFS image reader have moved into `core/`; future ring-3 service implementations move to
-`module/`, and reusable ELF64 parsing is a core extraction goal. The kernel
-now passes selected ring-3 processes a private endpoint capability for bounded
-raw reads from the embedded boot EROFS image. Fix new correctness bugs before new features when
-they are found. All findings in `.agents/BUGS.md` are fixed.
+Current priority: continue Milestone 7 toward a module-owned filesystem path
+and block-device services, then reach the first QEMU `virtio-blk` driver.
+Generic serialization, wire helpers, object policy, and reusable EROFS image
+parsing live in `core/`; reusable ELF64 parsing is still a core extraction
+goal. The kernel passes selected ring-3 processes a private endpoint
+capability for bounded raw reads from embedded boot EROFS. Fix correctness
+bugs before adding dependent features.
 
 ## Current state at a glance
 
@@ -23,13 +23,13 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 | Boot/build | Prototype complete; shared `core/` runtime and allocator compiled into the kernel | `kernel/boot.S`, `kernel/Makefile`, `core/`, QEMU check | Validate more boot failure modes |
 | CPU/interrupts | Basic setup only | `kernel/cpu.cpp`, `kernel/timer.cpp` | Real exception and IRQ dispatch |
 | Memory | Physical allocator/mapping with page ownership metadata, safe freeing, address-space teardown; shared core allocator with bitset chunks and small-portion ledger wired to a fixed kernel arena | `kernel/memory.cpp`, `kernel/kernel.cpp`, `core/allocator.cpp`, `kernel/kernel_allocator.cpp` | Multiboot memory-map parsing, dynamic arena backing, fault teardown, broader mapping tests; long-term EFER.NXE and per-page execute permissions |
-| Processes | Ring-3 user processes and the EROFS ABI smoke module use separate address spaces and startup-info version 2; exited processes are destroyed; ring-0 creation is kernel-only; bootstrap services still use transitional ring-0 loops | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `tests/unit/kernel/` | Move services to ring 3; process/thread creation by processes and user identity authorization |
+| Processes | Ring-3 discovery, VFS namespace, and ABI smoke modules launch from embedded EROFS in separate address spaces; exited processes are destroyed; ring-0 creation is kernel-only; legacy folder/file services remain transitional kernel processes | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `module/services/`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Complete service lifecycle/supervision; process/thread creation by processes and user identity authorization |
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-11; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy and optional sender identity; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `core/serialization.cpp`, `core/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
-| Services/VFS | Discovery runs as a ring-3 EROFS module; folder and file services remain transitional ring-0 bootstrap loops; current kernel owns VFS namespace and mount state pending migration; mount records now model unique instances and opaque parameters; requester capabilities and per-filesystem-type wire protocols are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Move VFS namespace and mount state into one ring-3 VFS process; use one process per filesystem type with mount parameters |
-| Storage | OOOS-defined EROFS version 1 reader is in core; kernel exposes a private boot-image read capability and still has a transitional in-kernel EROFS VFS driver; ring-3 smoke module verifies capability handoff and bounded raw reads | `core/erofs_image.cpp`, `kernel/erofs/`, `kernel/kernel.cpp`, `module/include/ooos/boot_image_protocol.h`, `module/examples/abi_smoke.cpp`, `docs/protocols/boot_image_capability.md` | Move EROFS filesystem service implementation into `module/` and give it the capability; retain kernel image access for executable loading |
-| Drivers/windowing | Not started | Ring-3 EROFS module smoke service registers, echoes one bounded request, and exits; no loaded drivers or window manager | General module service lifecycle and userspace window manager |
+| Services/VFS | Ring-3 VFS owns a folder tree and mount table and handles folder protocol v3; transitional kernel folder/file paths still serve existing boot smoke clients; cross-service filesystem mount and file-operation protocols are not implemented | `module/services/vfs.cpp`, `module/services/vfs_namespace.cpp`, `module/services/mount_table.cpp`, `kernel/folder_service.cpp`, `kernel/file_service.cpp`, `docs/protocols/vfs.md`, `tests/unit/protocol/` | Define the filesystem service boundary and route VFS operations to filesystem-type processes |
+| Storage | EROFS parser is in core; kernel keeps its loader reader and exposes a bounded private boot-image read capability; no block-device protocol or hardware driver exists | `core/erofs_image.cpp`, `kernel/erofs/`, `kernel/kernel.cpp`, `module/include/ooos/boot_image_protocol.h`, `docs/protocols/boot_image_capability.md`, `docs/protocols/erofs.md` | Move EROFS filesystem service into `module/`; define block protocol, RAM device, then QEMU `virtio-blk` |
+| Drivers/windowing | No hardware driver modules; ring-3 ABI, discovery, native messages, and service endpoints are available; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add block-device service protocol and QEMU `virtio-blk`; display/input are later Milestone 8 work |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 
 Comprehensive test coverage, led by integration tests of real kernel behavior,
@@ -397,9 +397,10 @@ other mounted filesystems. Application and library sources belong in
    yet. A transactional address-space target now allocates pages, copies
    segments, zero-fills BSS, and rolls back partial mapping. Boot reads, maps,
    and starts one ABI smoke image from EROFS as a short-lived ring-3 user
-   process. It exits through syscall 7. Services, modules, and drivers are
-   intended to run ring 3 and request hardware access through the kernel. The
-   current compiled-in bootstrap services remain transitional ring-0 loops.
+   process. It exits through syscall 7. Discovery and the VFS namespace
+   service now run at ring 3; legacy folder and file paths remain transitional
+   kernel services. Drivers request hardware through kernel-mediated
+   per-device capability handles.
    Ring-0 process creation remains kernel-only; user identity and permissions
    will later authorize elevated launches through the object model. Loaded
    modules register and unregister endpoints through the discovery protocol.
@@ -410,14 +411,17 @@ other mounted filesystems. Application and library sources belong in
    boot smoke test, and read-only VFS driver are implemented. Boot mounts EROFS
    at `/erofs` first through the file service; create and write return
    `kReadOnly`. The in-memory dictionary driver is kept only for host tests.
-   Loading modules remains open in step 1.
+   The EROFS filesystem service itself has not yet moved behind the ring-3
+   filesystem-service boundary.
 3. Define a block-device message protocol for geometry, bounded block reads
    and writes, flush, read-only/removable flags, timeouts, and errors. Build a
-   RAM-backed device module, then a QEMU driver module. Drivers expose blocks;
-   filesystem parsing remains in filesystem modules.
-4. Add separate controller modules: virtio-blk for QEMU, then ATA PIO or AHCI
-   for SATA HDD/SSD, NVMe over PCIe, and a floppy controller with geometry and
-   media-change behavior.
+   RAM-backed device module and test client. Drivers expose blocks; filesystem
+   parsing remains in filesystem modules.
+4. Implement a QEMU `virtio-blk` driver module using kernel-mediated
+   per-device capability handles. Then add SATA support through ATA PIO or
+   AHCI, NVMe over PCIe, and a floppy controller with geometry and media-change
+   behavior. Define the exact handle operations and transport with the first
+   hardware driver.
 5. Define an on-disk native dictionary format with superblock, allocation,
    object metadata, content fields, recovery rules, and versioning.
 6. Move native filesystem behavior into a filesystem module process and add
@@ -536,15 +540,18 @@ These are required before calling the corresponding subsystem complete:
 3. [done] Native message ABI version 1 blocking semantics are implemented.
    The kernel-only process launch contract for initial handles and the
    syscall-level malformed-buffer and stale-handle tests are implemented.
-4. [done] Folder, file, and discovery services start at boot as ring-0 kernel
-   service processes with the lifecycle framework, failure side effects, timer
-   clock, discovery client handoff, and user-side discovery/QEMU routing.
+4. [partial] Discovery and VFS namespace run at ring 3 from embedded EROFS;
+   legacy folder and file services remain kernel bootstrap processes. The
+   lifecycle framework, failure side effects, timer clock, discovery handoff,
+   and user-side discovery/QEMU routing are implemented.
 5. [done] Route one complete user file operation end-to-end through syscalls,
    service messages, discovery, a reply endpoint, and mount routing, and
    replace the mock VFS tables with the split VFS interfaces and POSIX path
    lookup. Chunked file I/O is implemented. Requester capability checks and
    per-driver namespaces remain open in 6B.
-6. Only then add persistence and compatibility drivers.
+6. Continue Milestone 7 in order: complete filesystem-service routing, move
+   EROFS filesystem access behind a ring-3 process, define the block protocol
+   and RAM device, then implement QEMU `virtio-blk`.
 
 This order closes the prototype's most serious correctness and isolation gaps
 before adding devices, windows, executable formats, or API compatibility.
