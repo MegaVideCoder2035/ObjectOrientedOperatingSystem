@@ -313,10 +313,11 @@ ring-3 VFS process. Folder protocol version 3 carries bounded opaque mount
 parameters. The filesystem service protocol is implemented under `module/`;
 the ring-3 EROFS process is launched with a private boot-image capability and
 serves mount, enumeration, lookup, and chunked reads. Its image staging area is
-bounded to 8 MiB. A QEMU client smoke exercises that service directly. The VFS
-does not yet route mount or file requests to filesystem services, so it has not
-yet copied EROFS entries into its global folder tree. Legacy kernel folder and
-file services and the old kernel EROFS adapter remain transitional. Requester
+bounded to 8 MiB. The VFS sends mount requests to the selected service and
+recursively copies enumerated directories into its global tree using a staged
+namespace update. File entries and object IDs remain in the filesystem service;
+VFS file lookup/read routing is unfinished. Legacy kernel folder and file
+services and the old kernel EROFS adapter remain transitional. Requester
 capability tokens and per-driver namespaces are open work; see
 `docs/protocols/vfs.md` and `docs/protocols/filesystem_service.md`.
 

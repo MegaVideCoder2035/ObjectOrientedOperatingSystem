@@ -65,9 +65,9 @@ namespace {
 constexpr uint32_t kVgaWidth = 80;
 constexpr uint32_t kVgaHeight = 25;
 constexpr uintptr_t kVgaMemory = 0xB8000;
-constexpr uint32_t kModuleSmokeImageCapacity = 64U * 1024U;
+constexpr uint32_t kModuleSmokeImageCapacity = 128U * 1024U;
 constexpr uint32_t kDiscoveryModuleImageCapacity = 64U * 1024U;
-constexpr uint32_t kVfsModuleImageCapacity = 64U * 1024U;
+constexpr uint32_t kVfsModuleImageCapacity = 128U * 1024U;
 constexpr uint32_t kErofsModuleImageCapacity = 128U * 1024U;
 
 uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};

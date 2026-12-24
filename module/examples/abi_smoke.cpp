@@ -381,6 +381,109 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       folder_reply.folder != 2) {
     Fail();
   }
+
+  ooos::FolderRequestMessage create_erofs_folder{};
+  create_erofs_folder.version = ooos::kFolderProtocolVersion;
+  create_erofs_folder.request_id = 0x56465305u;
+  create_erofs_folder.request = ooos::FolderRequest::kCreate;
+  create_erofs_folder.folder = 1;
+  create_erofs_folder.reply_endpoint = reply_endpoint;
+  create_erofs_folder.name_length = 5;
+  create_erofs_folder.name[0] = 'e'; create_erofs_folder.name[1] = 'r';
+  create_erofs_folder.name[2] = 'o'; create_erofs_folder.name[3] = 'f';
+  create_erofs_folder.name[4] = 's';
+  if (ooos::EncodeFolderRequest(create_erofs_folder, folder_request_wire,
+                                sizeof(folder_request_wire),
+                                &folder_request_length) !=
+          ooos::FolderProtocolStatus::kOk ||
+      Call(kSend, vfs_send, reinterpret_cast<uint64_t>(folder_request_wire),
+           folder_request_length) != 0) {
+    Fail();
+  }
+  folder_reply_length = 0;
+  if (Call(kReceive, reply_receive,
+           reinterpret_cast<uint64_t>(folder_reply_wire),
+           sizeof(folder_reply_wire),
+           reinterpret_cast<uint64_t>(&folder_reply_length)) != 0) {
+    Fail();
+  }
+  folder_reply = ooos::FolderReplyMessage{};
+  if (ooos::DecodeFolderReply(folder_reply_wire, folder_reply_length,
+                              &folder_reply) !=
+          ooos::FolderProtocolStatus::kOk ||
+      folder_reply.request_id != create_erofs_folder.request_id ||
+      folder_reply.status != ooos::ServiceStatus::kOk ||
+      folder_reply.folder != 3) {
+    Fail();
+  }
+
+  ooos::FolderRequestMessage mount_erofs{};
+  mount_erofs.version = ooos::kFolderProtocolVersion;
+  mount_erofs.request_id = 0x56465303u;
+  mount_erofs.request = ooos::FolderRequest::kMount;
+  mount_erofs.folder = 3;
+  mount_erofs.service = erofs_endpoint;
+  mount_erofs.reply_endpoint = reply_endpoint;
+  if (ooos::EncodeFolderRequest(mount_erofs, folder_request_wire,
+                                sizeof(folder_request_wire),
+                                &folder_request_length) !=
+          ooos::FolderProtocolStatus::kOk ||
+      Call(kSend, vfs_send, reinterpret_cast<uint64_t>(folder_request_wire),
+           folder_request_length) != 0) {
+    Fail();
+  }
+  folder_reply_length = 0;
+  if (Call(kReceive, reply_receive,
+           reinterpret_cast<uint64_t>(folder_reply_wire),
+           sizeof(folder_reply_wire),
+           reinterpret_cast<uint64_t>(&folder_reply_length)) != 0) {
+    Fail();
+  }
+  folder_reply = ooos::FolderReplyMessage{};
+  if (ooos::DecodeFolderReply(folder_reply_wire, folder_reply_length,
+                              &folder_reply) !=
+          ooos::FolderProtocolStatus::kOk ||
+      folder_reply.request_id != mount_erofs.request_id ||
+      folder_reply.status != ooos::ServiceStatus::kOk ||
+      folder_reply.folder != mount_erofs.folder ||
+      folder_reply.service != erofs_endpoint) {
+    Fail();
+  }
+
+  ooos::FolderRequestMessage lookup_erofs_path{};
+  lookup_erofs_path.version = ooos::kFolderProtocolVersion;
+  lookup_erofs_path.request_id = 0x56465304u;
+  lookup_erofs_path.request = ooos::FolderRequest::kLookupPath;
+  lookup_erofs_path.folder = 1;
+  lookup_erofs_path.reply_endpoint = reply_endpoint;
+  constexpr char kErofsEtcPath[] = "/erofs/etc";
+  lookup_erofs_path.name_length = sizeof(kErofsEtcPath) - 1;
+  for (uint32_t index = 0; index < lookup_erofs_path.name_length; ++index)
+    lookup_erofs_path.name[index] = kErofsEtcPath[index];
+  if (ooos::EncodeFolderRequest(lookup_erofs_path, folder_request_wire,
+                                sizeof(folder_request_wire),
+                                &folder_request_length) !=
+          ooos::FolderProtocolStatus::kOk ||
+      Call(kSend, vfs_send, reinterpret_cast<uint64_t>(folder_request_wire),
+           folder_request_length) != 0) {
+    Fail();
+  }
+  folder_reply_length = 0;
+  if (Call(kReceive, reply_receive,
+           reinterpret_cast<uint64_t>(folder_reply_wire),
+           sizeof(folder_reply_wire),
+           reinterpret_cast<uint64_t>(&folder_reply_length)) != 0) {
+    Fail();
+  }
+  folder_reply = ooos::FolderReplyMessage{};
+  if (ooos::DecodeFolderReply(folder_reply_wire, folder_reply_length,
+                              &folder_reply) !=
+          ooos::FolderProtocolStatus::kOk ||
+      folder_reply.request_id != lookup_erofs_path.request_id ||
+      folder_reply.status != ooos::ServiceStatus::kOk ||
+      folder_reply.folder != 5 || folder_reply.service != erofs_endpoint) {
+    Fail();
+  }
   (void)Call(kClose, vfs_send);
 
   uint8_t echo_request[64]{};

@@ -325,3 +325,16 @@ full are still open boundaries.
   continues receiving. The QEMU smoke sends a malformed request, then verifies
   that a valid mount rejection and folder create still complete.
 - `make test` and `make check` pass with both regressions covered.
+
+## Filesystem protocol integration review (2026-12-25)
+
+- Finding 27: the VFS mount handler inserted enumerated directories directly
+  into its live global folder tree. If the filesystem process returned an
+  error or the tree hit a capacity/name conflict partway through enumeration,
+  VFS removed the mount record but left a partial directory subtree visible.
+  VFS now copies its fixed-capacity folder tree to a staging tree, enumerates
+  there, and commits the copy only after the full recursive pass succeeds.
+  The failure path unmounts the filesystem instance and leaves the live tree
+  unchanged.
+- The QEMU smoke now mounts EROFS through VFS and resolves `/erofs/etc` from
+  the VFS-owned tree. `make test` and `make check` pass.

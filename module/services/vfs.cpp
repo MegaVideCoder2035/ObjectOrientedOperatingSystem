@@ -1,6 +1,7 @@
 #include <stdint.h>
 
 #include "ooos/discovery_protocol.h"
+#include "ooos/filesystem_protocol.h"
 #include "ooos/folder_protocol.h"
 #include "ooos/mount_table.h"
 #include "ooos/vfs_namespace.h"
@@ -42,6 +43,7 @@ uint32_t Read32(const uint8_t* bytes) {
 
 struct VfsState {
   ooos::FolderTree folders;
+  ooos::FolderTree staged_folders;
   ooos::MountTable mounts;
 };
 
@@ -140,6 +142,14 @@ void FillRoute(ooos::FolderId folder, ooos::FolderReplyMessage* reply) {
   }
 }
 
+bool FilesystemCall(ooos::ServiceId service_endpoint,
+                    const ooos::module::FilesystemRequest& request,
+                    ooos::module::FilesystemReply* reply);
+bool PopulateDirectory(ooos::ServiceId service, uint32_t mount_instance,
+                       ooos::FolderTree* folders, ooos::FolderId folder,
+                       const char* path,
+                       uint32_t path_length, uint32_t depth);
+
 bool HandleRequest(const uint8_t* input, uint32_t input_length,
                    uint8_t* output, uint32_t output_capacity,
                    uint32_t* output_length, ooos::ObjectId sender) {
@@ -175,12 +185,46 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
       if (reply.status == ooos::ServiceStatus::kOk) FillRoute(reply.folder, &reply);
       break;
     case ooos::FolderRequest::kMount:
-      reply.status = g_vfs.folders.IsValid(request.folder)
-                         ? g_vfs.mounts.Mount(
-                               request.folder, request.service,
-                               request.parameters, request.parameter_length,
-                               nullptr)
-                         : ooos::ServiceStatus::kInvalidMount;
+      if (!g_vfs.folders.IsValid(request.folder)) {
+        reply.status = ooos::ServiceStatus::kInvalidMount;
+        break;
+      }
+      {
+        uint32_t instance = 0;
+        reply.status = g_vfs.mounts.Mount(
+            request.folder, request.service, request.parameters,
+            request.parameter_length, &instance);
+        if (reply.status != ooos::ServiceStatus::kOk) break;
+        ooos::module::FilesystemRequest mount{};
+        mount.request_id = request.request_id;
+        mount.operation = ooos::module::FilesystemOperation::kMount;
+        mount.mount_instance = instance;
+        mount.parameter_length = request.parameter_length;
+        for (uint32_t index = 0; index < request.parameter_length; ++index)
+          mount.parameters[index] = request.parameters[index];
+        ooos::module::FilesystemReply mount_reply{};
+        bool mounted = FilesystemCall(request.service, mount, &mount_reply) &&
+                       mount_reply.status ==
+                           ooos::module::FilesystemStatus::kOk;
+        if (mounted) {
+          g_vfs.staged_folders = g_vfs.folders;
+          mounted = PopulateDirectory(request.service, instance,
+                                      &g_vfs.staged_folders, request.folder,
+                                      "", 0, 0);
+        }
+        if (!mounted) {
+          ooos::module::FilesystemRequest unmount{};
+          unmount.request_id = request.request_id + 1;
+          unmount.operation = ooos::module::FilesystemOperation::kUnmount;
+          unmount.mount_instance = instance;
+          ooos::module::FilesystemReply ignored{};
+          (void)FilesystemCall(request.service, unmount, &ignored);
+          (void)g_vfs.mounts.Unmount(request.folder);
+          reply.status = ooos::ServiceStatus::kInvalidMount;
+          break;
+        }
+        g_vfs.folders = g_vfs.staged_folders;
+      }
       reply.folder = request.folder;
       if (reply.status == ooos::ServiceStatus::kOk) FillRoute(reply.folder, &reply);
       break;
@@ -199,6 +243,93 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
                *output_length);
   (void)Call(kClose, reply_send);
   return encoded;
+}
+
+bool FilesystemCall(ooos::ServiceId service_endpoint,
+                    const ooos::module::FilesystemRequest& request,
+                    ooos::module::FilesystemReply* reply) {
+  if (service_endpoint == 0 || reply == nullptr) return false;
+  uint32_t service_send = kInvalidHandle;
+  uint32_t reply_receive = 0;
+  uint32_t reply_endpoint = 0;
+  if (Call(kOpenSendHandle, service_endpoint,
+           reinterpret_cast<uint64_t>(&service_send)) != 0 ||
+      Call(kCreateEndpoint, 1, reinterpret_cast<uint64_t>(&reply_receive),
+           reinterpret_cast<uint64_t>(&reply_endpoint)) != 0) {
+    if (service_send != kInvalidHandle) (void)Call(kClose, service_send);
+    return false;
+  }
+
+  ooos::module::FilesystemRequest outgoing = request;
+  outgoing.version = ooos::module::kFilesystemProtocolVersion;
+  outgoing.reply_endpoint = reply_endpoint;
+  uint8_t wire[ooos::module::kFilesystemMaximumMessageBytes]{};
+  uint32_t wire_length = 0;
+  const bool encoded = ooos::module::EncodeFilesystemRequest(
+                           outgoing, wire, sizeof(wire), &wire_length) ==
+                       ooos::module::FilesystemProtocolStatus::kOk;
+  uint8_t response[ooos::module::kFilesystemReplyHeaderBytes +
+                   ooos::module::kFilesystemMaximumName +
+                   ooos::module::kFilesystemMaximumDataBytes]{};
+  uint32_t response_length = 0;
+  const bool received = encoded &&
+      Call(kSend, service_send, reinterpret_cast<uint64_t>(wire), wire_length) == 0 &&
+      Call(kReceive, reply_receive, reinterpret_cast<uint64_t>(response),
+           sizeof(response), reinterpret_cast<uint64_t>(&response_length)) == 0;
+  const bool decoded = received &&
+      ooos::module::DecodeFilesystemReply(response, response_length, reply) ==
+          ooos::module::FilesystemProtocolStatus::kOk &&
+      reply->request_id == outgoing.request_id;
+  (void)Call(kClose, service_send);
+  (void)Call(kClose, reply_receive);
+  return decoded;
+}
+
+bool PopulateDirectory(ooos::ServiceId service, uint32_t mount_instance,
+                       ooos::FolderTree* folders, ooos::FolderId folder,
+                       const char* path,
+                       uint32_t path_length, uint32_t depth) {
+  if (folders == nullptr || depth > ooos::kMaximumFolderPath) return false;
+  uint32_t cursor = 0;
+  for (uint32_t attempt = 0; attempt < 256; ++attempt) {
+    ooos::module::FilesystemRequest request{};
+    request.request_id = 0x56465320u + attempt;
+    request.operation = ooos::module::FilesystemOperation::kEnumerate;
+    request.mount_instance = mount_instance;
+    request.offset = cursor;
+    request.path_length = path_length;
+    for (uint32_t index = 0; index < path_length; ++index)
+      request.path[index] = path[index];
+    ooos::module::FilesystemReply reply{};
+    if (!FilesystemCall(service, request, &reply)) return false;
+    if (reply.status == ooos::module::FilesystemStatus::kEnd) return true;
+    if (reply.status != ooos::module::FilesystemStatus::kOk ||
+        reply.cursor <= cursor || reply.name_length == 0) {
+      return false;
+    }
+    cursor = reply.cursor;
+    if (reply.entry_type != ooos::module::FilesystemEntryType::kDirectory)
+      continue;
+    ooos::FolderId child = 0;
+    if (folders->Create(folder, reply.name, &child) !=
+        ooos::ServiceStatus::kOk) {
+      return false;
+    }
+    const uint32_t child_path_length =
+        path_length + (path_length == 0 ? 0 : 1) + reply.name_length;
+    if (child_path_length > ooos::kMaximumFolderPath) return false;
+    char child_path[ooos::kMaximumFolderPath + 1]{};
+    uint32_t next = 0;
+    for (; next < path_length; ++next) child_path[next] = path[next];
+    if (next != 0) child_path[next++] = '/';
+    for (uint32_t index = 0; index < reply.name_length; ++index)
+      child_path[next++] = reply.name[index];
+    if (!PopulateDirectory(service, mount_instance, folders, child, child_path,
+                           child_path_length, depth + 1)) {
+      return false;
+    }
+  }
+  return false;
 }
 
 bool RegisterVfs(uint32_t discovery_endpoint, uint32_t service_endpoint) {

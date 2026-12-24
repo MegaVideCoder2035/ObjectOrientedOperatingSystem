@@ -85,3 +85,8 @@ This file tracks concrete readability and maintenance work. It complements
   mount, directory enumeration, lookup, and content read; VFS routing remains
   separate work. The service keeps fixed storage and bounded messages, with no
   heap dependency.
+- 2026-12-25: VFS filesystem calls use the shared bounded codec and verify
+  request IDs and enumeration cursor progress. Directory enumeration is
+  applied to a fixed-size copy of the global folder tree and committed only
+  after the complete recursive mount succeeds, keeping protocol failures from
+  exposing partially populated namespace state.

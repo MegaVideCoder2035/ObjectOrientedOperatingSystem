@@ -130,10 +130,11 @@ flush succeeds because there is no dirty state. The QEMU ABI smoke client
 discovers the EROFS service, mounts an instance, enumerates the `boot`
 directory, looks up `etc/boot.conf`, and reads its contents.
 
-The ring-3 VFS still does not call this protocol: its mount and file messages
-remain a separate namespace path, while legacy kernel folder/file services
-serve existing smoke clients. The next integration connects VFS mount requests
-to filesystem processes and copies enumerated entries into the VFS-owned global
-folder tree. The EROFS process currently loads the embedded image through the
+The ring-3 VFS now calls `kMount` and `kEnumerate` when a folder mount request
+selects a filesystem endpoint. It recursively copies directory entries into a
+staged copy of its global folder tree and commits the copy after successful
+enumeration. File entries and object IDs remain in the filesystem service.
+VFS file lookup/read routing and the legacy kernel folder/file paths remain
+unfinished. The EROFS process currently loads the embedded image through the
 private boot-image capability; other storage devices and block I/O are not
 implemented.
