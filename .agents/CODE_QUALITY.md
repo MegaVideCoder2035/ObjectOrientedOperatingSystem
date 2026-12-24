@@ -27,6 +27,11 @@ This file tracks concrete readability and maintenance work. It complements
 - The ABI smoke module now runs at ring 3 and exits through syscall 7. The
   current bootstrap services still use transitional ring-0 loops; the
   architecture docs identify moving them to ring 3 as remaining work.
+- Generic serialization, wire helpers, object policy, and EROFS image parsing
+  now live in `core/` and build without kernel dependencies. The boot-image
+  endpoint protocol is bounded and host-tested; its kernel adapter remains in
+  the large `kernel/kernel.cpp` boot integration file until the service path is
+  split into a module and a small kernel capability adapter.
 
 ## Completed quality increments
 
@@ -48,3 +53,8 @@ This file tracks concrete readability and maintenance work. It complements
   header and added host tests for request/reply round trips and bounds.
 - 2026-12-24: added a fixed-capacity discovery registry helper under the
   module public headers, with host coverage for ownership and exit cleanup.
+
+- 2026-12-25: moved shared serialization and object policy, then EROFS parsing,
+  into `core/`; added a bounded private boot-image endpoint and ring-3 smoke
+  coverage. Review found one protocol encoder/decoder status mismatch, tracked
+  as Finding 22 in `.agents/BUGS.md` for the immediate fix increment.

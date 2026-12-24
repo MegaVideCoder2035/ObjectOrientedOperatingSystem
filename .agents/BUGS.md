@@ -277,3 +277,15 @@ mounts, read-only create/write, and the test-only dictionary driver.
 `make test` and `make check` pass with the ring-3 discovery path and cleanup
 check. Service-process supervision and retry when endpoint event queues remain
 full are still open boundaries.
+
+## Kernel boot-image read capability review (2026-12-25)
+
+- Finding 22: `EncodeBootImageReadReply` accepted arbitrary enum values even
+  though the decoder accepts only status zero. A caller could therefore encode
+  a reply that this protocol's own decoder rejects. The kernel currently emits
+  only `kOk`; the encoder should reject every unsupported status and the host
+  protocol test should cover it. This finding is pending the next bug-fix
+  increment.
+- No other new correctness issues found in capability ownership, bounded
+  offset handling, endpoint reply-owner validation, startup handle delivery,
+  or the ring-3 read smoke. `make test` and `make check` passed.
