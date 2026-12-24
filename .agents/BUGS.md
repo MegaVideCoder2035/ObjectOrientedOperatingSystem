@@ -197,4 +197,5 @@ mounts, read-only create/write, and the test-only dictionary driver.
   ran for values greater than one. Segment validation also reported invalid
   sizes and unsupported permissions as address-range failures. Fixed by
   rejecting zero alignment, separating validation categories, and testing the
-  malformed-alignment and W^X results.
+  malformed-alignment and writable-executable flag results. Hardware NX
+  enforcement remains a separately documented long-term goal.

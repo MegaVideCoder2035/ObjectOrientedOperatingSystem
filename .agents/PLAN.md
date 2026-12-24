@@ -18,7 +18,7 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 |---|---|---|---|
 | Boot/build | Prototype complete; shared `core/` runtime and allocator compiled into the kernel | `kernel/boot.S`, `kernel/Makefile`, `core/`, QEMU check | Validate more boot failure modes |
 | CPU/interrupts | Basic setup only | `kernel/cpu.cpp`, `kernel/timer.cpp` | Real exception and IRQ dispatch |
-| Memory | Physical allocator/mapping with page ownership metadata, safe freeing, address-space teardown; shared core allocator with bitset chunks and small-portion ledger wired to a fixed kernel arena | `kernel/memory.cpp`, `kernel/kernel.cpp`, `core/allocator.cpp`, `kernel/kernel_allocator.cpp` | Multiboot memory-map parsing, dynamic arena backing, fault teardown, broader mapping tests |
+| Memory | Physical allocator/mapping with page ownership metadata, safe freeing, address-space teardown; shared core allocator with bitset chunks and small-portion ledger wired to a fixed kernel arena | `kernel/memory.cpp`, `kernel/kernel.cpp`, `core/allocator.cpp`, `kernel/kernel_allocator.cpp` | Multiboot memory-map parsing, dynamic arena backing, fault teardown, broader mapping tests; long-term EFER.NXE and per-page execute permissions |
 | Processes | Manual user-mode demonstration; exited processes can be destroyed with address-space cleanup; saved user context holds all general registers and iretq fields; scheduler wakeup and state transition validation work with host boundary tests; kernel-only launch contract writes startup info version 2 with initial handles and discovery endpoint ID; ring-0 kernel service processes run with own address spaces and kernel-compiled loops | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `tests/unit/kernel/` | General process images, parent-exit policy, and broader scheduling validation |
 | Objects | Policy helpers and process-scoped handle tables with rights have host tests | `kernel/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-9; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
@@ -156,6 +156,9 @@ allocator also assumes one contiguous region below 1 GiB.
 3. [done] Validate address-space roots and canonical virtual addresses in every mapping API.
 4. Add tests for supervisor-page access, unmapped ranges, cross-page ranges,
    overflow, duplicate mappings, and teardown.
+5. Long-term: detect and enable EFER.NXE, add page-level execute permission,
+   and enforce ELF `PT_LOAD` execute flags. The module loader currently rejects
+   writable-executable segments, but page tables do not enforce NX.
 
 ### Completion condition
 
@@ -710,10 +713,12 @@ increment for the ELF module ABI and loader boundary.
 
 `docs/protocols/module_abi.md` defines static little-endian x86-64 ELF64
 `ET_EXEC` modules, a 4 MiB image limit, a 16-program-header limit, a bounded
-module address window, non-overlapping readable load segments, W^X validation,
-and an executable entry point. The module entry receives startup-info version
-2 in `RDI` and returns a 64-bit exit value. Modules use syscalls and do not
-link against kernel symbols.
+module address window, non-overlapping readable load segments, rejection of
+segments requesting both write and execute access, and an executable entry
+point. The current page tables do not enforce NX; EFER.NXE and per-page execute
+permissions remain a long-term memory-protection goal. The module entry
+receives startup-info version 2 in `RDI` and returns a 64-bit exit value.
+Modules use syscalls and do not link against kernel symbols.
 
 `kernel/elf_loader.cpp` validates the full image before target mutation, then
 passes each load segment through a begin/load/commit callback transaction. It

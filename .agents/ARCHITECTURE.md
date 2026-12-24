@@ -302,9 +302,10 @@ the loader later), and is loaded from EROFS when essential or another
 filesystem when optional. `userspace/` contains user-level applications and
 libraries. The initial loader validates bounded `PT_LOAD` segments and hands
 them to a transactional address-space target. It rejects dynamic linking,
-relocations, overlapping segments, and writable executable segments. The
-version 1 entry receives startup-info version 2 in `RDI` and returns a u64 exit
-value.
+relocations, overlapping segments, and segments requesting both write and
+execute access. Page tables do not yet enforce NX; EFER.NXE and per-page
+execute permissions are a long-term memory-protection goal. The version 1
+entry receives startup-info version 2 in `RDI` and returns a u64 exit value.
 
 Loaded modules call kernel services only through syscalls. They do not link
 against kernel symbols and do not receive a kernel function pointer table.

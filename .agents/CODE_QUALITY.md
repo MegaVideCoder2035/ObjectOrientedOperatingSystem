@@ -10,6 +10,9 @@ This file tracks concrete readability and maintenance work. It complements
   and target failures distinctly.
 - Loader and protocol inputs remain explicitly bounded. Kernel code stays
   freestanding and does not rely on exceptions, RTTI, or hidden allocation.
+- ELF writable-executable segments are rejected, but page tables do not yet
+  enforce NX. EFER.NXE and per-page execute permissions are a long-term goal;
+  this limitation is documented in `docs/protocols/module_abi.md`.
 - `kernel/kernel.cpp` is still large and mixes boot wiring, hardware adapters,
   process switching, and smoke programs. Splitting it should follow subsystem
   boundaries and preserve the existing testable interfaces.

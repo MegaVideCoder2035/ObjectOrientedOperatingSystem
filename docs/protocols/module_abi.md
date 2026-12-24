@@ -18,6 +18,11 @@ Segments cannot overlap. Alignment must be
 one or a power of two and the file and virtual addresses must be congruent.
 The entry point must lie in an executable load segment.
 
+The loader rejects ELF segments that request both write and execute access.
+The current page-table implementation has no NX support, so this check does
+not make mapped pages non-executable. Enabling EFER.NXE and enforcing ELF
+execute permissions in page tables is a long-term memory-protection goal.
+
 ## Loader results
 
 `LoadElf64Module` returns `kMalformed` for invalid tables, segment sizes,
