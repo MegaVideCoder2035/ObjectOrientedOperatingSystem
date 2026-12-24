@@ -16,7 +16,7 @@ LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/module/module.ld
 
 all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/erofs.elf \
-	$(BUILD)/filesystem_protocol.o
+	$(BUILD)/filesystem_protocol.o $(BUILD)/vfs_file_protocol.o
 
 $(BUILD):
 	mkdir -p $@
@@ -73,6 +73,12 @@ $(BUILD)/mount_table.o: $(ROOT)/module/services/mount_table.cpp \
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/filesystem_protocol.o: $(ROOT)/module/protocols/filesystem_protocol.cpp \
+	$(ROOT)/module/include/ooos/filesystem_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vfs_file_protocol.o: $(ROOT)/module/protocols/vfs_file_protocol.cpp \
+	$(ROOT)/module/include/ooos/vfs_file_protocol.h \
 	$(ROOT)/module/include/ooos/filesystem_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
