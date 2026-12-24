@@ -96,6 +96,7 @@ inline bool EncodeBootImageReadReply(uint32_t request_id,
                                      uint32_t* output_length) {
   if (output == nullptr || output_length == nullptr ||
       (bytes == nullptr && length != 0) ||
+      status != BootImageStatus::kOk ||
       length > kBootImageMaximumReadBytes ||
       capacity < kBootImageReplyHeaderBytes + length) {
     return false;

@@ -282,10 +282,8 @@ full are still open boundaries.
 
 - Finding 22: `EncodeBootImageReadReply` accepted arbitrary enum values even
   though the decoder accepts only status zero. A caller could therefore encode
-  a reply that this protocol's own decoder rejects. The kernel currently emits
-  only `kOk`; the encoder should reject every unsupported status and the host
-  protocol test should cover it. This finding is pending the next bug-fix
-  increment.
+  a reply that this protocol's own decoder rejects. The encoder now rejects every unsupported status, and a host protocol test
+  covers the rejection.
 - No other new correctness issues found in capability ownership, bounded
   offset handling, endpoint reply-owner validation, startup handle delivery,
   or the ring-3 read smoke. `make test` and `make check` passed.

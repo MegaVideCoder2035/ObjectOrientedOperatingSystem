@@ -56,5 +56,6 @@ This file tracks concrete readability and maintenance work. It complements
 
 - 2026-12-25: moved shared serialization and object policy, then EROFS parsing,
   into `core/`; added a bounded private boot-image endpoint and ring-3 smoke
-  coverage. Review found one protocol encoder/decoder status mismatch, tracked
-  as Finding 22 in `.agents/BUGS.md` for the immediate fix increment.
+  coverage. The review found one protocol encoder/decoder status mismatch; Finding 22
+  records the issue and its fix. The encoder now rejects unsupported status
+  values and the host test verifies it.

@@ -46,6 +46,15 @@ int RejectsMalformedRequestsAndReplies() {
   return 0;
 }
 
+int RejectsUnsupportedReplyStatus() {
+  uint8_t wire[ooos::module::kBootImageReplyHeaderBytes]{};
+  uint32_t length = 0;
+  OOOS_CHECK(!ooos::module::EncodeBootImageReadReply(
+      1, static_cast<ooos::module::BootImageStatus>(1), 8, nullptr, 0, wire,
+      sizeof(wire), &length));
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -54,6 +63,8 @@ int main() {
       {"boot_image_protocol.reply_round_trip", ReplyRoundTrip},
       {"boot_image_protocol.malformed_validation",
        RejectsMalformedRequestsAndReplies},
+      {"boot_image_protocol.unsupported_reply_status",
+       RejectsUnsupportedReplyStatus},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }
