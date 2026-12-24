@@ -2550,7 +2550,7 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
         reinterpret_cast<uint8_t*>(send_page)[64 + index] = module_lookup[index];
       for (uint32_t index = 0; index < sizeof(echo_request); ++index)
         reinterpret_cast<uint8_t*>(send_page)[128 + index] = echo_request[index];
-      const uint8_t folder_request[29] = {
+      const uint8_t folder_request[30] = {
           kFolderProtocolVersion,
           static_cast<uint8_t>(kFolderRequestId),
           static_cast<uint8_t>(kFolderRequestId >> 8),
@@ -2560,7 +2560,7 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
           1, 0, 0, 0,  // root folder ID
           0, 0, 0, 0,  // service ID
           0, 0, 0, 0,  // reply endpoint ID (patched at runtime)
-          10, '/', 'e', 'r', 'o', 'f', 's', '/', 'e', 't', 'c'};
+          10, 0, '/', 'e', 'r', 'o', 'f', 's', '/', 'e', 't', 'c'};
       for (uint32_t index = 0; index < sizeof(folder_request); ++index)
         reinterpret_cast<uint8_t*>(folder_request_page)[index] =
             folder_request[index];
