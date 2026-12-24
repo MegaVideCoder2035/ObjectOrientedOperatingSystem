@@ -854,3 +854,10 @@ exits, exercising automatic discovery and endpoint cleanup.
 The wire format and 56-byte request payload limit are in
 `docs/protocols/module_abi.md`. `make check` asserts
 `OOOS: ring-3 module echo passed` after the user client validates the reply.
+
+## Completed quality increment: test the module echo wire codec
+
+The ring-3 echo module now uses shared header-only helpers to decode requests
+and encode replies. Host protocol tests cover valid round trips, malformed
+lengths, invalid reply endpoints, null arguments, and capacity limits. Run
+`make test` for those checks and `make check` for the end-to-end QEMU echo.

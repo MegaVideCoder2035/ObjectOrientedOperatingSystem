@@ -44,3 +44,5 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-24: the EROFS module smoke now handles one bounded request through
   the normal ring-3 receive/send syscalls, and the user smoke checks the exact
   echoed response before the service exits.
+- 2026-12-24: extracted the module echo wire codec into a shared freestanding
+  header and added host tests for request/reply round trips and bounds.

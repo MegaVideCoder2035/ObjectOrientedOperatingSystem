@@ -2,7 +2,8 @@ ROOT := $(abspath ..)
 BUILD := $(ROOT)/build/tests
 HOST_CXX ?= clang++
 HOST_CXXFLAGS ?= -std=c++20 -Wall -Wextra -Werror -O2 -fno-builtin \
-	-I$(ROOT)/core/include -I$(ROOT)/kernel/include -I$(ROOT)/tests/unit
+	-I$(ROOT)/core/include -I$(ROOT)/kernel/include -I$(ROOT)/module/include \
+	-I$(ROOT)/tests/unit
 
 SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/serialization.o $(BUILD)/folder_protocol.o \

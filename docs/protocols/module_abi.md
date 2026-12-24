@@ -72,4 +72,6 @@ The `module-smoke` service handles one request and then exits. The request is
 reply is `u32 payload_length` followed by the same bytes. Both lengths are
 little-endian. The message limit is 64 bytes, so the request payload is at most
 56 bytes and the reply payload is at most 60 bytes. The kernel smoke client
-sends `hello` and checks the returned bytes before exiting.
+sends `hello` and checks the returned bytes before exiting. Shared header-only
+codec helpers encode and validate these messages; host tests cover malformed
+lengths, invalid reply endpoints, and output capacity bounds.
