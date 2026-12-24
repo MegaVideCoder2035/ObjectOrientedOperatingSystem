@@ -41,3 +41,6 @@ This file tracks concrete readability and maintenance work. It complements
   endpoint visibility checks.
 - 2026-12-24: process exit now removes every registry entry owned by that
   process and marks corresponding mounts unavailable before endpoint teardown.
+- 2026-12-24: the EROFS module smoke now handles one bounded request through
+  the normal ring-3 receive/send syscalls, and the user smoke checks the exact
+  echoed response before the service exits.

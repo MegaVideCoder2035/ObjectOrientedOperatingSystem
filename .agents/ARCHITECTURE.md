@@ -17,8 +17,8 @@ service objects, a bounded reader for the OOOS EROFS boot image format, and a
 host EROFS image builder. The kernel embeds a generated boot EROFS image and
 mounts it at `/erofs`. A bounded ELF64 module image loader and initial module
 entry ABI are implemented, and boot starts one short-lived ring-3 ABI smoke
-module as a user-privilege process. It registers and unregisters a public
-endpoint through discovery, then exits through syscall 7. General module
+module as a user-privilege process. It registers a public endpoint through
+discovery, echoes one request, and exits through syscall 7. General module
 service process lifecycle is not yet wired into boot.
 
 ## Architectural boundaries

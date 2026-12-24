@@ -42,6 +42,7 @@ ServiceProcessManager g_boot_lifecycle;
 BootServiceManager g_boot_services;
 ModuleMemoryTarget g_module_memory_target;
 ProcessId g_module_smoke_process = 0;
+ProcessId g_module_echo_client = 0;
 
 bool UserRangeMapped(ProcessId process_id, uint64_t address, uint64_t length);
 bool UserRangeWritable(ProcessId process_id, uint64_t address,
@@ -1687,7 +1688,9 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   constexpr uint64_t kScratchFileHandle = kScratch + 20;
   constexpr uint64_t kScratchFolderId = kScratch + 24;
   constexpr uint64_t kScratchFileId = kScratch + 28;
+  constexpr uint64_t kScratchModuleHandle = kScratch + 32;
   constexpr uint32_t kDiscoveryRequestId = 0x11223344u;
+  constexpr uint32_t kModuleDiscoveryRequestId = 0x22334455u;
   constexpr uint32_t kFolderRequestId = 0x55667788u;
   constexpr uint32_t kFileCreateRequestId = 0x10101010u;
   constexpr uint32_t kFileWriteRequestId = 0x20202020u;
@@ -1733,6 +1736,7 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
                          &third_user) != ProcessStatus::kOk) {
     Panic("user process creation failed");
   }
+  g_module_echo_client = third_user;
 
   Handle receive_handle = kInvalidHandle;
   EndpointId endpoint = 0;
@@ -2154,6 +2158,71 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   third.ExpectRax(static_cast<uint32_t>('s'));
   third.LoadByteEaxFromRsiDisp(28);
   third.ExpectRax(static_cast<uint32_t>('\n'));
+  // Discover the ring-3 smoke service.
+  third.MovRsi(kScratchReplyEndpoint);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kSendBuffer + 64);
+  third.StoreEaxToRdiDisp(6);
+  third.MovRsi(kScratchDiscoveryHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kSendBuffer + 64);
+  third.MovEdx(23);
+  third.MovEax(2);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kScratchReplyHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kReceiveBuffer);
+  third.MovEdx(64);
+  third.MovR10(kScratchReceiveLength);
+  third.MovEax(3);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kReceiveBuffer);
+  third.LoadByteEaxFromRsi();
+  third.ExpectRax(kDiscoveryProtocolVersion);
+  third.LoadEaxFromRsiDisp(1);
+  third.ExpectRax(kModuleDiscoveryRequestId);
+  third.LoadByteEaxFromRsiDisp(5);
+  third.ExpectRax(static_cast<uint32_t>(ServiceStatus::kOk));
+  third.MovRsi(kReceiveBuffer + 6);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kScratchModuleHandle);
+  third.MovEax(9);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  // Send a five-byte echo request and check the length-prefixed reply.
+  third.MovRsi(kScratchReplyEndpoint);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kSendBuffer + 128);
+  third.StoreEaxToRdiDisp(0);
+  third.MovRsi(kScratchModuleHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kSendBuffer + 128);
+  third.MovEdx(13);
+  third.MovEax(2);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kScratchReplyHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kReceiveBuffer);
+  third.MovEdx(64);
+  third.MovR10(kScratchReceiveLength);
+  third.MovEax(3);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kScratchReceiveLength);
+  third.LoadEaxFromRsi();
+  third.ExpectRax(9);
+  third.MovRsi(kReceiveBuffer);
+  third.LoadEaxFromRsi();
+  third.ExpectRax(5);
+  third.LoadByteEaxFromRsiDisp(4);
+  third.ExpectRax(static_cast<uint32_t>('h'));
+  third.LoadByteEaxFromRsiDisp(5);
+  third.ExpectRax(static_cast<uint32_t>('e'));
+  third.LoadByteEaxFromRsiDisp(8);
+  third.ExpectRax(static_cast<uint32_t>('o'));
   third.MovEax(7);  // Exit only after every file check passes.
   third.Int80();
   third.LoopForever();
@@ -2203,6 +2272,22 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
           6, 'f', 'o', 'l', 'd', 'e', 'r'};
       for (uint32_t index = 0; index < sizeof(discovery_request); ++index)
         reinterpret_cast<uint8_t*>(send_page)[index] = discovery_request[index];
+      const uint8_t module_lookup[23] = {
+          kDiscoveryProtocolVersion,
+          static_cast<uint8_t>(kModuleDiscoveryRequestId),
+          static_cast<uint8_t>(kModuleDiscoveryRequestId >> 8),
+          static_cast<uint8_t>(kModuleDiscoveryRequestId >> 16),
+          static_cast<uint8_t>(kModuleDiscoveryRequestId >> 24),
+          static_cast<uint8_t>(DiscoveryRequest::kLookup),
+          0, 0, 0, 0,  // reply endpoint (patched at runtime)
+          12, 'm', 'o', 'd', 'u', 'l', 'e', '-', 's', 'm', 'o', 'k', 'e'};
+      const uint8_t echo_request[13] = {
+          0, 0, 0, 0,  // reply endpoint (patched at runtime)
+          5, 0, 0, 0,  'h', 'e', 'l', 'l', 'o'};
+      for (uint32_t index = 0; index < sizeof(module_lookup); ++index)
+        reinterpret_cast<uint8_t*>(send_page)[64 + index] = module_lookup[index];
+      for (uint32_t index = 0; index < sizeof(echo_request); ++index)
+        reinterpret_cast<uint8_t*>(send_page)[128 + index] = echo_request[index];
       const uint8_t folder_request[29] = {
           kFolderProtocolVersion,
           static_cast<uint8_t>(kFolderRequestId),
@@ -2485,6 +2570,10 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
       WriteSerialLine("OOOS: module ABI smoke process exited");
       g_module_smoke_process = 0;
     } else {
+      if (process_id == g_module_echo_client) {
+        WriteSerialLine("OOOS: ring-3 module echo passed");
+        g_module_echo_client = 0;
+      }
       WriteSerialLine("OOOS: user process exited");
     }
     g_current_process = next_process;
@@ -2501,6 +2590,10 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
     WriteSerialLine("OOOS: module ABI smoke process exited");
     g_module_smoke_process = 0;
   } else {
+    if (process_id == g_module_echo_client) {
+      WriteSerialLine("OOOS: ring-3 module echo passed");
+      g_module_echo_client = 0;
+    }
     WriteSerialLine("OOOS: user process exited");
   }
 }

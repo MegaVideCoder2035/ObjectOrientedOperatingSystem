@@ -4,10 +4,13 @@ namespace {
 
 constexpr uint64_t kSend = 2;
 constexpr uint64_t kReceive = 3;
+constexpr uint64_t kExit = 7;
 constexpr uint64_t kCreateEndpoint = 8;
 constexpr uint64_t kOpenSendHandle = 9;
 constexpr uint8_t kDiscoveryVersion = 1;
+constexpr uint8_t kDiscoveryRegister = 2;
 constexpr uint32_t kDiscoveryRequestId = 0x534d4f4bu;
+constexpr uint32_t kMaximumEchoPayload = 56;
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
               uint64_t third = 0, uint64_t fourth = 0) {
@@ -38,7 +41,7 @@ uint32_t Read32(const uint8_t* bytes) {
 }
 
 [[noreturn]] void Exit() {
-  (void)Call(7);
+  (void)Call(kExit);
   for (;;) __asm__ volatile("pause");
 }
 
@@ -68,7 +71,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   uint8_t request[15 + kServiceNameLength]{};
   request[0] = kDiscoveryVersion;
   Write32(request + 1, kDiscoveryRequestId);
-  request[5] = 2;  // Register.
+  request[5] = kDiscoveryRegister;
   Write32(request + 6, reply_endpoint);
   Write32(request + 10, service_endpoint);
   request[14] = kServiceNameLength;
@@ -89,5 +92,32 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     Fail();
   }
 
+  uint8_t echo_request[64]{};
+  uint32_t echo_request_length = 0;
+  if (Call(kReceive, service_receive, reinterpret_cast<uint64_t>(echo_request),
+           sizeof(echo_request),
+           reinterpret_cast<uint64_t>(&echo_request_length)) != 0 ||
+      echo_request_length < 8) {
+    Fail();
+  }
+  const uint32_t reply_service_endpoint = Read32(echo_request);
+  const uint32_t payload_length = Read32(echo_request + 4);
+  if (reply_service_endpoint == 0 || payload_length > kMaximumEchoPayload ||
+      echo_request_length != 8 + payload_length) {
+    Fail();
+  }
+  uint32_t reply_send = 0;
+  if (Call(kOpenSendHandle, reply_service_endpoint,
+           reinterpret_cast<uint64_t>(&reply_send)) != 0) {
+    Fail();
+  }
+  uint8_t echo_reply[60]{};
+  Write32(echo_reply, payload_length);
+  for (uint32_t index = 0; index < payload_length; ++index)
+    echo_reply[4 + index] = echo_request[8 + index];
+  if (Call(kSend, reply_send, reinterpret_cast<uint64_t>(echo_reply),
+           4 + payload_length) != 0) {
+    Fail();
+  }
   Exit();
 }

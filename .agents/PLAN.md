@@ -25,7 +25,7 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Folder, file, and discovery services currently use transitional ring-0 kernel bootstrap loops; intended services are ring-3 processes; EROFS is mounted at `/erofs`; chunked file I/O and user discovery/read checks work; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Move boot services to ring 3 and add requester capability checks |
 | Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs`; boot reads, maps, starts, and discovery-registers one ELF ABI smoke module | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `kernel/discovery_*.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md`, `docs/protocols/service_discovery.md` | General module service lifecycle, block device, and persistence |
-| Drivers/windowing | Not started | Ring-3 EROFS module smoke process launches and exits; no loaded drivers or window manager | Module service lifecycle and userspace window manager |
+| Drivers/windowing | Not started | Ring-3 EROFS module smoke service registers, echoes one bounded request, and exits; no loaded drivers or window manager | General module service lifecycle and userspace window manager |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 
 Comprehensive test coverage, led by integration tests of real kernel behavior,
@@ -842,3 +842,15 @@ smoke module leaves its registration active so QEMU exercises this cleanup.
 `.agents/BUGS.md` records finding 17. Host tests cover owner-wide registry
 cleanup while preserving other owners' services. `make check` asserts the
 module registration cleanup marker.
+
+## Completed increment: ring-3 module echo service
+
+The `module-smoke` process now waits for one request on its registered public
+endpoint, validates the bounded reply endpoint and payload length, and sends
+the payload back. The kernel's third user smoke process discovers the service,
+sends `hello`, and checks the exact length and returned bytes. The module then
+exits, exercising automatic discovery and endpoint cleanup.
+
+The wire format and 56-byte request payload limit are in
+`docs/protocols/module_abi.md`. `make check` asserts
+`OOOS: ring-3 module echo passed` after the user client validates the reply.

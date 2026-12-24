@@ -64,3 +64,12 @@ process after the exit syscall. General stack policy, capability handoff for
 services, and lifetime supervision remain open. The smoke module exercises
 service registration through the discovery message protocol. Owner exit
 automatically removes registrations.
+
+## Smoke echo protocol
+
+The `module-smoke` service handles one request and then exits. The request is
+`u32 reply_endpoint`, `u32 payload_length`, then `payload_length` bytes. The
+reply is `u32 payload_length` followed by the same bytes. Both lengths are
+little-endian. The message limit is 64 bytes, so the request payload is at most
+56 bytes and the reply payload is at most 60 bytes. The kernel smoke client
+sends `hello` and checks the returned bytes before exiting.
