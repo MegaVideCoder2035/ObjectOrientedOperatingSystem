@@ -47,6 +47,7 @@ ProcessId g_module_smoke_process = 0;
 ProcessId g_module_echo_client = 0;
 ProcessId g_vfs_process = 0;
 ProcessId g_erofs_process = 0;
+ProcessId g_ram_block_process = 0;
 EndpointId g_boot_image_endpoint = 0;
 uint8_t g_boot_image_request_buffer[kMaximumMessageSize]{};
 
@@ -69,6 +70,7 @@ constexpr uint32_t kModuleSmokeImageCapacity = 128U * 1024U;
 constexpr uint32_t kDiscoveryModuleImageCapacity = 64U * 1024U;
 constexpr uint32_t kVfsModuleImageCapacity = 128U * 1024U;
 constexpr uint32_t kErofsModuleImageCapacity = 128U * 1024U;
+constexpr uint32_t kRamBlockModuleImageCapacity = 128U * 1024U;
 
 uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
 uint32_t g_module_smoke_image_size = 0;
@@ -78,6 +80,8 @@ uint8_t g_vfs_module_image[kVfsModuleImageCapacity]{};
 uint32_t g_vfs_module_image_size = 0;
 uint8_t g_erofs_module_image[kErofsModuleImageCapacity]{};
 uint32_t g_erofs_module_image_size = 0;
+uint8_t g_ram_block_module_image[kRamBlockModuleImageCapacity]{};
+uint32_t g_ram_block_module_image_size = 0;
 
 volatile uint16_t* const kVga =
     reinterpret_cast<volatile uint16_t*>(kVgaMemory);
@@ -966,7 +970,7 @@ bool RunErofsBootImageSmokeTest() {
   ErofsImage image;
   if (image.Initialize(BootErofsImageData(), BootErofsImageSize()) !=
           ErofsStatus::kOk ||
-      image.FileCount() != 5) {
+      image.FileCount() != 6) {
     return false;
   }
   ErofsFile file{};
@@ -1030,6 +1034,17 @@ bool RunErofsBootImageSmokeTest() {
     return false;
   }
   g_erofs_module_image_size = length;
+
+  ErofsFile ram_block_file{};
+  if (image.Lookup("boot/ram_block.elf", &ram_block_file) != ErofsStatus::kOk ||
+      ram_block_file.size > sizeof(g_ram_block_module_image) ||
+      image.Read(ram_block_file, 0, g_ram_block_module_image,
+                 sizeof(g_ram_block_module_image), &length) !=
+          ErofsStatus::kOk ||
+      length != ram_block_file.size) {
+    return false;
+  }
+  g_ram_block_module_image_size = length;
 
   const uint64_t address_space = AllocateAddressSpace();
   if (address_space == 0) return false;
@@ -1977,6 +1992,13 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
     Panic("unable to launch ring-3 EROFS service");
   }
   WriteSerialLine("OOOS: ring-3 EROFS service launched");
+  if (g_ram_block_module_image_size == 0 ||
+      !LaunchErofsImageProcess(g_ram_block_module_image,
+                               g_ram_block_module_image_size,
+                               discovery_endpoint, &g_ram_block_process)) {
+    Panic("unable to launch ring-3 RAM block service");
+  }
+  WriteSerialLine("OOOS: ring-3 RAM block service launched");
   if (!LaunchErofsImageProcess(g_module_smoke_image,
                                g_module_smoke_image_size,
                                discovery_endpoint, &g_module_smoke_process, 0,

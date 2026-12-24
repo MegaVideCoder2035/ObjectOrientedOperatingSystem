@@ -15,7 +15,7 @@ LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/module/module.ld
 .PHONY: all clean
 
 all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
-	$(BUILD)/erofs.elf \
+	$(BUILD)/erofs.elf $(BUILD)/ram_block.elf \
 	$(BUILD)/filesystem_protocol.o $(BUILD)/vfs_file_protocol.o \
 	$(BUILD)/block_protocol.o
 
@@ -29,6 +29,7 @@ $(BUILD):
 
 $(BUILD)/abi_smoke.o: $(ROOT)/module/Makefile \
 	$(ROOT)/module/examples/abi_smoke.cpp \
+	$(ROOT)/module/include/ooos/block_protocol.h \
 	$(ROOT)/module/include/ooos/filesystem_protocol.h \
 	$(ROOT)/module/include/ooos/vfs_file_protocol.h \
 	$(ROOT)/module/include/ooos/boot_image_protocol.h \
@@ -39,11 +40,13 @@ $(BUILD)/abi_smoke.o: $(ROOT)/module/Makefile \
 
 $(BUILD)/abi_smoke.elf: $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
 	$(BUILD)/folder_protocol.o $(BUILD)/filesystem_protocol.o \
-	$(BUILD)/vfs_file_protocol.o $(BUILD)/erofs_runtime.o \
+	$(BUILD)/vfs_file_protocol.o $(BUILD)/block_protocol.o \
+	$(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
 		$(BUILD)/folder_protocol.o $(BUILD)/filesystem_protocol.o \
-		$(BUILD)/vfs_file_protocol.o $(BUILD)/erofs_runtime.o -o $@
+		$(BUILD)/vfs_file_protocol.o $(BUILD)/block_protocol.o \
+		$(BUILD)/erofs_runtime.o -o $@
 
 $(BUILD)/discovery.o: $(ROOT)/module/Makefile \
 	$(ROOT)/module/services/discovery.cpp \
@@ -125,6 +128,19 @@ $(BUILD)/erofs.elf: $(BUILD)/erofs.o $(BUILD)/filesystem_protocol.o \
 	$(LD) $(LDFLAGS) $(BUILD)/erofs.o $(BUILD)/filesystem_protocol.o \
 		$(BUILD)/discovery_protocol.o $(BUILD)/erofs_image.o \
 		$(BUILD)/erofs_runtime.o -o $@
+	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
+
+$(BUILD)/ram_block.o: $(ROOT)/module/Makefile \
+	$(ROOT)/module/services/ram_block.cpp \
+	$(ROOT)/module/include/ooos/block_protocol.h \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $(ROOT)/module/services/ram_block.cpp -o $@
+
+$(BUILD)/ram_block.elf: $(BUILD)/ram_block.o $(BUILD)/block_protocol.o \
+	$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o \
+	$(ROOT)/module/module.ld
+	$(LD) $(LDFLAGS) $(BUILD)/ram_block.o $(BUILD)/block_protocol.o \
+		$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 
 clean:

@@ -1,6 +1,7 @@
 #include <stdint.h>
 
 #include "ooos/boot_image_protocol.h"
+#include "ooos/block_protocol.h"
 #include "ooos/discovery_protocol.h"
 #include "ooos/folder_protocol.h"
 #include "ooos/filesystem_protocol.h"
@@ -18,6 +19,11 @@ constexpr uint64_t kOpenSendHandle = 9;
 constexpr uint8_t kDiscoveryVersion = 1;
 constexpr uint8_t kDiscoveryRegister = 2;
 constexpr uint32_t kDiscoveryRequestId = 0x534d4f4bu;
+
+uint8_t g_block_request_wire[ooos::module::kBlockMaximumMessageBytes]{};
+uint8_t g_block_reply_wire[ooos::module::kBlockMaximumMessageBytes]{};
+ooos::module::BlockRequest g_block_request{};
+ooos::module::BlockReply g_block_reply{};
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
               uint64_t third = 0, uint64_t fourth = 0) {
@@ -44,6 +50,29 @@ uint32_t Read32(const uint8_t* bytes) {
 [[noreturn]] void Exit() {
   (void)Call(kExit);
   for (;;) __asm__ volatile("pause");
+}
+
+bool BlockCall(uint32_t send_handle, uint32_t reply_receive,
+               const ooos::module::BlockRequest& request,
+               ooos::module::BlockReply* reply) {
+  uint32_t request_length = 0;
+  if (ooos::module::EncodeBlockRequest(
+          request, g_block_request_wire, sizeof(g_block_request_wire),
+          &request_length) != ooos::module::BlockProtocolStatus::kOk ||
+      Call(kSend, send_handle,
+           reinterpret_cast<uint64_t>(g_block_request_wire), request_length) !=
+          0) {
+    return false;
+  }
+  uint32_t reply_length = 0;
+  return Call(kReceive, reply_receive,
+              reinterpret_cast<uint64_t>(g_block_reply_wire),
+              sizeof(g_block_reply_wire),
+              reinterpret_cast<uint64_t>(&reply_length)) == 0 &&
+         ooos::module::DecodeBlockReply(g_block_reply_wire, reply_length,
+                                         reply) ==
+             ooos::module::BlockProtocolStatus::kOk &&
+         reply->request_id == request.request_id;
 }
 
 }  // namespace
@@ -304,6 +333,99 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     Fail();
   }
   (void)Call(kClose, erofs_send);
+
+  uint32_t ram_block_endpoint = 0;
+  for (uint32_t attempt = 0; attempt < 1024 && ram_block_endpoint == 0;
+       ++attempt) {
+    ooos::DiscoveryRequestMessage lookup{};
+    lookup.version = ooos::kDiscoveryProtocolVersion;
+    lookup.request_id = 0x52414d10u + attempt;
+    lookup.request = ooos::DiscoveryRequest::kLookup;
+    lookup.reply_endpoint = reply_endpoint;
+    lookup.name_length = 9;
+    const char name[] = "ram-block";
+    for (uint32_t index = 0; index < lookup.name_length; ++index)
+      lookup.name[index] = name[index];
+    uint8_t lookup_wire[ooos::kMaximumDiscoveryMessageSize]{};
+    uint32_t lookup_length = 0;
+    if (ooos::EncodeDiscoveryRequest(lookup, lookup_wire, sizeof(lookup_wire),
+                                     &lookup_length) !=
+            ooos::DiscoveryProtocolStatus::kOk ||
+        Call(kSend, discovery_send, reinterpret_cast<uint64_t>(lookup_wire),
+             lookup_length) != 0) {
+      Fail();
+    }
+    uint8_t lookup_reply_wire[10]{};
+    uint32_t lookup_reply_length = 0;
+    if (Call(kReceive, reply_receive,
+             reinterpret_cast<uint64_t>(lookup_reply_wire),
+             sizeof(lookup_reply_wire),
+             reinterpret_cast<uint64_t>(&lookup_reply_length)) != 0) {
+      Fail();
+    }
+    ooos::DiscoveryReplyMessage decoded{};
+    if (ooos::DecodeDiscoveryReply(lookup_reply_wire, lookup_reply_length,
+                                   &decoded) !=
+            ooos::DiscoveryProtocolStatus::kOk ||
+        decoded.request_id != lookup.request_id) {
+      Fail();
+    }
+    if (decoded.status == ooos::ServiceStatus::kOk)
+      ram_block_endpoint = decoded.endpoint;
+    else if (decoded.status != ooos::ServiceStatus::kNotFound)
+      Fail();
+  }
+  uint32_t ram_block_send = 0;
+  if (ram_block_endpoint == 0 ||
+      Call(kOpenSendHandle, ram_block_endpoint,
+           reinterpret_cast<uint64_t>(&ram_block_send)) != 0) {
+    Fail();
+  }
+  g_block_request = ooos::module::BlockRequest{};
+  g_block_request.version = ooos::module::kBlockProtocolVersion;
+  g_block_request.request_id = 0x52414d20u;
+  g_block_request.operation = ooos::module::BlockOperation::kGeometry;
+  g_block_request.reply_endpoint = reply_endpoint;
+  if (!BlockCall(ram_block_send, reply_receive, g_block_request,
+                 &g_block_reply) ||
+      g_block_reply.status != ooos::module::BlockStatus::kOk ||
+      g_block_reply.block_size != 512 || g_block_reply.total_blocks != 128) {
+    Fail();
+  }
+  g_block_request = ooos::module::BlockRequest{};
+  g_block_request.version = ooos::module::kBlockProtocolVersion;
+  g_block_request.request_id = 0x52414d21u;
+  g_block_request.operation = ooos::module::BlockOperation::kWrite;
+  g_block_request.reply_endpoint = reply_endpoint;
+  g_block_request.first_block = 3;
+  g_block_request.block_count = 1;
+  g_block_request.data_length = 512;
+  for (uint32_t index = 0; index < g_block_request.data_length; ++index)
+    g_block_request.data[index] = static_cast<uint8_t>(index ^ 0x5A);
+  if (!BlockCall(ram_block_send, reply_receive, g_block_request,
+                 &g_block_reply) ||
+      g_block_reply.status != ooos::module::BlockStatus::kOk ||
+      g_block_reply.transferred_bytes != 0) {
+    Fail();
+  }
+  g_block_request = ooos::module::BlockRequest{};
+  g_block_request.version = ooos::module::kBlockProtocolVersion;
+  g_block_request.request_id = 0x52414d22u;
+  g_block_request.operation = ooos::module::BlockOperation::kRead;
+  g_block_request.reply_endpoint = reply_endpoint;
+  g_block_request.first_block = 3;
+  g_block_request.block_count = 1;
+  if (!BlockCall(ram_block_send, reply_receive, g_block_request,
+                 &g_block_reply) ||
+      g_block_reply.status != ooos::module::BlockStatus::kOk ||
+      g_block_reply.transferred_bytes != 512) {
+    Fail();
+  }
+  for (uint32_t index = 0; index < 512; ++index) {
+    if (g_block_reply.data[index] != static_cast<uint8_t>(index ^ 0x5A))
+      Fail();
+  }
+  (void)Call(kClose, ram_block_send);
 
   // Bad client input must not take down the long-lived VFS process.
   uint8_t malformed_folder_request[ooos::kFolderRequestHeaderBytes]{};

@@ -101,3 +101,7 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-25: VFS now checks the filesystem reply length against the client
   request's maximum chunk before copying data. The QEMU smoke covers an exact
   three-byte read from a nonzero offset in addition to a full small-file read.
+- 2026-12-25: added a ring-3 RAM block service with fixed BSS request, reply,
+  and storage buffers so block operations do not consume the one-page user
+  stack. The service checks geometry and transfer bounds before touching data;
+  the QEMU smoke verifies a full sector write/readback.

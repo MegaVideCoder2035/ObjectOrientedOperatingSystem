@@ -184,15 +184,22 @@ $(ROOT)/build/module/erofs.elf: $(ROOT)/module/Makefile \
 	$(ROOT)/module/protocols/filesystem_protocol.cpp
 	$(MAKE) -C $(ROOT)/module all
 
+$(ROOT)/build/module/ram_block.elf: $(ROOT)/module/Makefile \
+	$(ROOT)/module/module.ld $(ROOT)/module/services/ram_block.cpp \
+	$(ROOT)/module/protocols/block_protocol.cpp
+	$(MAKE) -C $(ROOT)/module all
+
 $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 	$(ROOT)/build/module/abi_smoke.elf $(ROOT)/build/module/discovery.elf \
-	$(ROOT)/build/module/vfs.elf $(ROOT)/build/module/erofs.elf
+	$(ROOT)/build/module/vfs.elf $(ROOT)/build/module/erofs.elf \
+	$(ROOT)/build/module/ram_block.elf
 	$(BUILD)/mkerois --output $@ --file \
 		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
 		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf --file \
 		boot/discovery.elf=$(ROOT)/build/module/discovery.elf --file \
 		boot/vfs.elf=$(ROOT)/build/module/vfs.elf --file \
-		boot/erofs.elf=$(ROOT)/build/module/erofs.elf
+		boot/erofs.elf=$(ROOT)/build/module/erofs.elf --file \
+		boot/ram_block.elf=$(ROOT)/build/module/ram_block.elf
 
 $(BUILD)/boot_erofs_image.o: $(BUILD)/boot.erofs | $(BUILD)
 	@printf '.section .rodata\n.balign 64\n.global kBootErofsImageStart\nkBootErofsImageStart:\n.incbin "%s"\n.global kBootErofsImageEnd\nkBootErofsImageEnd:\n' \

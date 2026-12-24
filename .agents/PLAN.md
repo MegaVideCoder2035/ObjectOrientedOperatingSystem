@@ -28,7 +28,7 @@ bugs before adding dependent features.
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-11; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy and optional sender identity; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `core/serialization.cpp`, `core/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Ring-3 VFS owns the global folder tree and mount table, calls selected filesystem processes for mount/enumeration, and provides path-based chunked reads through EROFS; create/write/flush client routing and transitional kernel folder/file retirement remain | `module/services/vfs.cpp`, `module/services/erofs.cpp`, `module/services/vfs_namespace.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_protocol.cpp`, `module/protocols/vfs_file_protocol.cpp`, `kernel/folder_service.cpp`, `kernel/file_service.cpp`, `docs/protocols/filesystem_service.md`, `docs/protocols/vfs_file_service.md`, `tests/unit/protocol/` | Add VFS create/write/flush paths and retire transitional kernel file paths |
-| Storage | EROFS parser is in core; ring-3 EROFS mount/enumerate/lookup/read is integrated through VFS; block-device protocol v1 is defined and host-tested; no RAM or hardware block service consumes it | `core/erofs_image.cpp`, `module/services/erofs.cpp`, `module/include/ooos/block_protocol.h`, `module/protocols/block_protocol.cpp`, `kernel/kernel.cpp`, `docs/protocols/block_device.md`, `docs/protocols/boot_image_capability.md`, `docs/protocols/erofs.md`, `docs/protocols/filesystem_service.md` | Add a ring-3 RAM block service and smoke client, then implement QEMU `virtio-blk` |
+| Storage | EROFS parser is in core and its ring-3 service is mounted/read through VFS; block protocol v1 is consumed by a ring-3 RAM service with QEMU geometry/write/read coverage; no hardware block driver exists | `core/erofs_image.cpp`, `module/services/erofs.cpp`, `module/services/ram_block.cpp`, `module/include/ooos/block_protocol.h`, `module/protocols/block_protocol.cpp`, `kernel/kernel.cpp`, `docs/protocols/block_device.md`, `docs/protocols/boot_image_capability.md`, `docs/protocols/erofs.md`, `docs/protocols/filesystem_service.md` | Implement the QEMU `virtio-blk` ring-3 driver using kernel-mediated per-device capabilities |
 | Drivers/windowing | No hardware driver modules; ring-3 ABI, discovery, native messages, and service endpoints are available; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add block-device service protocol and QEMU `virtio-blk`; display/input are later Milestone 8 work |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 
@@ -414,11 +414,12 @@ other mounted filesystems. Application and library sources belong in
    consumes filesystem protocol v1 and VFS mounts/enumerates it and routes
    path-based reads. The kernel loader retains direct core-reader access and an
    old EROFS adapter remains for transitional kernel smoke tests.
-3. [partial] Define a block-device message protocol for geometry, bounded block
+3. [done] Define a block-device message protocol for geometry, bounded block
    reads/writes, flush, and explicit statuses. Version 1 has 24-byte headers,
    4 KiB maximum transfers, at most 8 blocks per operation, and a public
-   endpoint per device service. The codec is host-tested. A ring-3 RAM-backed
-   service and QEMU test client remain.
+   endpoint per device service. `module/services/ram_block.cpp` implements a
+   ring-3 128-block RAM device; the QEMU smoke discovers it, checks geometry,
+   writes a block, then reads and compares all 512 bytes.
 4. Implement a QEMU `virtio-blk` driver module using kernel-mediated
    per-device capability handles. Then add SATA support through ATA PIO or
    AHCI, NVMe over PCIe, and a floppy controller with geometry and media-change
@@ -1091,3 +1092,15 @@ replies, and the QEMU client checks an exact three-byte read at a nonzero
 offset. The block codec review found no additional issues. `make test`,
 `make modules`, and `make check` pass. Proceed with the planned ring-3 RAM
 block service.
+
+## Completed increment: add ring-3 RAM block service
+
+Added `module/services/ram_block.cpp`, packaged `boot/ram_block.elf`, and
+launched the service as a ring-3 process. It registers `ram-block` through
+discovery and serves geometry, bounded block reads/writes, and flush over block
+protocol v1. The QEMU smoke checks its 512-byte block size and 128-block
+geometry, writes a deterministic sector pattern, then reads and compares the
+entire block. Storage is volatile and confined to the service's BSS; no
+hardware access is involved. `make test`, `make modules`, and `make check`
+pass. The next step is a QEMU `virtio-blk` driver using selected per-device
+capabilities.

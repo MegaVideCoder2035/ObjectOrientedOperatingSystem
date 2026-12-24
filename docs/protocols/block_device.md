@@ -59,6 +59,7 @@ through status.
 ## Current scope
 
 The codec and host tests cover geometry, read, write, 64-bit block numbers,
-reply geometry, malformed lengths, invalid operations, and request limits. No
-RAM or hardware block service consumes the protocol yet. Next, add a ring-3 RAM
-block service and exercise its endpoint before implementing QEMU `virtio-blk`.
+reply geometry, malformed lengths, invalid operations, and request limits. A
+ring-3 RAM service consumes the protocol and the QEMU smoke checks discovery,
+geometry, a write, and a full-block readback. No hardware service consumes it
+yet; the next storage increment is QEMU `virtio-blk`.
