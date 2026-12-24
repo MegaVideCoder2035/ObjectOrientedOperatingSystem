@@ -23,8 +23,8 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 | Objects | Policy helpers and process-scoped handle tables with rights have host tests | `kernel/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-11; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy and optional sender identity; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
-| Services/VFS | Folder, file, and discovery services currently use transitional ring-0 kernel bootstrap loops; intended services are ring-3 processes; EROFS is mounted at `/erofs`; chunked file I/O and user discovery/read checks work; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Move boot services to ring 3 and add requester capability checks |
-| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs`; boot reads and starts an ELF ABI smoke module through the shared EROFS image launcher; discovery ELF is packaged and its user code/data mappings are smoke-checked | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `kernel/discovery_*.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md`, `docs/protocols/service_discovery.md` | Start ring-3 discovery from EROFS and route boot clients to it |
+| Services/VFS | Discovery runs as a ring-3 EROFS module; folder and file remain transitional ring-0 bootstrap loops; EROFS is mounted at `/erofs`; chunked file I/O and ring-3 discovery/read checks work; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Move folder and file services to ring 3 and add requester capability checks |
+| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs`; boot starts ring-3 discovery and the ELF ABI smoke module through the shared EROFS image launcher | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `kernel/discovery_*.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md`, `docs/protocols/service_discovery.md` | General module service lifecycle and process supervision |
 | Drivers/windowing | Not started | Ring-3 EROFS module smoke service registers, echoes one bounded request, and exits; no loaded drivers or window manager | General module service lifecycle and userspace window manager |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 
@@ -911,8 +911,7 @@ modules` builds `build/module/discovery.elf`; the ELF linker places large-model
 `.lbss` in the writable PT_LOAD segment and the build checks for that segment.
 The image is packaged in the boot EROFS filesystem. Boot reads it and smoke
 loads it into a separate address space, checking that code is user-readable
-and not writable while the BSS page is user-writable. The bootstrap discovery
-process remains active; the packaged module is not yet launched as a service.
+and not writable while the BSS page is user-writable.
 
 ## Completed increment: package discovery in the boot image
 
@@ -920,9 +919,7 @@ The boot EROFS image now includes `boot/discovery.elf`. The boot image smoke
 test checks its file and size, and the ELF load smoke test maps it into an
 isolated address space and verifies user code and writable BSS permissions.
 `make -B check` passed, including the QEMU serial marker for this load test.
-The next step is to create a ring-3 discovery process and route the existing
-boot clients through its endpoint; folder and file remain transitional
-ring-0 services.
+The next step is to move the folder service to ring 3.
 
 ## Completed increment: generalize EROFS process launch
 
@@ -930,5 +927,27 @@ The boot ELF launch helper now accepts an image pointer and size, an optional
 discovery endpoint, and returns the new process ID. The ABI smoke module still
 uses the same mapping, startup-info, and scheduling path. This lets boot launch
 other EROFS modules, including discovery, without duplicating the ELF process
-setup. The next discovery migration needs a bootstrap path for publishing the
-existing folder and file endpoints to the ring-3 registry.
+setup. The next discovery migration needs to move the folder service to ring 3.
+
+## Completed increment: launch ring-3 discovery
+
+Boot now creates a user process and public receive endpoint for discovery,
+loads `boot/discovery.elf` through the shared EROFS process launcher, and
+passes its endpoint to clients through startup info. The ring-0 boot manager
+no longer runs a discovery service loop. Instead, the kernel sends standard
+discovery registration requests for the folder and file bootstrap endpoints
+before user clients are scheduled. The kernel root process may publish these
+endpoints while the registry records their actual owners. Process-exit events
+go to ring-3 discovery, which removes the exiting owner's registrations.
+`make test` and `make check` cover host behavior and QEMU discovery, folder,
+file, and module echo paths. A post-exit lookup also verifies that discovery
+removed the module's name after receiving the process-exit event.
+
+## Completed increment: review ring-3 discovery integration
+
+Recorded findings 19-21 in `.agents/BUGS.md`: remove the still-active kernel
+discovery loop, authorize the kernel root as the bootstrap registrar while
+preserving actual endpoint ownership, and verify ring-3 registration cleanup
+after module exit. All three were fixed and covered by `make test` and
+`make check`. Process supervision for the ring-3 discovery module and retry
+for indefinitely full process-event queues remain future work.

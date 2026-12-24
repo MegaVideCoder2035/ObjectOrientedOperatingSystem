@@ -1,6 +1,7 @@
 #include "ooos/boot_info.h"
 #include "ooos/compat_fs.h"
 #include "ooos/cpu.h"
+#include "ooos/discovery_protocol.h"
 #include "ooos/elf_loader.h"
 #include "ooos/erofs.h"
 #include "ooos/erofs_boot_image.h"
@@ -1539,15 +1540,21 @@ bool EnsureKernelServiceThread(ProcessId process, void (*entry)(void*),
 
 bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
                              uint32_t discovery_endpoint,
-                             ProcessId* out_process) {
-  if (image == nullptr || image_size == 0 || out_process == nullptr) return false;
-  ProcessId process = 0;
-  if (g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
-                         &process) != ProcessStatus::kOk) {
+                             ProcessId* out_process,
+                             ProcessId existing_process = 0) {
+  if (image == nullptr || image_size == 0 || out_process == nullptr)
     return false;
+  ProcessId process = existing_process;
+  if (process == 0) {
+    if (g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
+                           &process) != ProcessStatus::kOk) {
+      return false;
+    }
   }
   ProcessInfo info{};
-  if (!g_processes.Get(process, &info)) {
+  if (!g_processes.Get(process, &info) ||
+      info.privilege != Privilege::kUser ||
+      info.state != ProcessState::kRunnable) {
     if (g_scheduler.Exit(process) != ProcessStatus::kOk ||
         g_processes.Destroy(process) != ProcessStatus::kOk) {
       Panic("unable to roll back missing module process");
@@ -1619,6 +1626,35 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
   }
   *out_process = process;
   return true;
+}
+
+bool SendBootServiceRegistration(EndpointId discovery_endpoint,
+                                 EndpointId service_endpoint,
+                                 const char* name, uint32_t name_length,
+                                 uint32_t request_id) {
+  if (discovery_endpoint == 0 || service_endpoint == 0 || name == nullptr ||
+      name_length == 0 || name_length > kMaximumServiceName) {
+    return false;
+  }
+  DiscoveryRequestMessage request{};
+  request.version = kDiscoveryProtocolVersion;
+  request.request_id = request_id;
+  request.request = DiscoveryRequest::kRegister;
+  request.service_endpoint = service_endpoint;
+  request.name_length = name_length;
+  for (uint32_t index = 0; index < name_length; ++index)
+    request.name[index] = name[index];
+  uint8_t wire[kMaximumDiscoveryMessageSize]{};
+  uint32_t length = 0;
+  if (EncodeDiscoveryRequest(request, wire, sizeof(wire), &length) !=
+      DiscoveryProtocolStatus::kOk) {
+    return false;
+  }
+  WakeList wakes;
+  const MessageStatus status = g_messages.Endpoints().Send(
+      discovery_endpoint, g_processes.RootProcess(), wire, length, &wakes);
+  ApplyMessageWakes(wakes);
+  return status == MessageStatus::kOk;
 }
 
 [[noreturn]] void SwitchToProcess(ProcessId next) {
@@ -1781,10 +1817,37 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
       ServiceStatus::kOk) {
     Panic("boot service process startup failed");
   }
-  const EndpointId discovery_endpoint = g_boot_services.DiscoveryEndpoint();
-  if (discovery_endpoint == 0) {
-    Panic("discovery service endpoint unavailable");
+  ProcessId discovery_process = 0;
+  if (g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
+                         &discovery_process) != ProcessStatus::kOk) {
+    Panic("discovery process creation failed");
   }
+  Handle discovery_receive_handle = kInvalidHandle;
+  EndpointId discovery_endpoint = 0;
+  if (g_messages.CreateEndpoint(discovery_process, true,
+                                &discovery_receive_handle,
+                                &discovery_endpoint) != MessageStatus::kOk ||
+      discovery_receive_handle != 0) {
+    Panic("discovery endpoint creation failed");
+  }
+  g_boot_services.SetDiscoveryEndpoint(discovery_endpoint);
+  ProcessId launched_discovery_process = 0;
+  if (g_discovery_module_image_size == 0 ||
+      !LaunchErofsImageProcess(g_discovery_module_image,
+                               g_discovery_module_image_size, 0,
+                               &launched_discovery_process,
+                               discovery_process)) {
+    Panic("unable to launch ring-3 discovery service");
+  }
+  if (!SendBootServiceRegistration(discovery_endpoint,
+                                   g_boot_services.FolderEndpoint(), "folder",
+                                   6, 0x44534301u) ||
+      !SendBootServiceRegistration(discovery_endpoint,
+                                   g_boot_services.FilesystemEndpoint(),
+                                   "file", 4, 0x44534302u)) {
+    Panic("unable to register boot services with discovery");
+  }
+  WriteSerialLine("OOOS: ring-3 discovery received boot registrations");
   if (!LaunchErofsImageProcess(g_module_smoke_image,
                                g_module_smoke_image_size,
                                discovery_endpoint,
@@ -2290,6 +2353,33 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   third.ExpectRax(static_cast<uint32_t>('e'));
   third.LoadByteEaxFromRsiDisp(8);
   third.ExpectRax(static_cast<uint32_t>('o'));
+  // Process-exit events remove the smoke service's discovery name.
+  third.MovRsi(kScratchReplyEndpoint);
+  third.LoadEaxFromRsi();
+  third.MovRdi(kSendBuffer + 64);
+  third.StoreEaxToRdiDisp(6);
+  third.MovRsi(kScratchDiscoveryHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kSendBuffer + 64);
+  third.MovEdx(23);
+  third.MovEax(2);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kScratchReplyHandle);
+  third.LoadEdiFromRsi();
+  third.MovRsi(kReceiveBuffer);
+  third.MovEdx(64);
+  third.MovR10(kScratchReceiveLength);
+  third.MovEax(3);
+  third.Int80();
+  third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
+  third.MovRsi(kReceiveBuffer);
+  third.LoadByteEaxFromRsi();
+  third.ExpectRax(kDiscoveryProtocolVersion);
+  third.LoadEaxFromRsiDisp(1);
+  third.ExpectRax(kModuleDiscoveryRequestId);
+  third.LoadByteEaxFromRsiDisp(5);
+  third.ExpectRax(static_cast<uint32_t>(ServiceStatus::kNotFound));
   third.MovEax(7);  // Exit only after every file check passes.
   third.Int80();
   third.LoopForever();
@@ -2631,9 +2721,9 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
     if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
       Panic("unable to destroy user process");
     if (process_id == g_module_smoke_process) {
-      if (service_count == 0)
-        Panic("module service registration survived process exit");
-      WriteSerialLine("OOOS: module service registration cleaned on exit");
+      if (service_count != 0)
+        Panic("unexpected kernel service registration on module exit");
+      WriteSerialLine("OOOS: process exit notification sent to discovery");
       WriteSerialLine("OOOS: module ABI smoke process exited");
       g_module_smoke_process = 0;
     } else {
@@ -2651,9 +2741,9 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
   if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
     Panic("unable to destroy user process");
   if (process_id == g_module_smoke_process) {
-    if (service_count == 0)
-      Panic("module service registration survived process exit");
-    WriteSerialLine("OOOS: module service registration cleaned on exit");
+    if (service_count != 0)
+      Panic("unexpected kernel service registration on module exit");
+    WriteSerialLine("OOOS: process exit notification sent to discovery");
     WriteSerialLine("OOOS: module ABI smoke process exited");
     g_module_smoke_process = 0;
   } else {

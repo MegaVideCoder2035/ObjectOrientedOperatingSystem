@@ -1,7 +1,7 @@
 # Service Discovery Protocol (prototype)
 
-Status: prototype. This document defines the service model, the kernel-level
-global registry, and the version 1 discovery wire format. The wire format
+Status: prototype. This document defines the service model, the ring-3
+discovery registry, and the version 1 discovery wire format. The wire format
 matches `kernel/include/ooos/discovery_protocol.h` and
 `kernel/discovery_protocol.cpp`.
 
@@ -11,15 +11,15 @@ A service is a message server. It owns one listening endpoint, like a server
 socket listening on a port. A client finds the service by name, then connects
 to the listening endpoint.
 
-- The kernel keeps one authoritative registry of service names, owners, and
-  public listening endpoints. The registry is available before any filesystem
-  or module is loaded.
-- A client asks the discovery service for a service by name. The discovery
-  service is a kernel-level bootstrap service with a public endpoint.
-- A service registers and unregisters through discovery messages. Registration
-  succeeds only when the request sender owns the named public endpoint. The
-  registry records that process as the service owner; only that owner (or the
-  root kernel process) can unregister it.
+- The ring-3 discovery service keeps the authoritative registry of service
+  names, endpoint owners, and public listening endpoints.
+- A client asks the discovery service for a service by name through its public
+  endpoint.
+- A service registers and unregisters through discovery messages. A
+  registration normally requires the request sender to own the named public
+  endpoint. During boot, the kernel root process may register a public
+  bootstrap endpoint on behalf of its owner. The registry records the actual
+  endpoint owner, and only that owner can unregister it.
 - The reply carries the public endpoint ID of the service. The client calls
   `OpenSendHandle` with that ID to get a send handle. This fails if the
   endpoint is not public or is closed.
@@ -103,8 +103,11 @@ that name, `kInvalidName` means the name is malformed, and
 `kPermissionDenied` means the service has no public endpoint. For registration,
 `kOk` returns the registered endpoint; duplicate names return
 `kAlreadyRegistered`. A caller that does not own the endpoint gets
-`kPermissionDenied`. For unregister, `kOk` returns the former endpoint and
-removes the name; a non-owner gets `kPermissionDenied`.
+`kPermissionDenied`, except the kernel root process (process ID 1), which may
+publish a public bootstrap endpoint on behalf of its owner. The registry
+records the endpoint's actual owner so process-exit cleanup remains correct.
+For unregister, `kOk` returns the former endpoint and removes the name; a
+non-owner gets `kPermissionDenied`.
 
 `EncodeDiscoveryReply` rejects a null pointer, an unsupported version, an
 unknown status, or a null endpoint when the status is `kOk` with
@@ -117,15 +120,24 @@ with `kOk` with `kMalformed`.
 
 - Discovery replies carry raw endpoint IDs. Authorization relies on the public
   endpoint flag and on `OpenSendHandle`.
-- There is no TTL, caching, lease, or service version field. Kernel process
-  exit cleanup removes registrations owned by the exiting process and marks
-  its mounts unavailable.
+- There is no TTL, caching, lease, or service version field. The ring-3
+  discovery service consumes kernel process-exit events and removes
+  registrations owned by the exiting process. The boot manager also marks
+  mounts unavailable for its locally managed bootstrap services.
 - Connection objects, bulk data streams, and concurrent request handling have
   no wire format yet.
-- The long-term rule is that only the VFS and EROFS stay kernel-resident.
-  Discovery, the folder service, and the file service are temporary kernel
-  bootstrap services until the loader can start them from EROFS or permanent
-  storage.
+- Discovery now runs as a ring-3 EROFS module. The folder and file services
+  remain temporary kernel bootstrap services until they can be started from
+  EROFS or permanent storage.
+
+## Boot registration
+
+Boot launches the ring-3 discovery module and then sends it normal version 1
+registration requests for the kernel bootstrap `folder` and `file` endpoints.
+The kernel root process (ID 1) is the trusted bootstrap registrar; discovery
+checks that each endpoint is public and stores its actual endpoint owner for
+later exit cleanup. These startup registrations use a zero reply endpoint, so
+boot does not wait for a registration reply.
 
 ## Client handoff
 

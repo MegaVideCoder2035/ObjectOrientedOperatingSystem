@@ -1,7 +1,6 @@
 #ifndef OOOS_KERNEL_SERVICE_MANAGER_H_
 #define OOOS_KERNEL_SERVICE_MANAGER_H_
 
-#include "ooos/discovery_service.h"
 #include "ooos/file_service.h"
 #include "ooos/folder_service.h"
 #include "ooos/message.h"
@@ -57,10 +56,10 @@ class BootServiceManager {
   // Drops registrations and mount availability for a process that exited.
   uint32_t ProcessExited(ObjectId owner);
 
-  // Starts the kernel-resident folder, file, and discovery bootstrap services
-  // as separate kernel-level service processes. Each
-  // service owns a public listening endpoint, is registered in the service
-  // registry, and is supervised by `lifecycle` with ensure_alive set.
+  // Starts the kernel-resident folder and file bootstrap services as separate
+  // kernel-level service processes. Each service owns a public listening
+  // endpoint, is registered in the service registry, and is supervised by
+  // `lifecycle` with ensure_alive set.
   ServiceStatus StartProcesses(ProcessTable* processes,
                                EndpointTable* endpoints,
                                ServiceProcessManager* lifecycle,
@@ -74,12 +73,13 @@ class BootServiceManager {
   ServiceProcessId FilesystemServiceProcess() const {
     return filesystem_service_process_;
   }
-  ServiceProcessId DiscoveryServiceProcess() const {
-    return discovery_service_process_;
-  }
   EndpointId FolderEndpoint() const { return folder_endpoint_; }
   EndpointId FilesystemEndpoint() const { return filesystem_endpoint_; }
   EndpointId DiscoveryEndpoint() const { return discovery_endpoint_; }
+  // Sets the ring-3 discovery endpoint used for process-exit notifications.
+  void SetDiscoveryEndpoint(EndpointId endpoint) {
+    discovery_endpoint_ = endpoint;
+  }
 
   ServiceStatus LookupService(const char* name, ServiceId* service) const;
   ServiceStatus LookupMount(const char* path, ServiceId* service) const;
@@ -93,19 +93,14 @@ class BootServiceManager {
 
   static bool FolderStep(void* context);
   static bool FileStep(void* context);
-  static bool DiscoveryStep(void* context);
   static bool FolderStart(void* context);
   static bool FileStart(void* context);
-  static bool DiscoveryStart(void* context);
   static void FolderFailed(void* context);
   static void FileFailed(void* context);
-  static void DiscoveryFailed(void* context);
   static void FolderStop(void* context);
   static void FileStop(void* context);
-  static void DiscoveryStop(void* context);
   static void FolderThreadEntry(void* context);
   static void FileThreadEntry(void* context);
-  static void DiscoveryThreadEntry(void* context);
   void RunServiceThread(uint32_t role);
 
   bool BringUpService(const char* name, ProcessId* process,
@@ -123,22 +118,18 @@ class BootServiceManager {
   VirtualFileSystem filesystem_;
   FolderService folder_service_;
   FileService file_service_;
-  DiscoveryService discovery_service_;
   EndpointId folder_endpoint_ = kNoEndpoint;
   EndpointId filesystem_endpoint_ = kNoEndpoint;
   EndpointId discovery_endpoint_ = kNoEndpoint;
   ServiceId folder_service_id_ = 0;
   ServiceId filesystem_service_id_ = 0;
-  ServiceId discovery_service_id_ = 0;
   ProcessTable* processes_ = nullptr;
   EndpointTable* endpoints_ = nullptr;
   ServiceProcessManager* lifecycle_ = nullptr;
   ProcessId folder_process_ = 0;
   ProcessId filesystem_process_ = 0;
-  ProcessId discovery_process_ = 0;
   ServiceProcessId folder_service_process_ = 0;
   ServiceProcessId filesystem_service_process_ = 0;
-  ServiceProcessId discovery_service_process_ = 0;
   const uint8_t* erofs_image_ = nullptr;
   uint32_t erofs_image_size_ = 0;
   ServiceLogSink log_;

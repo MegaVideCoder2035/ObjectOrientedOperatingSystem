@@ -102,8 +102,8 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     windows. Creating a terminal window starts a shell in that window.
 
 24. Services are message servers. A service owns a listening endpoint. Clients
-    find a service by name through the kernel-level global service registry
-    and a discovery protocol, like DNS. The service handles many client
+    find a service by name through the ring-3 discovery service and its
+    message protocol, like DNS. The service handles many client
     requests where it can, through polling or asynchronous concurrency. Threads
     and subprocesses may come later.
 
@@ -111,8 +111,9 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     they must run before any files can be loaded. Long term only the VFS and
     EROFS stay kernel-resident. Other services, including discovery and the
     native filesystem service, are loaded from EROFS or permanent storage once
-    the loader exists; they are temporary kernel bootstrap implementations
-    until then. Services run as ring-3 processes and request hardware access
+    the loader exists. Discovery already runs as a ring-3 process; folder and
+    file remain transitional kernel bootstrap implementations. Services run
+    as ring-3 processes and request hardware access
     from the kernel. The working VFS
     separates folder namespace, mounts, path lookup, and filesystem drivers,
     with POSIX-style path rules and mount-aware routing. It still uses bounded

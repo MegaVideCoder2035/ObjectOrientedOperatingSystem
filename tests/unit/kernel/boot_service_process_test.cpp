@@ -198,25 +198,19 @@ int StartAndRouteRequests() {
   OOOS_CHECK(filesystem_info.privilege == Privilege::kKernel);
   OOOS_CHECK(processes.IsParent(processes.RootProcess(), folder_process));
   OOOS_CHECK(processes.IsParent(processes.RootProcess(), filesystem_process));
-  OOOS_CHECK(threads.launches == 3);
-  OOOS_CHECK(threads.last_process != folder_process &&
-             threads.last_process != filesystem_process);
+  OOOS_CHECK(threads.launches == 2);
+  OOOS_CHECK(threads.last_process == filesystem_process);
 
   // All bootstrap services are running under the lifecycle manager.
   ServiceProcessInfo folder_lifecycle{};
   ServiceProcessInfo filesystem_lifecycle{};
-  ServiceProcessInfo discovery_lifecycle{};
   OOOS_CHECK(lifecycle.Get(manager.FolderServiceProcess(), &folder_lifecycle));
   OOOS_CHECK(lifecycle.Get(manager.FilesystemServiceProcess(),
                            &filesystem_lifecycle));
-  OOOS_CHECK(lifecycle.Get(manager.DiscoveryServiceProcess(),
-                           &discovery_lifecycle));
   OOOS_CHECK(folder_lifecycle.state == ServiceProcessState::kRunning);
   OOOS_CHECK(filesystem_lifecycle.state == ServiceProcessState::kRunning);
-  OOOS_CHECK(discovery_lifecycle.state == ServiceProcessState::kRunning);
   OOOS_CHECK(folder_lifecycle.ensure_alive &&
-             filesystem_lifecycle.ensure_alive &&
-             discovery_lifecycle.ensure_alive);
+             filesystem_lifecycle.ensure_alive);
 
   // The registry resolves both names and the endpoints are public.
   ooos::ServiceId service = 0;
@@ -233,21 +227,12 @@ int StartAndRouteRequests() {
              ServiceStatus::kOk);
   OOOS_CHECK(manager.ServiceEndpoint("file", &filesystem_endpoint) ==
              ServiceStatus::kOk);
-  EndpointId discovery_endpoint = 0;
-  bool discovery_public = false;
-  OOOS_CHECK(manager.DiscoveryEndpoint() != 0);
-  OOOS_CHECK(manager.ServiceEndpoint("discovery", &discovery_endpoint) ==
-                 ServiceStatus::kOk &&
-             discovery_endpoint == manager.DiscoveryEndpoint());
   OOOS_CHECK(endpoints.Access(folder_endpoint, &folder_public) ==
                  MessageStatus::kOk &&
              folder_public);
   OOOS_CHECK(endpoints.Access(filesystem_endpoint, &filesystem_public) ==
                  MessageStatus::kOk &&
              filesystem_public);
-  OOOS_CHECK(endpoints.Access(discovery_endpoint, &discovery_public) ==
-                 MessageStatus::kOk &&
-             discovery_public);
   OOOS_CHECK(manager.LookupMount("/system", &service) == ServiceStatus::kOk);
   OOOS_CHECK(manager.LookupMount("/erofs", &service) == ServiceStatus::kOk);
 
@@ -328,38 +313,6 @@ int StartAndRouteRequests() {
   OOOS_CHECK(path_reply.folder == storage_folder);
   OOOS_CHECK(path_reply.service == manager.FilesystemServiceId());
   OOOS_CHECK(path_reply.endpoint == filesystem_endpoint);
-
-  // Discovery lookup returns the public folder endpoint.
-  DiscoveryRequestMessage discovery_request{};
-  discovery_request.version = kDiscoveryProtocolVersion;
-  discovery_request.request_id = 12;
-  discovery_request.request = DiscoveryRequest::kLookup;
-  discovery_request.reply_endpoint = reply_endpoint;
-  discovery_request.name_length = 6;
-  const char discovery_name[] = "folder";
-  for (uint32_t index = 0; index < discovery_request.name_length; ++index)
-    discovery_request.name[index] = discovery_name[index];
-  uint8_t discovery_wire[kMaximumDiscoveryMessageSize] = {};
-  uint32_t discovery_length = 0;
-  OOOS_CHECK(EncodeDiscoveryRequest(discovery_request, discovery_wire,
-                                    sizeof(discovery_wire),
-                                    &discovery_length) ==
-             DiscoveryProtocolStatus::kOk);
-  OOOS_CHECK(endpoints.Send(discovery_endpoint, client, discovery_wire,
-                            discovery_length) == MessageStatus::kOk);
-  OOOS_CHECK(lifecycle.Step(manager.DiscoveryServiceProcess()) ==
-             ServiceProcessStatus::kOk);
-  DiscoveryReplyMessage discovery_reply{};
-  reply_length = 0;
-  OOOS_CHECK(endpoints.Receive(reply_endpoint, client, reply_wire,
-                               sizeof(reply_wire), &reply_length, nullptr) ==
-             MessageStatus::kOk);
-  OOOS_CHECK(DecodeDiscoveryReply(reply_wire, reply_length,
-                                  &discovery_reply) ==
-             DiscoveryProtocolStatus::kOk);
-  OOOS_CHECK(discovery_reply.request_id == discovery_request.request_id);
-  OOOS_CHECK(discovery_reply.status == ServiceStatus::kOk);
-  OOOS_CHECK(discovery_reply.endpoint == folder_endpoint);
 
   // EROFS files travel through the file service process. Create is rejected
   // with kReadOnly.
@@ -604,7 +557,7 @@ int StartAndRouteRequests() {
 
   clock.now_ms = kInitialRestartDelayMs;
   OOOS_CHECK(lifecycle.Poll() == 1);
-  OOOS_CHECK(threads.launches == 4);
+  OOOS_CHECK(threads.launches == 3);
   // A restart creates a fresh process and stack instead of reusing the failed
   // one.
   OOOS_CHECK(threads.last_process != folder_process);
@@ -667,6 +620,13 @@ int ProcessExitFanout() {
   OOOS_CHECK(manager.StartProcesses(&processes, &endpoints, &lifecycle,
                                     &folder_process, &filesystem_process) ==
              ServiceStatus::kOk);
+  ProcessId discovery_owner = 0;
+  OOOS_CHECK(processes.Create(processes.RootProcess(), Privilege::kUser,
+                              &discovery_owner) == ProcessStatus::kOk);
+  EndpointId discovery_endpoint = 0;
+  OOOS_CHECK(endpoints.Create(discovery_owner, true, &discovery_endpoint) ==
+             MessageStatus::kOk);
+  manager.SetDiscoveryEndpoint(discovery_endpoint);
   ProcessId exited_process = 0;
   OOOS_CHECK(processes.Create(processes.RootProcess(), Privilege::kUser,
                               &exited_process) == ProcessStatus::kOk);
@@ -720,12 +680,9 @@ int ClientErrorsDoNotFailServices() {
              ServiceStatus::kOk);
   EndpointId folder_endpoint = 0;
   EndpointId filesystem_endpoint = 0;
-  EndpointId discovery_endpoint = 0;
   OOOS_CHECK(manager.ServiceEndpoint("folder", &folder_endpoint) ==
              ServiceStatus::kOk);
   OOOS_CHECK(manager.ServiceEndpoint("file", &filesystem_endpoint) ==
-             ServiceStatus::kOk);
-  OOOS_CHECK(manager.ServiceEndpoint("discovery", &discovery_endpoint) ==
              ServiceStatus::kOk);
 
   const ObjectId attacker = 500;
@@ -798,27 +755,20 @@ int ClientErrorsDoNotFailServices() {
   OOOS_CHECK(lifecycle.Get(manager.FolderServiceProcess(), &info) &&
              info.state == ServiceProcessState::kRunning);
 
-  // The file and discovery services also stay running after malformed input.
+  // The file service also stays running after malformed input.
   OOOS_CHECK(endpoints.Send(filesystem_endpoint, 504, malformed, 1) ==
              MessageStatus::kOk);
   OOOS_CHECK(lifecycle.Step(manager.FilesystemServiceProcess()) ==
              ServiceProcessStatus::kOk);
   OOOS_CHECK(lifecycle.Get(manager.FilesystemServiceProcess(), &info) &&
              info.state == ServiceProcessState::kRunning);
-  OOOS_CHECK(endpoints.Send(discovery_endpoint, 505, malformed, 1) ==
-             MessageStatus::kOk);
-  OOOS_CHECK(lifecycle.Step(manager.DiscoveryServiceProcess()) ==
-             ServiceProcessStatus::kOk);
-  OOOS_CHECK(lifecycle.Get(manager.DiscoveryServiceProcess(), &info) &&
-             info.state == ServiceProcessState::kRunning);
-
   OOOS_CHECK(log.count == 0);
   ooos::ServiceId service = 0;
   OOOS_CHECK(manager.LookupService("folder", &service) == ServiceStatus::kOk);
   OOOS_CHECK(manager.LookupService("file", &service) ==
              ServiceStatus::kOk);
   OOOS_CHECK(manager.LookupService("discovery", &service) ==
-             ServiceStatus::kOk);
+             ServiceStatus::kNotFound);
   OOOS_CHECK(manager.LookupMount("/system", &service) == ServiceStatus::kOk);
 
   endpoints.Shutdown();
@@ -941,7 +891,7 @@ int RollbackPartialStartup() {
   OOOS_CHECK(folder_process != 0 && filesystem_process != 0);
   OOOS_CHECK(manager.LookupService("folder", &service) == ServiceStatus::kOk);
   OOOS_CHECK(manager.LookupMount("/system", &service) == ServiceStatus::kOk);
-  OOOS_CHECK(manager.DiscoveryEndpoint() != 0);
+  OOOS_CHECK(manager.DiscoveryEndpoint() == static_cast<EndpointId>(-1));
 
   endpoints.Shutdown();
   OOOS_CHECK(allocator.frees == allocator.allocations);

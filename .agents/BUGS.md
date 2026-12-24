@@ -256,3 +256,24 @@ mounts, read-only create/write, and the test-only dictionary driver.
   sections in the matching PT_LOAD segments, and made `make modules` assert a
   writable segment for discovery. `llvm-readelf -l` confirms distinct R E and
   RW segments.
+
+## Ring-3 discovery boot integration review (2026-12-24)
+
+- Finding 19: boot still started the kernel discovery loop after building the
+  ring-3 discovery image. That left clients using the transitional registry
+  and would duplicate discovery ownership. Removed the ring-0 discovery
+  lifecycle entry and kernel-linked handler, launched the EROFS module as a
+  user process, and passed its endpoint through startup info.
+- Finding 20: discovery correctly rejected the kernel root sender when it
+  tried to register folder/file endpoints owned by their ring-0 service
+  processes. The bootstrap path now recognizes the reserved root process as
+  registrar while storing the endpoint's actual owner; normal registrations
+  still require sender ownership.
+- Finding 21: the QEMU smoke path only checked that the kernel emitted a
+  process-exit notification, not that ring-3 discovery removed the exited
+  module's registration. The user smoke client now looks up `module-smoke`
+  after its owner exits and requires `kNotFound`.
+
+`make test` and `make check` pass with the ring-3 discovery path and cleanup
+check. Service-process supervision and retry when endpoint event queues remain
+full are still open boundaries.

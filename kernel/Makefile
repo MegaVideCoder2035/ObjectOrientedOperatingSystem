@@ -211,11 +211,6 @@ $(BUILD)/discovery_protocol.o: $(ROOT)/kernel/discovery_protocol.cpp \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h $(ROOT)/kernel/include/ooos/service.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/discovery_service.o: $(ROOT)/kernel/discovery_service.cpp \
-	$(ROOT)/kernel/include/ooos/discovery_service.h $(ROOT)/kernel/include/ooos/discovery_protocol.h \
-	$(ROOT)/kernel/include/ooos/service.h $(ROOT)/kernel/include/ooos/message.h | $(BUILD)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
-
 $(BUILD)/service_manager.o: $(ROOT)/kernel/service_manager.cpp \
 	$(ROOT)/kernel/include/ooos/service_manager.h $(ROOT)/kernel/include/ooos/service.h \
 	$(ROOT)/kernel/include/ooos/service_process.h $(ROOT)/kernel/include/ooos/vfs.h \
@@ -243,7 +238,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 	$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o \
 	$(BUILD)/native_messages.o $(BUILD)/syscall_handler.o \
 	$(BUILD)/serialization.o $(BUILD)/service.o $(BUILD)/service_process.o \
-	$(BUILD)/discovery_protocol.o $(BUILD)/discovery_service.o \
+	$(BUILD)/discovery_protocol.o \
 	$(BUILD)/erofs_image.o $(BUILD)/erofs_file_system.o $(BUILD)/boot_image.o \
 	$(BUILD)/elf_loader.o \
 	$(BUILD)/module_memory_target.o \
@@ -260,7 +255,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 		$(BUILD)/syscall_handler.o \
 		$(BUILD)/serialization.o \
 		$(BUILD)/service.o $(BUILD)/service_process.o \
-		$(BUILD)/discovery_protocol.o $(BUILD)/discovery_service.o \
+		$(BUILD)/discovery_protocol.o \
 		$(BUILD)/erofs_image.o $(BUILD)/erofs_file_system.o $(BUILD)/boot_image.o \
 		$(BUILD)/elf_loader.o \
 		$(BUILD)/module_memory_target.o \
@@ -316,7 +311,8 @@ check: $(KERNEL)
 	grep -F "OOOS: EROFS boot image smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: EROFS module ELF load smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: EROFS discovery module ELF load smoke test passed" "$$serial_log"; \
-	grep -F "OOOS: module service registration cleaned on exit" "$$serial_log"; \
+	grep -F "OOOS: ring-3 discovery received boot registrations" "$$serial_log"; \
+	grep -F "OOOS: process exit notification sent to discovery" "$$serial_log"; \
 	grep -F "OOOS: module ABI smoke process exited" "$$serial_log"; \
 	grep -F "OOOS: ring-3 module echo passed" "$$serial_log"; \
 	grep -F "OOOS: boot service smoke test passed" "$$serial_log"; \

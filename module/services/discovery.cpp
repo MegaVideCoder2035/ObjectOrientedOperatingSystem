@@ -13,6 +13,9 @@ constexpr uint64_t kOpenSendHandleWithOwner = 11;
 constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
 constexpr uint32_t kStartupInfoVersion = 2;
 constexpr uint32_t kStartupHandlesOffset = 12;
+// Process ID 1 is the kernel root process. It may publish services whose
+// endpoints are owned by supervised kernel bootstrap processes.
+constexpr uint32_t kKernelRootProcessId = 1;
 
 ooos::module::DiscoveryRegistry g_registry;
 
@@ -119,18 +122,19 @@ void HandleRequest(const uint8_t* wire, uint32_t length, uint32_t sender) {
       }
     }
   } else if (request.request == ooos::DiscoveryRequest::kRegister) {
-      uint32_t send_handle = kInvalidHandle;
+    uint32_t send_handle = kInvalidHandle;
     uint32_t endpoint_owner = 0;
     if (!OpenPublicEndpoint(request.service_endpoint, &send_handle,
                             &endpoint_owner) ||
-        endpoint_owner != sender) {
+        (endpoint_owner != sender && sender != kKernelRootProcessId)) {
       if (send_handle != kInvalidHandle) (void)Call(kClose, send_handle);
       status = ooos::ServiceStatus::kPermissionDenied;
     } else {
       (void)Call(kClose, send_handle);
       status = ToServiceStatus(g_registry.Register(
-          request.name, sender, request.service_endpoint));
-      if (status == ooos::ServiceStatus::kOk) endpoint = request.service_endpoint;
+          request.name, endpoint_owner, request.service_endpoint));
+      if (status == ooos::ServiceStatus::kOk)
+        endpoint = request.service_endpoint;
     }
   } else if (request.request == ooos::DiscoveryRequest::kUnregister) {
     status = ToServiceStatus(

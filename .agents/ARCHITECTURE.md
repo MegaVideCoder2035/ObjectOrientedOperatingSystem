@@ -16,10 +16,10 @@ serialization, versioned folder/file protocols, in-kernel folder and file
 service objects, a bounded reader for the OOOS EROFS boot image format, and a
 host EROFS image builder. The kernel embeds a generated boot EROFS image and
 mounts it at `/erofs`. A bounded ELF64 module image loader and initial module
-entry ABI are implemented, and boot starts one short-lived ring-3 ABI smoke
-module as a user-privilege process. It registers a public endpoint through
-discovery, echoes one request, and exits through syscall 7. General module
-service process lifecycle is not yet wired into boot.
+entry ABI are implemented. Boot starts the ring-3 discovery service and a
+short-lived ring-3 ABI smoke module. The smoke module registers a public
+endpoint through discovery, echoes one request, and exits through syscall 7.
+General module process supervision is not yet wired into boot.
 
 ## Architectural boundaries
 
@@ -92,7 +92,8 @@ The kernel is a small mechanism layer. Its responsibilities are:
   polling, waiting, and message delivery.
 - Object metadata and field access checks, including immutable fields.
 - Basic synchronization objects needed to coordinate processes.
-- The kernel-level global service registry and the discovery service endpoint.
+- The discovery service endpoint and kernel-supplied registrations for
+  bootstrap services.
 - A minimal boot service manager that starts and supervises kernel-resident
   bootstrap services, including the VFS folder service and the VFS file
   service. Boot mounts the embedded read-only EROFS image at `/erofs` first.
@@ -215,37 +216,37 @@ exposing kernel pointers or treating object IDs as authorization by themselves.
 
 Services are message servers. A service owns one public listening endpoint,
 like a server socket bound to a port. A client finds a service by name through
-the kernel-level global service registry and a discovery protocol, like DNS,
-then opens a send handle to the service's public endpoint. A request names the
-client's reply endpoint until connection objects exist. The service can handle
+the ring-3 discovery service and its message protocol, like DNS, then opens a
+send handle to the service's public endpoint. A request names the client's
+reply endpoint until connection objects exist. The service can handle
 many clients; the current service loop handles one request per step, and later
 work can add polling, asynchronous state, threads, or subprocesses.
 
 The registry and discovery contract are in
-`docs/protocols/service_discovery.md`. The discovery service is a temporary
-kernel-level bootstrap service, so name lookup works before any filesystem
-service. Long term only the VFS and EROFS stay kernel-resident; other services
-move to the loader when it exists.
+`docs/protocols/service_discovery.md`. Boot starts discovery as a ring-3 EROFS
+module. The kernel sends standard registration requests for the folder and
+file bootstrap endpoints before scheduling clients. The kernel root process
+may register those endpoints on behalf of their kernel bootstrap owners;
+ordinary registrations still require endpoint ownership.
 
 The kernel sends generic process-exit messages to live bootstrap service
 endpoints. The bounded event format is in `docs/protocols/process_events.md`.
-Ring-3 discovery can use these events to reclaim registrations for exited
-owners without adding process-lifecycle rules to the discovery request wire
-protocol.
+Ring-3 discovery uses these events to reclaim registrations for exited owners
+without adding process-lifecycle rules to the discovery request wire protocol.
 
-The kernel now implements the service process lifecycle with `ensure_alive`
-backoff, the discovery protocol codec and service handler, and
-`BootServiceManager::StartProcesses` for the folder, file, and discovery
-bootstrap services. Failure and stop side effects close the service endpoint,
+The kernel implements the service process lifecycle with `ensure_alive`
+backoff, the discovery protocol codec, and
+`BootServiceManager::StartProcesses` for the folder and file bootstrap
+services. Failure and stop side effects close the service endpoint,
 wake waiting clients, unregister the service name, mark mounts unavailable,
 and emit one bounded line through a log sink. The service clock reads the PIT
 timer tick count.
 
-Each current bootstrap service runs as a ring-0 kernel process with its own
-address space and kernel-compiled code. This is a transitional implementation;
-the intended service boundary is a ring-3 process. The current service loop
-runs in that process's kernel thread and yields cooperatively to the scheduler.
-The timer interrupt calls
+The folder and file bootstrap services run as ring-0 kernel processes with
+their own address spaces and kernel-compiled code. This is transitional; the
+intended service boundary is a ring-3 process. Their service loops run in
+kernel threads and yield cooperatively to the scheduler. Discovery runs as a
+ring-3 process loaded from EROFS. The timer interrupt calls
 `ServiceProcessManager::Poll` to restart failed `ensure_alive` services. User
 processes receive the discovery endpoint ID in startup info version 2, open a
 send handle, create a public reply endpoint, and receive the discovery reply.
@@ -259,10 +260,10 @@ The VFS and its root folder service are built into the kernel image. They
 must operate before the loader can read any file, so they cannot be loaded
 from EROFS or another filesystem. Their current implementations run as
 separate ring-0 bootstrap processes, each with an owned public listening
-endpoint, so requests cross the message boundary. The file service and
-discovery service are also transitional kernel bootstrap services. The
-intended service model is ring 3. The in-memory dictionary filesystem
-driver is kept only for host tests. The user's long-term direction is that only
+endpoint, so requests cross the message boundary. The file service remains a
+transitional ring-0 bootstrap service. Discovery is loaded from EROFS as a
+ring-3 process. The in-memory dictionary filesystem driver is kept only for
+host tests. The user's long-term direction is that only
 the VFS and EROFS stay kernel-resident; other services are loaded from EROFS or
 permanent storage once the loader exists.
 

@@ -20,11 +20,11 @@ dictionary filesystem driver is kept only for host tests.
 - Their namespace and data are still in kernel memory in this prototype.
   Turning the mock folder and file tables into a real VFS is separate work.
 
-The discovery service is also a temporary kernel-level bootstrap service. It
-answers service-name lookup requests using the global registry as defined in
-`docs/protocols/service_discovery.md`. The long-term rule is that only the VFS
-and EROFS stay kernel-resident; other services move to the loader when it
-exists.
+The discovery service runs as a ring-3 EROFS module. It answers service-name
+lookup requests using its local registry as defined in
+`docs/protocols/service_discovery.md`. The folder and file services remain
+temporary kernel-level bootstrap services until the loader can start them
+from EROFS or permanent storage.
 
 ## Kernel service processes
 

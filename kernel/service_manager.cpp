@@ -42,22 +42,18 @@ void BootServiceManager::ResetStartupState() {
   filesystem_.Initialize();
   folder_service_.Initialize(&filesystem_, &registry_);
   file_service_.Initialize(&filesystem_, 0);
-  discovery_service_.Initialize(nullptr, nullptr);
   folder_endpoint_ = kNoEndpoint;
   filesystem_endpoint_ = kNoEndpoint;
   discovery_endpoint_ = kNoEndpoint;
   folder_service_id_ = 0;
   filesystem_service_id_ = 0;
-  discovery_service_id_ = 0;
   processes_ = nullptr;
   endpoints_ = nullptr;
   lifecycle_ = nullptr;
   folder_process_ = 0;
   filesystem_process_ = 0;
-  discovery_process_ = 0;
   folder_service_process_ = 0;
   filesystem_service_process_ = 0;
-  discovery_service_process_ = 0;
 }
 
 ServiceStatus BootServiceManager::MountSystemTree(ServiceId folder_service,
@@ -181,29 +177,6 @@ bool BootServiceManager::FileStep(void* context) {
   return true;
 }
 
-bool BootServiceManager::DiscoveryStep(void* context) {
-  BootServiceManager* manager = static_cast<BootServiceManager*>(context);
-  if (manager == nullptr || manager->endpoints_ == nullptr ||
-      manager->processes_ == nullptr) {
-    return false;
-  }
-  bool ready = false;
-  if (manager->endpoints_->Poll(manager->discovery_endpoint_, &ready) !=
-      MessageStatus::kOk) {
-    return false;
-  }
-  if (!ready) return true;
-  WakeList wakes;
-  // A malformed, oversized, or undeliverable client request is not a service
-  // failure; only a broken listening endpoint fails the step.
-  (void)manager->discovery_service_.Dispatch(manager->endpoints_,
-                                             manager->discovery_endpoint_,
-                                             manager->discovery_process_,
-                                             &wakes);
-  manager->ApplyWakes(wakes);
-  return true;
-}
-
 bool BootServiceManager::FolderStart(void* context) {
   BootServiceManager* manager = static_cast<BootServiceManager*>(context);
   if (manager == nullptr) return false;
@@ -233,20 +206,6 @@ bool BootServiceManager::FileStart(void* context) {
                                         FileThreadEntry, manager);
 }
 
-bool BootServiceManager::DiscoveryStart(void* context) {
-  BootServiceManager* manager = static_cast<BootServiceManager*>(context);
-  if (manager == nullptr) return false;
-  if (!manager->BringUpService("discovery", &manager->discovery_process_,
-                               &manager->discovery_endpoint_,
-                               &manager->discovery_service_id_)) {
-    return false;
-  }
-  if (manager->thread_.ensure_running == nullptr) return true;
-  return manager->thread_.ensure_running(manager->thread_.context,
-                                        manager->discovery_process_,
-                                        DiscoveryThreadEntry, manager);
-}
-
 void BootServiceManager::FolderFailed(void* context) {
   BootServiceManager* manager = static_cast<BootServiceManager*>(context);
   if (manager == nullptr) return;
@@ -262,14 +221,6 @@ void BootServiceManager::FileFailed(void* context) {
                            &manager->filesystem_process_,
                            &manager->filesystem_endpoint_,
                            &manager->filesystem_service_id_);
-}
-
-void BootServiceManager::DiscoveryFailed(void* context) {
-  BootServiceManager* manager = static_cast<BootServiceManager*>(context);
-  if (manager == nullptr) return;
-  manager->TearDownService("discovery", "failed", &manager->discovery_process_,
-                           &manager->discovery_endpoint_,
-                           &manager->discovery_service_id_);
 }
 
 void BootServiceManager::FolderStop(void* context) {
@@ -289,15 +240,6 @@ void BootServiceManager::FileStop(void* context) {
                            &manager->filesystem_service_id_);
 }
 
-void BootServiceManager::DiscoveryStop(void* context) {
-  BootServiceManager* manager = static_cast<BootServiceManager*>(context);
-  if (manager == nullptr) return;
-  manager->TearDownService("discovery", "stopped",
-                           &manager->discovery_process_,
-                           &manager->discovery_endpoint_,
-                           &manager->discovery_service_id_);
-}
-
 void BootServiceManager::FolderThreadEntry(void* context) {
   BootServiceManager* manager = static_cast<BootServiceManager*>(context);
   if (manager != nullptr) manager->RunServiceThread(0);
@@ -308,11 +250,6 @@ void BootServiceManager::FileThreadEntry(void* context) {
   if (manager != nullptr) manager->RunServiceThread(1);
 }
 
-void BootServiceManager::DiscoveryThreadEntry(void* context) {
-  BootServiceManager* manager = static_cast<BootServiceManager*>(context);
-  if (manager != nullptr) manager->RunServiceThread(2);
-}
-
 void BootServiceManager::RunServiceThread(uint32_t role) {
   while (true) {
     ServiceProcessStatus status = ServiceProcessStatus::kInvalidService;
@@ -321,8 +258,6 @@ void BootServiceManager::RunServiceThread(uint32_t role) {
         status = lifecycle_->Step(folder_service_process_);
       } else if (role == 1) {
         status = lifecycle_->Step(filesystem_service_process_);
-      } else if (role == 2) {
-        status = lifecycle_->Step(discovery_service_process_);
       }
     }
     if (status != ServiceProcessStatus::kOk) {
@@ -441,9 +376,9 @@ ServiceStatus BootServiceManager::StartProcesses(
   if (folder_process_ != 0 || filesystem_process_ != 0)
     return ServiceStatus::kInvalidMount;
 
-  ProcessId created[3] = {0, 0, 0};
+  ProcessId created[2] = {0, 0};
   auto destroy_created = [&created, processes]() {
-    for (uint32_t index = 0; index < 3; ++index) {
+    for (uint32_t index = 0; index < 2; ++index) {
       const ProcessId id = created[index];
       if (id == 0) continue;
       ProcessInfo info{};
@@ -459,9 +394,7 @@ ServiceStatus BootServiceManager::StartProcesses(
   if (processes->Create(processes->RootProcess(), Privilege::kKernel,
                         &created[0]) != ProcessStatus::kOk ||
       processes->Create(processes->RootProcess(), Privilege::kKernel,
-                        &created[1]) != ProcessStatus::kOk ||
-      processes->Create(processes->RootProcess(), Privilege::kKernel,
-                        &created[2]) != ProcessStatus::kOk) {
+                        &created[1]) != ProcessStatus::kOk) {
     destroy_created();
     return ServiceStatus::kTableFull;
   }
@@ -471,12 +404,9 @@ ServiceStatus BootServiceManager::StartProcesses(
   lifecycle_ = lifecycle;
   folder_process_ = created[0];
   filesystem_process_ = created[1];
-  discovery_process_ = created[2];
-  discovery_service_.Initialize(&registry_, endpoints);
-
-  ServiceProcessId registered[3] = {0, 0, 0};
+  ServiceProcessId registered[2] = {0, 0};
   auto rollback = [&]() {
-    for (uint32_t index = 0; index < 3; ++index) {
+    for (uint32_t index = 0; index < 2; ++index) {
       if (registered[index] != 0) lifecycle->Remove(registered[index]);
     }
     destroy_created();
@@ -495,30 +425,18 @@ ServiceStatus BootServiceManager::StartProcesses(
   file_callbacks.step = FileStep;
   file_callbacks.stop = FileStop;
   file_callbacks.on_failure = FileFailed;
-  ServiceCallbacks discovery_callbacks{};
-  discovery_callbacks.context = this;
-  discovery_callbacks.start = DiscoveryStart;
-  discovery_callbacks.step = DiscoveryStep;
-  discovery_callbacks.stop = DiscoveryStop;
-  discovery_callbacks.on_failure = DiscoveryFailed;
   if (lifecycle->Register("folder", true, folder_callbacks, &registered[0]) !=
           ServiceProcessStatus::kOk ||
       lifecycle->Register("file", true, file_callbacks, &registered[1]) !=
-          ServiceProcessStatus::kOk ||
-      lifecycle->Register("discovery", true, discovery_callbacks,
-                          &registered[2]) !=
           ServiceProcessStatus::kOk) {
     rollback();
     return ServiceStatus::kTableFull;
   }
   folder_service_process_ = registered[0];
   filesystem_service_process_ = registered[1];
-  discovery_service_process_ = registered[2];
   if (lifecycle->Start(folder_service_process_) !=
           ServiceProcessStatus::kOk ||
       lifecycle->Start(filesystem_service_process_) !=
-          ServiceProcessStatus::kOk ||
-      lifecycle->Start(discovery_service_process_) !=
           ServiceProcessStatus::kOk) {
     rollback();
     return ServiceStatus::kTableFull;
