@@ -2223,7 +2223,7 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   third.MovRsi(kScratchFolderHandle);
   third.LoadEdiFromRsi();
   third.MovRsi(kFolderRequestBuffer);
-  third.MovEdx(29);
+  third.MovEdx(30);
   third.MovEax(2);
   third.Int80();
   third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));

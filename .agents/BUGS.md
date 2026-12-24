@@ -303,3 +303,11 @@ full are still open boundaries.
   carries parameter bytes only for mount. Kernel smoke fixtures and protocol
   tests cover the validation and round trip. The ring-3 VFS still does not
   route file operations to filesystem processes; that is the next boundary.
+
+- Finding 24: the built-in QEMU client hand-encoded a version 2 folder
+  `kLookupPath` request. Updating the byte array to version 3 added the
+  parameter-length header byte, but the send length stayed at 29 instead of
+  30. The service rejected the truncated request and the client waited for a
+  reply, preventing later module smoke checks. Updated the send length to 30.
+  `make test` and `make check` now pass, including VFS folder creation and the
+  ring-3 echo path.

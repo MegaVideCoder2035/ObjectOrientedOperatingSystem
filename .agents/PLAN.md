@@ -983,9 +983,9 @@ and handles folder create, lookup, mount, and path lookup requests. Boot loads
 and creates a folder through its message endpoint. Folder protocol version 3
 carries up to 48 opaque mount-parameter bytes alongside the selected
 filesystem-type service ID. Host tests cover the wire format and
-mount-parameter round trip. `make check` confirms VFS ELF launch, but the full
-QEMU user smoke sequence currently stalls after service launch and needs
-debugging before this increment's integration is verified. Transitional
-kernel file handling remains; next, finish the smoke path, then define and
-implement the filesystem driver mount and file-operation message boundary so
-the VFS can route requests to one process per filesystem type.
+mount-parameter round trip. The QEMU user smoke path verifies VFS discovery and
+folder creation. During the protocol update, a hand-built kernel client sent
+29 bytes for a 30-byte v3 lookup request; that truncation is fixed. `make test`
+and `make check` pass. Transitional kernel file handling remains; next, define
+and implement the filesystem driver mount and file-operation message boundary
+so the VFS can route requests to one process per filesystem type.

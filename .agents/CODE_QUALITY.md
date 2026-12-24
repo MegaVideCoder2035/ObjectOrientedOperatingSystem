@@ -64,3 +64,6 @@ This file tracks concrete readability and maintenance work. It complements
   extended the folder protocol with bounded mount parameters. The sender ID
   output is 64-bit and must use a full-width destination in ring-3 services;
   Finding 23 records the fix for a stack overwrite found during this migration.
+- 2026-12-25: updated the hand-encoded QEMU folder lookup fixture for the v3
+  header. Its declared send length now matches the 30-byte request; Finding 24
+  records the truncated request that had stalled the integration smoke.
