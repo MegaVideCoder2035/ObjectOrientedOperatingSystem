@@ -237,3 +237,15 @@ mounts, read-only create/write, and the test-only dictionary driver.
   registration cleanup, or the bounded echo request/reply codec. The codec
   rejects malformed lengths, zero reply endpoints, null required pointers,
   and payloads beyond the 56-byte limit. `make test` and `make check` passed.
+
+## Discovery ring-3 prerequisites review (2026-12-24)
+
+- No new correctness bugs found in `ReceiveWithSender`,
+  `OpenSendHandleWithOwner`, process-exit event encoding/fanout, or the
+  fixed-capacity ring-3 discovery registry helper. Existing syscall 9 behavior
+  remains unchanged even when `rdx` contains an invalid pointer. Host tests
+  cover immediate and blocked sender identity, endpoint owner checks, registry
+  authorization/capacity, and event fanout. `make test` and `make check` pass.
+- Process-exit event sends use bounded endpoint queues. Delivery retry under
+  indefinite service backpressure remains an explicit future boundary in
+  `docs/protocols/process_events.md`.
