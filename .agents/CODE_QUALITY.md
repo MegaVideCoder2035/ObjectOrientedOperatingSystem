@@ -118,5 +118,7 @@ This file tracks concrete readability and maintenance work. It complements
   so high BAR addresses cannot wrap into allocator bookkeeping.
 - 2026-12-25: VT-d capability decoding is pure and host-tested. Boot maps only
   DMAR-listed register pages through the device mapping entry point, checks
-  version and supported address width, and leaves translation disabled until
-  context-table setup is implemented.
+  version and supported address width before installing root tables.
+- 2026-12-25: VT-d startup allocates zeroed root tables and waits for RTPS and
+  TES status after the corresponding commands. Empty root tables intentionally
+  deny all device DMA until a device context is installed.

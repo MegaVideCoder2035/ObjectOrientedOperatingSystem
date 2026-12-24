@@ -74,10 +74,12 @@ constexpr uint32_t kErofsModuleImageCapacity = 128U * 1024U;
 constexpr uint32_t kRamBlockModuleImageCapacity = 128U * 1024U;
 constexpr uint64_t kPhysicalReadLimit = 1ULL << 30;
 constexpr uint32_t kDmarScratchBytes = 64U * 1024U;
+constexpr uint32_t kVtdCommandWaitSpins = 1000000;
 
 uint8_t g_dmar_scratch[kDmarScratchBytes]{};
 DmarInfo g_dmar_info{};
 VtdCapabilities g_vtd_capabilities[kMaximumDmarUnits]{};
+uint64_t g_vtd_root_tables[kMaximumDmarUnits]{};
 bool g_dmar_available = false;
 
 uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
@@ -105,7 +107,7 @@ bool ReadPhysical(void* context, uint64_t address, uint8_t* output,
   return true;
 }
 
-bool ProbeVtdUnits() {
+bool InitializeVtdUnits() {
   if (!g_dmar_available || g_dmar_info.unit_count == 0) return false;
   for (uint32_t index = 0; index < g_dmar_info.unit_count; ++index) {
     const uint64_t base = g_dmar_info.units[index].register_base;
@@ -125,6 +127,28 @@ bool ProbeVtdUnits() {
         g_vtd_capabilities[index].max_guest_address_width < 38) {
       return false;
     }
+    const uint64_t root_table = AllocatePageTable();
+    if (root_table == 0) return false;
+    g_vtd_root_tables[index] = root_table;
+    *reinterpret_cast<volatile uint64_t*>(base + 0x20) = root_table;
+    *reinterpret_cast<volatile uint32_t*>(base + 0x18) = 1u << 30;
+    bool root_accepted = false;
+    for (uint32_t spin = 0; spin < kVtdCommandWaitSpins; ++spin) {
+      if ((registers[7] & (1u << 30)) != 0) {
+        root_accepted = true;
+        break;
+      }
+    }
+    if (!root_accepted) return false;
+    *reinterpret_cast<volatile uint32_t*>(base + 0x18) = 1u << 31;
+    bool translation_enabled = false;
+    for (uint32_t spin = 0; spin < kVtdCommandWaitSpins; ++spin) {
+      if ((registers[7] & (1u << 31)) != 0) {
+        translation_enabled = true;
+        break;
+      }
+    }
+    if (!translation_enabled) return false;
   }
   return true;
 }
@@ -3083,8 +3107,9 @@ extern "C" void kmain(uint32_t multiboot_magic,
   if (dmar_status == DmarParseStatus::kOk) {
     g_dmar_available = true;
     WriteSerialLine("OOOS: ACPI DMAR table parsed");
-    if (ProbeVtdUnits()) {
+    if (InitializeVtdUnits()) {
       WriteSerialLine("OOOS: VT-d register unit probed");
+      WriteSerialLine("OOOS: VT-d deny-all translation enabled");
     } else {
       WriteSerialLine("OOOS: VT-d register probe failed; device DMA disabled");
     }

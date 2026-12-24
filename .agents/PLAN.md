@@ -1133,6 +1133,14 @@ version and 39-bit second-level address support before marking the unit
 available; it does not set global translation enable or grant any device. The
 generic page mapper remains capped at the first GiB of allocator-managed RAM.
 Finding 29 caught and fixed an attempted broadening of that generic boundary.
-Host parser/capability tests and the QEMU q35 boot check pass. Next, build and
-load VT-d root/context tables and prove a device domain can be enabled with a
-small approved DMA mapping.
+Host parser/capability tests and the QEMU q35 boot check pass.
+
+## Completed increment: enable VT-d with a deny-all root table
+
+For each parsed remapping unit, boot now allocates a zeroed root table, writes
+RTADDR, requests root-table activation, and enables translation only after the
+hardware reports both RTPS and TES. The empty root has no present bus or device
+contexts, so it grants no DMA mappings. QEMU q35 with Intel VT-d reports the
+unit probed and deny-all translation enabled while the existing boot smoke
+continues to pass. Next, add PCI function discovery and install one translated
+context with an explicitly mapped DMA page.

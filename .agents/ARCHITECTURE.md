@@ -49,9 +49,9 @@ through the block protocol. Until IOMMU translation is active, no bus-mastering
 device capability may be granted.
 The kernel can now parse ACPI DMAR through the firmware RSDP and RSDT/XSDT
 tables and map/read the remapping-unit version and capabilities. VT-d
-translation and device domains remain unimplemented. Ordinary RAM page mapping
-stays limited to allocator-managed memory; authorized device mappings use a
-separate API.
+translation is enabled with empty root tables (deny-all); device domains and
+DMA mappings remain unimplemented. Ordinary RAM page mapping stays limited to
+allocator-managed memory; authorized device mappings use a separate API.
 
 Boot initializes minimum kernel mechanisms and uses the embedded EROFS image
 reader to load the VFS and essential filesystem driver modules. The VFS process
