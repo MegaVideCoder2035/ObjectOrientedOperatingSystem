@@ -21,7 +21,9 @@ capability.
 
 ## First implementation target
 
-The first IOMMU target is QEMU Intel VT-d, discovered from the ACPI DMAR table.
+The first IOMMU target is QEMU Intel VT-d. The kernel now discovers and parses
+the ACPI DMAR table through the firmware RSDP/RSDT/XSDT chain; translation is
+not enabled yet.
 The first device module is PCI `virtio-blk`; it consumes the existing block
 protocol v1 and is launched as a ring-3 process. The QEMU test image includes an
 explicit block backend and VT-d. No PCI bus-mastering capability is issued

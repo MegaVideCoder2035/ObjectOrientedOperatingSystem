@@ -47,6 +47,8 @@ receive arbitrary physical DMA authority. QEMU Intel VT-d is the first IOMMU
 target. A ring-3 virtio-blk module owns virtqueue policy and talks to VFS clients
 through the block protocol. Until IOMMU translation is active, no bus-mastering
 device capability may be granted.
+The kernel can now parse ACPI DMAR through the firmware RSDP and RSDT/XSDT
+tables; VT-d translation and device domains remain unimplemented.
 
 Boot initializes minimum kernel mechanisms and uses the embedded EROFS image
 reader to load the VFS and essential filesystem driver modules. The VFS process

@@ -352,3 +352,12 @@ full are still open boundaries.
   reply status consistency, and 64-bit block-number serialization. No further
   correctness issues were found. `make test`, `make modules`, and `make check`
   pass.
+
+## IOMMU boot discovery review (2026-12-25)
+
+- Reviewed ACPI RSDP scanning, RSDT/XSDT bounds and checksums, DMAR table
+  staging, remapping-unit lengths, and the kernel physical-read limit. No new
+  correctness defects were found. Host tests cover a valid synthetic ACPI
+  chain and malformed DMAR data; QEMU q35 with Intel VT-d confirms that the
+  firmware table is found. Translation is still disabled, so this review makes
+  no claim about DMA isolation yet.

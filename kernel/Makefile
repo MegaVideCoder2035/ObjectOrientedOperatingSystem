@@ -50,6 +50,7 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/kernel/include/ooos/memory.h \
 	$(ROOT)/kernel/include/ooos/message.h $(ROOT)/kernel/include/ooos/process_launch.h \
 	$(ROOT)/kernel/include/ooos/native_messages.h \
+	$(ROOT)/kernel/include/ooos/iommu.h \
 	$(ROOT)/kernel/include/ooos/serial.h \
 	$(ROOT)/core/include/ooos/serialization.h $(ROOT)/kernel/include/ooos/service.h \
 	$(ROOT)/kernel/include/ooos/syscall.h \
@@ -319,10 +320,13 @@ check: $(KERNEL)
 	@$(MAKE) --no-print-directory iso
 	@set -e; serial_log="$(BUILD)/qemu-serial.log"; \
 	rm -f "$$serial_log"; \
-	timeout 5s qemu-system-x86_64 -cdrom "$(ISO)" -display none \
+	timeout 5s qemu-system-x86_64 -machine q35,accel=tcg \
+		-device intel-iommu,intremap=off -m 128M \
+		-cdrom "$(ISO)" -display none \
 		-serial "file:$$serial_log" -no-reboot -no-shutdown >/dev/null 2>&1 || true; \
 	grep -F "OOOS: GDT and IDT installed" "$$serial_log"; \
 	grep -F "OOOS: physical memory allocator initialized" "$$serial_log"; \
+	grep -F "OOOS: ACPI DMAR table parsed" "$$serial_log"; \
 	grep -F "OOOS: boot information smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: memory mapping smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: address space teardown smoke test passed" "$$serial_log"; \

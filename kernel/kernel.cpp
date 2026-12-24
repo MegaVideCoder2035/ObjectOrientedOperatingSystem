@@ -13,6 +13,7 @@
 #include "ooos/folder_service.h"
 #include "ooos/kernel_allocator.h"
 #include "ooos/handle.h"
+#include "ooos/iommu.h"
 #include "ooos/memory.h"
 #include "ooos/message.h"
 #include "ooos/module_memory_target.h"
@@ -71,6 +72,11 @@ constexpr uint32_t kDiscoveryModuleImageCapacity = 64U * 1024U;
 constexpr uint32_t kVfsModuleImageCapacity = 128U * 1024U;
 constexpr uint32_t kErofsModuleImageCapacity = 128U * 1024U;
 constexpr uint32_t kRamBlockModuleImageCapacity = 128U * 1024U;
+constexpr uint64_t kPhysicalReadLimit = 1ULL << 30;
+constexpr uint32_t kDmarScratchBytes = 64U * 1024U;
+
+uint8_t g_dmar_scratch[kDmarScratchBytes]{};
+DmarInfo g_dmar_info{};
 
 uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
 uint32_t g_module_smoke_image_size = 0;
@@ -85,6 +91,17 @@ uint32_t g_ram_block_module_image_size = 0;
 
 volatile uint16_t* const kVga =
     reinterpret_cast<volatile uint16_t*>(kVgaMemory);
+
+bool ReadPhysical(void* context, uint64_t address, uint8_t* output,
+                  uint32_t length) {
+  (void)context;
+  if (output == nullptr || address >= kPhysicalReadLimit ||
+      length > kPhysicalReadLimit - address) {
+    return false;
+  }
+  memcpy(output, reinterpret_cast<const void*>(address), length);
+  return true;
+}
 
 void* AllocateKernelMemory(void* context, uint64_t size) {
   (void)context;
@@ -3016,6 +3033,14 @@ extern "C" void kmain(uint32_t multiboot_magic,
   InitializeCpuTables();
   InitializeMemory(boot_info);
   WriteSerialLine("OOOS: physical memory allocator initialized");
+  const DmarParseStatus dmar_status = DiscoverDmarTable(
+      ReadPhysical, nullptr, g_dmar_scratch, sizeof(g_dmar_scratch),
+      &g_dmar_info);
+  if (dmar_status == DmarParseStatus::kOk) {
+    WriteSerialLine("OOOS: ACPI DMAR table parsed");
+  } else {
+    WriteSerialLine("OOOS: ACPI DMAR unavailable; device DMA disabled");
+  }
   if (!InitializeKernelAllocator()) {
     Panic("kernel allocator initialization failed");
   }

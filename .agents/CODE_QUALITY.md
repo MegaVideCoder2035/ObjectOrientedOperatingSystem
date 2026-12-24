@@ -109,3 +109,6 @@ This file tracks concrete readability and maintenance work. It complements
   per-structure length checks. Unknown structures are skipped by validated
   length, while malformed remapping units and unsupported address widths are
   rejected before any IOMMU register access.
+- 2026-12-25: ACPI discovery follows firmware-provided RSDP/RSDT/XSDT addresses
+  through a bounded physical-read callback. Checksums are streamed in small
+  chunks, and table data is staged only into caller-provided fixed storage.

@@ -1116,5 +1116,8 @@ device's IOMMU domain; no bus-mastering capability is granted before
 translation. Added a bounded ACPI DMAR parser for remapping-unit records, with
 checksum, structure-length, register-base, and address-width validation. Host
 tests cover a valid unit and malformed/unsupported tables. This increment does
-not enable VT-d yet. Next, discover DMAR from ACPI at boot, enable QEMU VT-d,
-and verify remapping hardware state before creating device domains.
+not enable VT-d yet. The following increment followed firmware pointers from
+the EBDA/BIOS RSDP through RSDT/XSDT, validating table checksums and bounds.
+QEMU q35 now boots with Intel VT-d enabled and the kernel reports DMAR parsed.
+The bug review found no new defect. Next, map remapping-unit registers and
+inspect capabilities/status without enabling translation or granting a device.

@@ -27,10 +27,20 @@ enum class DmarParseStatus : uint8_t {
   kUnsupported,
 };
 
+using PhysicalRead = bool (*)(void* context, uint64_t address, uint8_t* output,
+                              uint32_t length);
+
 // Parses and validates a complete ACPI DMAR table. `available_bytes` bounds
 // every header and remapping-structure read; the ACPI checksum is verified.
 DmarParseStatus ParseDmarTable(const uint8_t* bytes, uint32_t available_bytes,
                                DmarInfo* info);
+
+// Finds the ACPI RSDP in the EBDA/BIOS scan ranges, follows the RSDT or XSDT,
+// and reads the DMAR table through `read_physical`. The caller supplies bounded
+// scratch space for the table; no firmware address is dereferenced directly.
+DmarParseStatus DiscoverDmarTable(PhysicalRead read_physical, void* context,
+                                  uint8_t* scratch, uint32_t scratch_bytes,
+                                  DmarInfo* info);
 
 }  // namespace ooos
 
