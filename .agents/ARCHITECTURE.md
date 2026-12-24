@@ -227,6 +227,12 @@ kernel-level bootstrap service, so name lookup works before any filesystem
 service. Long term only the VFS and EROFS stay kernel-resident; other services
 move to the loader when it exists.
 
+The kernel sends generic process-exit messages to live bootstrap service
+endpoints. The bounded event format is in `docs/protocols/process_events.md`.
+Ring-3 discovery can use these events to reclaim registrations for exited
+owners without adding process-lifecycle rules to the discovery request wire
+protocol.
+
 The kernel now implements the service process lifecycle with `ensure_alive`
 backoff, the discovery protocol codec and service handler, and
 `BootServiceManager::StartProcesses` for the folder, file, and discovery

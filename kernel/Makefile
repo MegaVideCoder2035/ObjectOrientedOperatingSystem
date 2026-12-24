@@ -15,7 +15,8 @@ ISO := $(BUILD)/kernel.iso
 CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding -fno-builtin \
 	-fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-mmx \
 	-mno-sse2 -fno-exceptions -fno-rtti -fno-use-cxa-atexit -Wall -Wextra \
-	-Werror -O2 -g -I$(ROOT)/kernel/include -I$(ROOT)/core/include
+	-Werror -O2 -g -I$(ROOT)/kernel/include -I$(ROOT)/core/include \
+	-I$(ROOT)/module/include
 ASFLAGS := -target x86_64-unknown-none-elf -ffreestanding -c -g
 LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/kernel/linker.ld
 
@@ -211,7 +212,8 @@ $(BUILD)/service_manager.o: $(ROOT)/kernel/service_manager.cpp \
 	$(ROOT)/kernel/include/ooos/service_manager.h $(ROOT)/kernel/include/ooos/service.h \
 	$(ROOT)/kernel/include/ooos/service_process.h $(ROOT)/kernel/include/ooos/vfs.h \
 	$(ROOT)/kernel/include/ooos/process.h $(ROOT)/kernel/include/ooos/folder_service.h \
-	$(ROOT)/kernel/include/ooos/file_service.h | $(BUILD)
+	$(ROOT)/kernel/include/ooos/file_service.h \
+	$(ROOT)/module/include/ooos/process_event_protocol.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/folder_service.o: $(ROOT)/kernel/folder_service.cpp \

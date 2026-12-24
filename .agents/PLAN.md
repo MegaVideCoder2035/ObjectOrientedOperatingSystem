@@ -880,3 +880,13 @@ remains unchanged, including callers that leave `rdx` unspecified. Host
 coverage checks owner results, invalid output pointers, and syscall 9
 compatibility. Discovery can now verify both the message sender and the owner
 of a registered public endpoint without kernel-only service registration logic.
+
+## Completed increment: notify services when a process exits
+
+`BootServiceManager::ProcessExited` now sends a generic version 1 process-exit
+event to each live folder, file, and discovery endpoint. The event codec is
+shared with modules and has host tests for encoding and validation. Host
+service-manager coverage verifies fanout and kernel sender identity. This lets
+ring-3 discovery reclaim service names after their owner exits. Event delivery
+uses the existing bounded endpoint queues; reliable retry under indefinite
+service backpressure remains future work.

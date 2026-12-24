@@ -77,6 +77,8 @@ class BootServiceManager {
   ServiceProcessId DiscoveryServiceProcess() const {
     return discovery_service_process_;
   }
+  EndpointId FolderEndpoint() const { return folder_endpoint_; }
+  EndpointId FilesystemEndpoint() const { return filesystem_endpoint_; }
   EndpointId DiscoveryEndpoint() const { return discovery_endpoint_; }
 
   ServiceStatus LookupService(const char* name, ServiceId* service) const;

@@ -8,6 +8,7 @@
 #include "ooos/file_protocol.h"
 #include "ooos/folder_protocol.h"
 #include "ooos/message.h"
+#include "ooos/process_event_protocol.h"
 #include "ooos/process.h"
 #include "ooos/service_manager.h"
 #include "ooos/service_process.h"
@@ -64,8 +65,10 @@ using ooos::MessageStatus;
 using ooos::ObjectId;
 using ooos::Privilege;
 using ooos::ProcessId;
+using ooos::module::ProcessExitEvent;
 using ooos::ProcessInfo;
 using ooos::ProcessTable;
+using ooos::ProcessStatus;
 using ooos::ServiceClock;
 using ooos::ServiceProcessId;
 using ooos::ServiceProcessInfo;
@@ -643,6 +646,53 @@ int StartAndRouteRequests() {
   return 0;
 }
 
+int ProcessExitFanout() {
+  TestAllocator allocator{0, 0};
+  FakeClock clock{0};
+  ProcessTable processes;
+  processes.Initialize();
+  EndpointTable endpoints;
+  endpoints.Initialize(MessageMemory{&allocator, TestAllocate, TestFree});
+  ServiceProcessManager lifecycle;
+  lifecycle.Initialize(ServiceClock{&clock, ReadClock});
+  BootServiceManager manager;
+  manager.Initialize();
+  const std::vector<uint8_t> image = TestErofsImage();
+  manager.SetErofsImage(image.data(), static_cast<uint32_t>(image.size()));
+  ThreadCapture threads{};
+  manager.SetThreadSink(ServiceThreadSink{&threads, EnsureThread, nullptr,
+                                         nullptr, ReleaseThread});
+  ProcessId folder_process = 0;
+  ProcessId filesystem_process = 0;
+  OOOS_CHECK(manager.StartProcesses(&processes, &endpoints, &lifecycle,
+                                    &folder_process, &filesystem_process) ==
+             ServiceStatus::kOk);
+  ProcessId exited_process = 0;
+  OOOS_CHECK(processes.Create(processes.RootProcess(), Privilege::kUser,
+                              &exited_process) == ProcessStatus::kOk);
+  OOOS_CHECK(manager.ProcessExited(exited_process) == 0);
+
+  const EndpointId targets[] = {manager.FolderEndpoint(),
+                                manager.FilesystemEndpoint(),
+                                manager.DiscoveryEndpoint()};
+  for (const EndpointId target : targets) {
+    ObjectId service_owner = 0;
+    OOOS_CHECK(endpoints.Owner(target, &service_owner) == MessageStatus::kOk);
+    uint8_t wire[ooos::module::kProcessExitEventBytes]{};
+    uint32_t length = 0;
+    ObjectId sender = 0;
+    OOOS_CHECK(endpoints.Receive(target, service_owner, wire, sizeof(wire),
+                                 &length, &sender) == MessageStatus::kOk);
+    OOOS_CHECK(sender == processes.RootProcess());
+    ProcessExitEvent event{};
+    OOOS_CHECK(ooos::module::DecodeProcessExitEvent(wire, length, &event));
+    OOOS_CHECK(event.process_id == exited_process);
+  }
+  endpoints.Shutdown();
+  OOOS_CHECK(allocator.allocations == allocator.frees);
+  return 0;
+}
+
 int ClientErrorsDoNotFailServices() {
   TestAllocator allocator{0, 0};
   FakeClock clock{0};
@@ -909,6 +959,7 @@ int main() {
       {"boot_service_process.legacy_start_rollback", LegacyStartRollback},
       {"boot_service_process.rollback_partial_startup",
        RollbackPartialStartup},
+      {"boot_service_process.process_exit_fanout", ProcessExitFanout},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }
