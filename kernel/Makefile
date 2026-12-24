@@ -119,14 +119,14 @@ $(BUILD)/service.o: $(ROOT)/kernel/service.cpp \
 	$(ROOT)/kernel/include/ooos/service.h $(ROOT)/kernel/include/ooos/message.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/vfs_namespace.o: $(ROOT)/kernel/vfs_namespace.cpp \
-	$(ROOT)/kernel/include/ooos/vfs_namespace.h \
+$(BUILD)/vfs_namespace.o: $(ROOT)/module/services/vfs_namespace.cpp \
+	$(ROOT)/module/include/ooos/vfs_namespace.h \
 	$(ROOT)/kernel/include/ooos/service.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/mount_table.o: $(ROOT)/kernel/mount_table.cpp \
-	$(ROOT)/kernel/include/ooos/mount_table.h \
-	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
+$(BUILD)/mount_table.o: $(ROOT)/module/services/mount_table.cpp \
+	$(ROOT)/module/include/ooos/mount_table.h \
+	$(ROOT)/module/include/ooos/vfs_namespace.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/filesystem.o: $(ROOT)/kernel/filesystem.cpp \
@@ -155,14 +155,15 @@ $(BUILD)/erofs_file_system.o: $(ROOT)/kernel/erofs/erofs_file_system.cpp \
 	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
 	$(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
-	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
+	$(ROOT)/module/include/ooos/vfs_namespace.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/mkerois: $(ROOT)/tools/mkerois.cpp | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) $< -o $@
 
 $(ROOT)/build/module/abi_smoke.elf: $(ROOT)/module/Makefile \
-	$(ROOT)/module/module.ld $(ROOT)/module/examples/abi_smoke.cpp
+	$(ROOT)/module/module.ld $(ROOT)/module/examples/abi_smoke.cpp \
+	$(ROOT)/kernel/folder_protocol.cpp $(ROOT)/kernel/discovery_protocol.cpp
 	$(MAKE) -C $(ROOT)/module all
 
 $(ROOT)/build/module/discovery.elf: $(ROOT)/module/Makefile \
@@ -172,12 +173,20 @@ $(ROOT)/build/module/discovery.elf: $(ROOT)/module/Makefile \
 	$(ROOT)/kernel/discovery_protocol.cpp
 	$(MAKE) -C $(ROOT)/module all
 
+$(ROOT)/build/module/vfs.elf: $(ROOT)/module/Makefile \
+	$(ROOT)/module/module.ld $(ROOT)/module/services/vfs.cpp \
+	$(ROOT)/module/services/vfs_namespace.cpp \
+	$(ROOT)/module/services/mount_table.cpp
+	$(MAKE) -C $(ROOT)/module all
+
 $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
-	$(ROOT)/build/module/abi_smoke.elf $(ROOT)/build/module/discovery.elf
+	$(ROOT)/build/module/abi_smoke.elf $(ROOT)/build/module/discovery.elf \
+	$(ROOT)/build/module/vfs.elf
 	$(BUILD)/mkerois --output $@ --file \
 		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
 		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf --file \
-		boot/discovery.elf=$(ROOT)/build/module/discovery.elf
+		boot/discovery.elf=$(ROOT)/build/module/discovery.elf --file \
+		boot/vfs.elf=$(ROOT)/build/module/vfs.elf
 
 $(BUILD)/boot_erofs_image.o: $(BUILD)/boot.erofs | $(BUILD)
 	@printf '.section .rodata\n.balign 64\n.global kBootErofsImageStart\nkBootErofsImageStart:\n.incbin "%s"\n.global kBootErofsImageEnd\nkBootErofsImageEnd:\n' \
@@ -200,8 +209,8 @@ $(BUILD)/vfs.o: $(ROOT)/kernel/vfs.cpp $(ROOT)/kernel/include/ooos/vfs.h \
 	$(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
-	$(ROOT)/kernel/include/ooos/mount_table.h \
-	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
+	$(ROOT)/module/include/ooos/mount_table.h \
+	$(ROOT)/module/include/ooos/vfs_namespace.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/service_process.o: $(ROOT)/kernel/service_process.cpp \
@@ -313,6 +322,7 @@ check: $(KERNEL)
 	grep -F "OOOS: EROFS module ELF load smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: EROFS discovery module ELF load smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: ring-3 discovery received boot registrations" "$$serial_log"; \
+	grep -F "OOOS: ring-3 VFS service launched" "$$serial_log"; \
 	grep -F "OOOS: process exit notification sent to discovery" "$$serial_log"; \
 	grep -F "OOOS: module ABI smoke process exited" "$$serial_log"; \
 	grep -F "OOOS: ring-3 module echo passed" "$$serial_log"; \

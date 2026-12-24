@@ -14,7 +14,7 @@ LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/module/module.ld
 
 .PHONY: all clean
 
-all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf
+all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf
 
 $(BUILD):
 	mkdir -p $@
@@ -22,11 +22,15 @@ $(BUILD):
 $(BUILD)/abi_smoke.o: $(ROOT)/module/Makefile \
 	$(ROOT)/module/examples/abi_smoke.cpp \
 	$(ROOT)/module/include/ooos/boot_image_protocol.h \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/kernel/include/ooos/folder_protocol.h \
 	$(ROOT)/module/include/ooos/module_smoke_protocol.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $(ROOT)/module/examples/abi_smoke.cpp -o $@
 
-$(BUILD)/abi_smoke.elf: $(BUILD)/abi_smoke.o $(ROOT)/module/module.ld
-	$(LD) $(LDFLAGS) $(BUILD)/abi_smoke.o -o $@
+$(BUILD)/abi_smoke.elf: $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
+	$(BUILD)/folder_protocol.o $(ROOT)/module/module.ld
+	$(LD) $(LDFLAGS) $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
+		$(BUILD)/folder_protocol.o -o $@
 
 $(BUILD)/discovery.o: $(ROOT)/module/Makefile \
 	$(ROOT)/module/services/discovery.cpp \
@@ -44,6 +48,35 @@ $(BUILD)/discovery_protocol.o: $(ROOT)/module/Makefile \
 $(BUILD)/discovery.elf: $(BUILD)/discovery.o $(BUILD)/discovery_protocol.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/discovery.o $(BUILD)/discovery_protocol.o -o $@
+	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
+
+$(BUILD)/vfs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/vfs.cpp \
+	$(ROOT)/module/include/ooos/vfs_namespace.h \
+	$(ROOT)/module/include/ooos/mount_table.h \
+	$(ROOT)/kernel/include/ooos/folder_protocol.h \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $(ROOT)/module/services/vfs.cpp -o $@
+
+$(BUILD)/vfs_namespace.o: $(ROOT)/module/services/vfs_namespace.cpp \
+	$(ROOT)/module/include/ooos/vfs_namespace.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/mount_table.o: $(ROOT)/module/services/mount_table.cpp \
+	$(ROOT)/module/include/ooos/mount_table.h \
+	$(ROOT)/module/include/ooos/vfs_namespace.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/folder_protocol.o: $(ROOT)/kernel/folder_protocol.cpp \
+	$(ROOT)/kernel/include/ooos/folder_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vfs.elf: $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
+	$(BUILD)/mount_table.o $(BUILD)/folder_protocol.o \
+	$(BUILD)/discovery_protocol.o $(ROOT)/module/module.ld
+	$(LD) $(LDFLAGS) $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
+		$(BUILD)/mount_table.o $(BUILD)/folder_protocol.o \
+		$(BUILD)/discovery_protocol.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 
 clean:

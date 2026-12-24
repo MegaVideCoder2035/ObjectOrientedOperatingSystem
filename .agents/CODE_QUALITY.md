@@ -24,9 +24,10 @@ This file tracks concrete readability and maintenance work. It complements
 - `ModuleMemoryTarget` now isolates page operations behind callbacks and has
   host coverage. It is used by the smoke launcher; keep general process
   lifecycle and EROFS byte access as separate testable boundaries.
-- The ABI smoke module now runs at ring 3 and exits through syscall 7. The
-  current bootstrap services still use transitional ring-0 loops; the
-  architecture docs identify moving them to ring 3 as remaining work.
+- The ABI smoke module and VFS now run at ring 3 and exit through syscall 7.
+  Folder namespace and mount table code live under `module/`; kernel file
+  handling remains transitional while the filesystem message boundary is
+  developed.
 - Generic serialization, wire helpers, object policy, and EROFS image parsing
   now live in `core/` and build without kernel dependencies. The boot-image
   endpoint protocol is bounded and host-tested; its kernel adapter remains in
@@ -59,3 +60,7 @@ This file tracks concrete readability and maintenance work. It complements
   coverage. The review found one protocol encoder/decoder status mismatch; Finding 22
   records the issue and its fix. The encoder now rejects unsupported status
   values and the host test verifies it.
+- 2026-12-25: moved VFS folder and mount state into the ring-3 VFS module and
+  extended the folder protocol with bounded mount parameters. The sender ID
+  output is 64-bit and must use a full-width destination in ring-3 services;
+  Finding 23 records the fix for a stack overwrite found during this migration.

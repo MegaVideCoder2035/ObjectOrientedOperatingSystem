@@ -2,9 +2,9 @@
 
 Status: prototype. This document defines the VFS namespace, POSIX-style path
 rules, mount behavior, filesystem driver boundary, and routing rules. The
-current prototype code is in `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`,
-`kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, and the
-host-test-only `kernel/filesystem.cpp`.
+current ring-3 VFS entry point is `module/services/vfs.cpp`, with namespace
+and mount table implementations in `module/services/`. Transitional kernel
+folder/file services and host-test-only filesystem code remain under `kernel/`.
 
 The target service model has one ring-3 VFS process that owns the global folder
 namespace and mount-point table. Each filesystem type has one ring-3 driver
@@ -19,9 +19,9 @@ path resolution through the capability.
 
 ## Interfaces
 
-- `kernel/include/ooos/vfs_namespace.h` defines `FolderTree`. It owns only the
+- `module/include/ooos/vfs_namespace.h` defines `FolderTree`. It owns only the
   folder namespace: root, child names, folder IDs, and parent links.
-- `kernel/include/ooos/mount_table.h` defines `MountTable`. Each record maps a
+- `module/include/ooos/mount_table.h` defines `MountTable`. Each record maps a
   folder to a filesystem-type service, a unique mounted-instance ID, and
   bounded opaque driver parameters. Multiple records can name one service ID,
   so one filesystem-type process can serve multiple mounts.
@@ -68,8 +68,9 @@ Error values from `ResolvePath`:
 The target mount record contains the VFS folder, filesystem-type driver
 service, unique instance ID, and driver-specific instance parameters. One
 driver process can own many such records; there is no process per mount. The
-in-memory record now models these fields with a 48-byte parameter limit, but
-the wire format is not yet implemented.
+Folder protocol version 3 carries up to 48 opaque parameter bytes in each mount
+request. The ring-3 VFS stores them with the mount and forwards the selected
+filesystem service ID and parameters as the mount boundary is extended.
 
 A mount attaches a filesystem service ID to a folder ID. A folder has at most
 one mount.
@@ -96,10 +97,10 @@ one mount.
   image paths become folders below `/erofs`, and `/erofs` is mounted to the
   file service ID. A client resolves `/erofs/etc`, gets the file service
   endpoint, and sends lookup and read requests there.
-- In the current prototype, the folder namespace and file driver storage are
-  shared in kernel memory. The target moves folder and mount state into the
-  ring-3 VFS process and gives each filesystem driver per-mount data
-  namespaces.
+- The current VFS process owns its folder namespace and mount table. The
+  transitional kernel file service still owns EROFS file data and handles file
+  operations; routing those operations through filesystem-type processes is
+  the next migration boundary.
 
 ## File operations
 
@@ -129,9 +130,9 @@ Limits and behavior:
 - Requester capability tokens are not implemented. The file service still uses
   the kernel-supplied sender process ID for owner checks, and payload object IDs
   are not authorization handles.
-- The filesystem-type registration protocol, mount parameter encoding,
-  per-mount filesystem namespaces, and cross-service routing are not
-  implemented.
+- Per-mount filesystem namespaces and cross-service file-operation routing
+  remain future work. The folder protocol now transports opaque mount
+  parameters.
 - Names are byte strings without a defined character set or normalization.
   Dot and dot-dot are rejected as stored folder and file names. The path
   parser still accepts them as path components.

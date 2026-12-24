@@ -1,12 +1,15 @@
 #include <stdint.h>
 
 #include "ooos/boot_image_protocol.h"
+#include "ooos/discovery_protocol.h"
+#include "ooos/folder_protocol.h"
 #include "ooos/module_smoke_protocol.h"
 
 namespace {
 
 constexpr uint64_t kSend = 2;
 constexpr uint64_t kReceive = 3;
+constexpr uint64_t kClose = 6;
 constexpr uint64_t kExit = 7;
 constexpr uint64_t kCreateEndpoint = 8;
 constexpr uint64_t kOpenSendHandle = 9;
@@ -128,6 +131,97 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       Read32(reply + 6) != service_endpoint) {
     Fail();
   }
+
+  uint32_t vfs_endpoint = 0;
+  for (uint32_t attempt = 0; attempt < 64 && vfs_endpoint == 0; ++attempt) {
+    ooos::DiscoveryRequestMessage vfs_lookup{};
+    vfs_lookup.version = ooos::kDiscoveryProtocolVersion;
+    vfs_lookup.request_id = 0x534d4f4bu + attempt;
+    vfs_lookup.request = ooos::DiscoveryRequest::kLookup;
+    vfs_lookup.reply_endpoint = reply_endpoint;
+    vfs_lookup.name_length = 3;
+    vfs_lookup.name[0] = 'v';
+    vfs_lookup.name[1] = 'f';
+    vfs_lookup.name[2] = 's';
+    uint8_t vfs_lookup_wire[ooos::kMaximumDiscoveryMessageSize]{};
+    uint32_t vfs_lookup_length = 0;
+    if (ooos::EncodeDiscoveryRequest(vfs_lookup, vfs_lookup_wire,
+                                     sizeof(vfs_lookup_wire),
+                                     &vfs_lookup_length) !=
+            ooos::DiscoveryProtocolStatus::kOk ||
+        Call(kSend, discovery_send,
+             reinterpret_cast<uint64_t>(vfs_lookup_wire), vfs_lookup_length) !=
+            0) {
+      Fail();
+    }
+    uint8_t vfs_lookup_reply_wire[10]{};
+    uint32_t vfs_lookup_reply_length = 0;
+    if (Call(kReceive, reply_receive,
+             reinterpret_cast<uint64_t>(vfs_lookup_reply_wire),
+             sizeof(vfs_lookup_reply_wire),
+             reinterpret_cast<uint64_t>(&vfs_lookup_reply_length)) != 0) {
+      Fail();
+    }
+    ooos::DiscoveryReplyMessage vfs_lookup_reply{};
+    if (ooos::DecodeDiscoveryReply(vfs_lookup_reply_wire,
+                                   vfs_lookup_reply_length,
+                                   &vfs_lookup_reply) !=
+            ooos::DiscoveryProtocolStatus::kOk ||
+        vfs_lookup_reply.request_id != vfs_lookup.request_id) {
+      Fail();
+    }
+    if (vfs_lookup_reply.status == ooos::ServiceStatus::kOk) {
+      vfs_endpoint = vfs_lookup_reply.endpoint;
+    } else if (vfs_lookup_reply.status != ooos::ServiceStatus::kNotFound) {
+      Fail();
+    }
+  }
+  if (vfs_endpoint == 0) Fail();
+  uint32_t vfs_send = 0;
+  if (Call(kOpenSendHandle, vfs_endpoint,
+           reinterpret_cast<uint64_t>(&vfs_send)) != 0) {
+    Fail();
+  }
+  ooos::FolderRequestMessage create_folder{};
+  create_folder.version = ooos::kFolderProtocolVersion;
+  create_folder.request_id = 0x56465302u;
+  create_folder.request = ooos::FolderRequest::kCreate;
+  create_folder.folder = 1;
+  create_folder.reply_endpoint = reply_endpoint;
+  create_folder.name_length = 5;
+  create_folder.name[0] = 'p';
+  create_folder.name[1] = 'r';
+  create_folder.name[2] = 'o';
+  create_folder.name[3] = 'b';
+  create_folder.name[4] = 'e';
+  uint8_t folder_request_wire[ooos::kMaximumFolderMessageSize]{};
+  uint32_t folder_request_length = 0;
+  if (ooos::EncodeFolderRequest(create_folder, folder_request_wire,
+                                sizeof(folder_request_wire),
+                                &folder_request_length) !=
+          ooos::FolderProtocolStatus::kOk ||
+      Call(kSend, vfs_send, reinterpret_cast<uint64_t>(folder_request_wire),
+           folder_request_length) != 0) {
+    Fail();
+  }
+  uint8_t folder_reply_wire[18]{};
+  uint32_t folder_reply_length = 0;
+  if (Call(kReceive, reply_receive,
+           reinterpret_cast<uint64_t>(folder_reply_wire),
+           sizeof(folder_reply_wire),
+           reinterpret_cast<uint64_t>(&folder_reply_length)) != 0) {
+    Fail();
+  }
+  ooos::FolderReplyMessage folder_reply{};
+  if (ooos::DecodeFolderReply(folder_reply_wire, folder_reply_length,
+                              &folder_reply) !=
+          ooos::FolderProtocolStatus::kOk ||
+      folder_reply.request_id != create_folder.request_id ||
+      folder_reply.status != ooos::ServiceStatus::kOk ||
+      folder_reply.folder != 2) {
+    Fail();
+  }
+  (void)Call(kClose, vfs_send);
 
   uint8_t echo_request[64]{};
   uint32_t echo_request_length = 0;

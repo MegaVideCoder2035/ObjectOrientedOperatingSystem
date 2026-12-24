@@ -973,3 +973,19 @@ preserving actual endpoint ownership, and verify ring-3 registration cleanup
 after module exit. All three were fixed and covered by `make test` and
 `make check`. Process supervision for the ring-3 discovery module and retry
 for indefinitely full process-event queues remain future work.
+
+## Completed increment: launch the ring-3 VFS namespace service
+
+Moved `FolderTree` and `MountTable` implementation and headers from `kernel/`
+to `module/`, and added a ring-3 VFS process that registers through discovery
+and handles folder create, lookup, mount, and path lookup requests. Boot loads
+`boot/vfs.elf` directly from embedded EROFS. The ABI smoke client discovers VFS
+and creates a folder through its message endpoint. Folder protocol version 3
+carries up to 48 opaque mount-parameter bytes alongside the selected
+filesystem-type service ID. Host tests cover the wire format and
+mount-parameter round trip. `make check` confirms VFS ELF launch, but the full
+QEMU user smoke sequence currently stalls after service launch and needs
+debugging before this increment's integration is verified. Transitional
+kernel file handling remains; next, finish the smoke path, then define and
+implement the filesystem driver mount and file-operation message boundary so
+the VFS can route requests to one process per filesystem type.

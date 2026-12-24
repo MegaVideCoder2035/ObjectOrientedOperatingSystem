@@ -287,3 +287,19 @@ full are still open boundaries.
 - No other new correctness issues found in capability ownership, bounded
   offset handling, endpoint reply-owner validation, startup handle delivery,
   or the ring-3 read smoke. `make test` and `make check` passed.
+
+## Ring-3 VFS migration review (2026-12-25)
+
+- Finding 23: discovery and VFS passed a 32-bit stack local to
+  `ReceiveWithSender`, whose output is a 64-bit `ObjectId`. The syscall wrote
+  eight bytes and overwrote adjacent stack data. Changed sender destinations
+  to `uint64_t`; discovery bounds-checks before narrowing the process ID used
+  by its registry. Added a bounded retry in the smoke client for VFS
+  registration startup ordering. Host tests passed. The new full QEMU smoke
+  currently stalls after VFS launch; the outstanding integration issue is
+  tracked in `.agents/PLAN.md` and must be resolved before calling this path
+  verified.
+- Folder protocol version 3 requires mount requests to have no name and
+  carries parameter bytes only for mount. Kernel smoke fixtures and protocol
+  tests cover the validation and round trip. The ring-3 VFS still does not
+  route file operations to filesystem processes; that is the next boundary.

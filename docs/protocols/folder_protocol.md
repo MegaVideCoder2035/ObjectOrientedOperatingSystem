@@ -2,10 +2,10 @@
 
 Status: prototype. The format matches `kernel/include/ooos/folder_protocol.h`
 and `kernel/folder_protocol.cpp`. The current wire version is
-`kFolderProtocolVersion` = 2. Every request and reply carries a version byte
+`kFolderProtocolVersion` = 3. Every request and reply carries a version byte
 and a 32-bit request ID. The service copies the request ID into its reply.
 
-Version 2 adds path lookup and returns the mounted service ID and endpoint.
+Version 2 added path lookup. Version 3 adds opaque mount parameters.
 
 ## Participants
 
@@ -13,21 +13,18 @@ Version 2 adds path lookup and returns the mounted service ID and endpoint.
 - The folder service sends a folder reply to the reply endpoint named in the
   request.
 
-The folder service is a kernel-resident bootstrap service. It runs as a
-separate kernel-level service process with a public listening endpoint, as
-described in `docs/protocols/service_lifecycle.md` and
-`docs/protocols/service_discovery.md`. The requester learns the folder
-endpoint ID through discovery, creates a public reply endpoint, and puts its
-endpoint ID in the request. The service opens a send handle for that endpoint
-with its kernel privilege.
+The VFS is a ring-3 service process with a public listening endpoint. The
+requester learns its endpoint ID through discovery, creates a public reply
+endpoint, and puts its endpoint ID in the request. The VFS opens a send handle
+for that endpoint and verifies that the reply endpoint belongs to the sender.
 
 ## Limits
 
-- Maximum encoded message size: `kMaximumFolderMessageSize` = 64 bytes.
+- Maximum encoded message size: `kMaximumFolderMessageSize` = 112 bytes.
 - Maximum folder name length: `kMaximumFolderName` = 31 bytes.
 - Maximum path length for `kLookupPath`: `kMaximumFolderPath` = 44 bytes.
-- Protocol version: `kFolderProtocolVersion` = 2.
-- Request header size: 19 bytes.
+- Protocol version: `kFolderProtocolVersion` = 3.
+- Request header size: 20 bytes.
 - Reply size: 18 bytes.
 - All multi-byte integers are unsigned 32-bit little-endian values.
 
@@ -37,14 +34,15 @@ Request header layout:
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 1 | protocol version (must be 2) |
+| 0 | 1 | protocol version (must be 3) |
 | 1 | 4 | request ID |
 | 5 | 1 | opcode (`FolderRequest`) |
 | 6 | 4 | start folder ID |
 | 10 | 4 | service ID |
 | 14 | 4 | reply endpoint ID |
 | 18 | 1 | name or path length |
-| 19 | length | name bytes for create/lookup/mount, or path bytes for `kLookupPath` |
+| 19 | 1 | mount parameter length |
+| 20 | variable | name/path bytes followed by mount parameter bytes |
 
 Opcodes:
 
@@ -52,12 +50,14 @@ Opcodes:
 |---|---|---|
 | 1 | `kCreate` | create a child folder under `folder` with `name` |
 | 2 | `kLookup` | find `name` under `folder` |
-| 3 | `kMount` | mount `service` at `folder` |
+| 3 | `kMount` | mount filesystem-type service `service` at `folder`, passing opaque parameters |
 | 4 | `kLookupPath` | resolve a POSIX-style path from `folder` and return its mount route |
 
-For `kCreate`, `kLookup`, and `kMount`, the name length is 1 to 31. For
-`kLookupPath`, the path length is 1 to 44. An encoded request is 19 plus the
-length and must fit in 64 bytes.
+For `kCreate` and `kLookup`, the name length is 1 to 31. A mount has no name;
+its parameter length may be 0 to 48 bytes. `kLookupPath` has a path length of
+1 to 44 and no parameters. An encoded request is 20 plus the name/path and
+parameter lengths, and must fit in 112 bytes. Only mount requests can carry
+parameters; VFS stores and forwards them without interpreting their contents.
 
 Path rules are defined in `docs/protocols/vfs.md`: absolute paths start at the
 root, relative paths start at `folder`, `.` and `..` are supported, repeated
@@ -66,12 +66,12 @@ slashes collapse, and a trailing slash is allowed for folder resolution.
 `EncodeFolderRequest` rejects a null output pointer, a null length pointer, an
 unsupported version, an unknown opcode, or an invalid length with
 `kInvalidRequest`. It rejects a buffer that is too small or an encoded length
-over 64 with `kBufferTooSmall`.
+over 112 with `kBufferTooSmall`.
 
 `DecodeFolderRequest` rejects a null input pointer, a null request pointer,
-length below 19 or above 64, an unsupported version, an unknown opcode, an
+length below 20 or above 112, an unsupported version, an unknown opcode, an
 invalid length for the opcode, and a length that does not equal
-`19 + length` with `kMalformed`. It copies the name or path and adds a null
+`20 + name length + parameter length` with `kMalformed`. It copies the name or path and adds a null
 terminator in the decoded structure.
 
 ## Folder Reply
@@ -80,7 +80,7 @@ Reply layout:
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 1 | protocol version (must be 2) |
+| 0 | 1 | protocol version (must be 3) |
 | 1 | 4 | request ID copied from the request |
 | 5 | 1 | `ServiceStatus` |
 | 6 | 4 | folder ID |

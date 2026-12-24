@@ -116,9 +116,10 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     ring-3 process per filesystem type, such as FAT32 or ext2; each driver can
     serve multiple mounts. A mount request identifies the filesystem driver
     and carries its parameters, such as a disk partition. The kernel keeps
-    only the EROFS access needed to load boot modules. Discovery already runs
-    as a ring-3 process; folder and file handling remain transitional kernel
-    bootstrap implementations during the migration. Services run as ring-3
+    only the EROFS access needed to load boot modules. Discovery and the VFS
+    namespace service now run as ring-3 processes; the legacy kernel folder
+    and file services remain transitional until filesystem message routing is
+    complete. Services run as ring-3
     processes and request hardware access from the kernel. The VFS uses
     POSIX-style paths and mount-aware routing; persistence comes from mounted
     filesystem drivers.

@@ -128,14 +128,14 @@ $(BUILD)/service_process.o: $(ROOT)/kernel/service_process.cpp \
 	$(ROOT)/kernel/include/ooos/service.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
-$(BUILD)/vfs_namespace.o: $(ROOT)/kernel/vfs_namespace.cpp \
-	$(ROOT)/kernel/include/ooos/vfs_namespace.h \
+$(BUILD)/vfs_namespace.o: $(ROOT)/module/services/vfs_namespace.cpp \
+	$(ROOT)/module/include/ooos/vfs_namespace.h \
 	$(ROOT)/kernel/include/ooos/service.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
-$(BUILD)/mount_table.o: $(ROOT)/kernel/mount_table.cpp \
-	$(ROOT)/kernel/include/ooos/mount_table.h \
-	$(ROOT)/kernel/include/ooos/vfs_namespace.h \
+$(BUILD)/mount_table.o: $(ROOT)/module/services/mount_table.cpp \
+	$(ROOT)/module/include/ooos/mount_table.h \
+	$(ROOT)/module/include/ooos/vfs_namespace.h \
 	$(ROOT)/kernel/include/ooos/service.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
@@ -165,15 +165,15 @@ $(BUILD)/erofs_file_system.o: $(ROOT)/kernel/erofs/erofs_file_system.cpp \
 	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
 	$(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
-	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
+	$(ROOT)/module/include/ooos/vfs_namespace.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/vfs.o: $(ROOT)/kernel/vfs.cpp $(ROOT)/kernel/include/ooos/vfs.h \
 	$(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
-	$(ROOT)/kernel/include/ooos/mount_table.h \
-	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
+	$(ROOT)/module/include/ooos/mount_table.h \
+	$(ROOT)/module/include/ooos/vfs_namespace.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/folder_service.o: $(ROOT)/kernel/folder_service.cpp \

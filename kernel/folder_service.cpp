@@ -61,7 +61,10 @@ FolderProtocolStatus FolderService::Handle(const uint8_t* input,
       }
       break;
     case FolderRequest::kMount: {
-      reply.status = filesystem_->MountFolder(request.folder, request.service);
+      uint32_t instance_id = 0;
+      reply.status = filesystem_->MountFolder(
+          request.folder, request.service, request.parameters,
+          request.parameter_length, &instance_id);
       reply.folder = request.folder;
       if (reply.status == ServiceStatus::kOk)
         FillRoute(request.service, &reply);

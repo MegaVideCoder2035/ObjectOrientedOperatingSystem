@@ -45,6 +45,7 @@ BootServiceManager g_boot_services;
 ModuleMemoryTarget g_module_memory_target;
 ProcessId g_module_smoke_process = 0;
 ProcessId g_module_echo_client = 0;
+ProcessId g_vfs_process = 0;
 EndpointId g_boot_image_endpoint = 0;
 uint8_t g_boot_image_request_buffer[kMaximumMessageSize]{};
 
@@ -63,13 +64,16 @@ namespace {
 constexpr uint32_t kVgaWidth = 80;
 constexpr uint32_t kVgaHeight = 25;
 constexpr uintptr_t kVgaMemory = 0xB8000;
-constexpr uint32_t kModuleSmokeImageCapacity = 16U * 1024U;
+constexpr uint32_t kModuleSmokeImageCapacity = 64U * 1024U;
 constexpr uint32_t kDiscoveryModuleImageCapacity = 64U * 1024U;
+constexpr uint32_t kVfsModuleImageCapacity = 64U * 1024U;
 
 uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
 uint32_t g_module_smoke_image_size = 0;
 uint8_t g_discovery_module_image[kDiscoveryModuleImageCapacity]{};
 uint32_t g_discovery_module_image_size = 0;
+uint8_t g_vfs_module_image[kVfsModuleImageCapacity]{};
+uint32_t g_vfs_module_image_size = 0;
 
 volatile uint16_t* const kVga =
     reinterpret_cast<volatile uint16_t*>(kVgaMemory);
@@ -696,6 +700,7 @@ bool RunFolderServiceSmokeTest() {
   request.request = FolderRequest::kMount;
   request.folder = reply.folder;
   request.service = 4;
+  request.name_length = 0;
   if (EncodeFolderRequest(request, request_wire, sizeof(request_wire),
                           &request_length) != FolderProtocolStatus::kOk ||
       service.Handle(request_wire, request_length, reply_wire,
@@ -957,7 +962,7 @@ bool RunErofsBootImageSmokeTest() {
   ErofsImage image;
   if (image.Initialize(BootErofsImageData(), BootErofsImageSize()) !=
           ErofsStatus::kOk ||
-      image.FileCount() != 3) {
+      image.FileCount() != 4) {
     return false;
   }
   ErofsFile file{};
@@ -1002,6 +1007,16 @@ bool RunErofsBootImageSmokeTest() {
   }
   g_discovery_module_image_size = length;
 
+  ErofsFile vfs_file{};
+  if (image.Lookup("boot/vfs.elf", &vfs_file) != ErofsStatus::kOk ||
+      vfs_file.size > sizeof(g_vfs_module_image) ||
+      image.Read(vfs_file, 0, g_vfs_module_image, sizeof(g_vfs_module_image),
+                 &length) != ErofsStatus::kOk ||
+      length != vfs_file.size) {
+    return false;
+  }
+  g_vfs_module_image_size = length;
+
   const uint64_t address_space = AllocateAddressSpace();
   if (address_space == 0) return false;
   g_module_memory_target.Initialize(
@@ -1027,7 +1042,8 @@ bool RunErofsBootImageSmokeTest() {
           }});
   LoadedElf loaded{};
   const ElfLoadStatus load_status = LoadElf64Module(
-      g_module_smoke_image, length, g_module_memory_target.Target(), &loaded);
+      g_module_smoke_image, g_module_smoke_image_size,
+      g_module_memory_target.Target(), &loaded);
   uint64_t physical_address = 0;
   uint64_t page_flags = 0;
   const bool mapped =
@@ -1931,6 +1947,12 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
     Panic("unable to register boot services with discovery");
   }
   WriteSerialLine("OOOS: ring-3 discovery received boot registrations");
+  if (g_vfs_module_image_size == 0 ||
+      !LaunchErofsImageProcess(g_vfs_module_image, g_vfs_module_image_size,
+                               discovery_endpoint, &g_vfs_process)) {
+    Panic("unable to launch ring-3 VFS service");
+  }
+  WriteSerialLine("OOOS: ring-3 VFS service launched");
   if (!LaunchErofsImageProcess(g_module_smoke_image,
                                g_module_smoke_image_size,
                                discovery_endpoint, &g_module_smoke_process, 0,

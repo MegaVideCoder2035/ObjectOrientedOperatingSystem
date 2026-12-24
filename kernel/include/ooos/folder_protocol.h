@@ -9,8 +9,10 @@ namespace ooos {
 
 // Wire format and prototype limits are documented in
 // docs/protocols/folder_protocol.md.
-constexpr uint32_t kMaximumFolderMessageSize = 64;
-constexpr uint8_t kFolderProtocolVersion = 2;
+constexpr uint32_t kMaximumFolderMountParameterBytes = 48;
+constexpr uint32_t kMaximumFolderMessageSize = 20 + kMaximumFolderPath +
+                                               kMaximumFolderMountParameterBytes;
+constexpr uint8_t kFolderProtocolVersion = 3;
 
 struct FolderRequestMessage {
   FolderRequest request;
@@ -19,6 +21,10 @@ struct FolderRequestMessage {
   uint32_t reply_endpoint;
   uint32_t name_length;
   char name[kMaximumFolderPath + 1];
+  // For kMount, `service` is the filesystem-type driver's public endpoint.
+  // Parameters are opaque to VFS and are forwarded to that driver.
+  uint32_t parameter_length;
+  uint8_t parameters[kMaximumFolderMountParameterBytes];
   uint8_t version;
   uint32_t request_id;
 };

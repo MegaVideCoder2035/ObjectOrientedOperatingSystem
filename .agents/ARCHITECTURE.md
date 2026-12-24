@@ -278,8 +278,9 @@ table and routes filesystem requests to filesystem-type driver processes.
 There is one process for each filesystem implementation, not one process per
 mount; a driver can serve multiple mounted instances. A mount request selects
 the driver type and carries mount parameters such as a partition identifier.
-The folder and file services still run as separate ring-0 bootstrap processes
-in this transition. Discovery and its registry already run in ring 3. The
+The ring-3 VFS process and discovery service now run from embedded EROFS.
+Transitional kernel folder and file bootstrap services remain for existing
+clients; the new VFS process owns its own namespace and mount table. The
 in-memory dictionary filesystem driver is kept only for host tests. The kernel
 retains EROFS read access needed by the module loader, not VFS namespace or
 mount state.
@@ -304,10 +305,13 @@ answer VFS messages; the kernel contains no per-format logic.
 
 The VFS separates the folder namespace (`vfs_namespace.h`), mount table
 (`mount_table.h`), and filesystem driver interface (`filesystem_driver.h`).
+The namespace and mount table implementation now live under `module/` with the
+ring-3 VFS process. Folder protocol version 3 carries bounded opaque mount
+parameters. File-operation routing to filesystem-type processes remains open.
 Path lookup is POSIX-style and crosses mount boundaries. The VFS returns the
 selected driver endpoint so clients and filesystem drivers communicate through
-messages. The existing VFS and file service still run as kernel bootstrap
-implementations while their ring-3 replacements are built. The kernel uses
+messages. The old kernel folder and file services remain transitional while
+their complete message paths move to the ring-3 VFS and filesystem services. The kernel uses
 its embedded EROFS reader only to load boot modules; a filesystem-type EROFS
 driver can later expose the same image through the VFS. File reads remain
 chunked over bounded messages. Requester capability tokens and per-driver

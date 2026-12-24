@@ -43,17 +43,17 @@ uint32_t Read32(const uint8_t* bytes) {
 }
 
 bool OpenPublicEndpoint(uint32_t endpoint, uint32_t* handle,
-                        uint32_t* endpoint_owner) {
+                        uint64_t* endpoint_owner) {
   return endpoint != 0 &&
          Call(kOpenSendHandleWithOwner, endpoint,
               reinterpret_cast<uint64_t>(handle),
               reinterpret_cast<uint64_t>(endpoint_owner)) == 0;
 }
 
-void Reply(uint32_t sender, const ooos::DiscoveryRequestMessage& request,
+void Reply(uint64_t sender, const ooos::DiscoveryRequestMessage& request,
            ooos::ServiceStatus status, uint32_t endpoint) {
   uint32_t reply_send = kInvalidHandle;
-  uint32_t reply_owner = 0;
+  uint64_t reply_owner = 0;
   if (!OpenPublicEndpoint(request.reply_endpoint, &reply_send, &reply_owner) ||
       reply_owner != sender) {
     if (reply_send != kInvalidHandle) (void)Call(kClose, reply_send);
@@ -90,7 +90,7 @@ ooos::ServiceStatus ToServiceStatus(
   return ooos::ServiceStatus::kInvalidName;
 }
 
-void HandleRequest(const uint8_t* wire, uint32_t length, uint32_t sender) {
+void HandleRequest(const uint8_t* wire, uint32_t length, uint64_t sender) {
   ooos::module::ProcessExitEvent exit_event{};
   if (ooos::module::DecodeProcessExitEvent(wire, length, &exit_event)) {
     (void)g_registry.RemoveOwner(exit_event.process_id);
@@ -110,7 +110,7 @@ void HandleRequest(const uint8_t* wire, uint32_t length, uint32_t sender) {
     status = ToServiceStatus(g_registry.Lookup(request.name, &endpoint, &owner));
     if (status == ooos::ServiceStatus::kOk) {
       uint32_t send_handle = kInvalidHandle;
-      uint32_t live_owner = 0;
+      uint64_t live_owner = 0;
       if (!OpenPublicEndpoint(endpoint, &send_handle, &live_owner) ||
           live_owner != owner) {
         if (send_handle != kInvalidHandle) (void)Call(kClose, send_handle);
@@ -123,22 +123,26 @@ void HandleRequest(const uint8_t* wire, uint32_t length, uint32_t sender) {
     }
   } else if (request.request == ooos::DiscoveryRequest::kRegister) {
     uint32_t send_handle = kInvalidHandle;
-    uint32_t endpoint_owner = 0;
+    uint64_t endpoint_owner = 0;
     if (!OpenPublicEndpoint(request.service_endpoint, &send_handle,
                             &endpoint_owner) ||
+        endpoint_owner > 0xFFFFFFFFu ||
         (endpoint_owner != sender && sender != kKernelRootProcessId)) {
       if (send_handle != kInvalidHandle) (void)Call(kClose, send_handle);
       status = ooos::ServiceStatus::kPermissionDenied;
     } else {
       (void)Call(kClose, send_handle);
       status = ToServiceStatus(g_registry.Register(
-          request.name, endpoint_owner, request.service_endpoint));
+          request.name, static_cast<uint32_t>(endpoint_owner),
+          request.service_endpoint));
       if (status == ooos::ServiceStatus::kOk)
         endpoint = request.service_endpoint;
     }
   } else if (request.request == ooos::DiscoveryRequest::kUnregister) {
-    status = ToServiceStatus(
-        g_registry.Unregister(request.name, sender, &endpoint));
+    status = sender > 0xFFFFFFFFu
+                 ? ooos::ServiceStatus::kPermissionDenied
+                 : ToServiceStatus(g_registry.Unregister(
+                       request.name, static_cast<uint32_t>(sender), &endpoint));
   }
   Reply(sender, request, status, endpoint);
 }
@@ -157,7 +161,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   uint8_t wire[ooos::kMaximumDiscoveryMessageSize]{};
   for (;;) {
     uint32_t length = 0;
-    uint32_t sender = 0;
+    uint64_t sender = 0;
     const uint64_t status = Call(
         kReceiveWithSender, receive_handle, reinterpret_cast<uint64_t>(wire),
         sizeof(wire), reinterpret_cast<uint64_t>(&length),
