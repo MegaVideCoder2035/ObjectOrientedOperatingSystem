@@ -138,21 +138,29 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
       outcome.status = status;
       return outcome;
     }
-    case NativeSyscall::kOpenSendHandle: {
+    case NativeSyscall::kOpenSendHandle:
+    case NativeSyscall::kOpenSendHandleWithOwner: {
       const EndpointId endpoint = static_cast<EndpointId>(registers[kRdiIndex]);
       const uint64_t out_handle = registers[kRsiIndex];
+      const bool with_owner = call == NativeSyscall::kOpenSendHandleWithOwner;
+      const uint64_t out_owner = with_owner ? registers[kRdxIndex] : 0;
       ProcessInfo info{};
       MessageStatus status = MessageStatus::kOk;
       if (processes_ == nullptr || !processes_->Get(caller, &info)) {
         status = MessageStatus::kPermissionDenied;
-      } else if (!Writable(caller, out_handle, sizeof(uint32_t))) {
+      } else if (!Writable(caller, out_handle, sizeof(uint32_t)) ||
+                 (out_owner != 0 &&
+                  !Writable(caller, out_owner, sizeof(ObjectId)))) {
         status = MessageStatus::kPermissionDenied;
       } else {
         Handle handle = kInvalidHandle;
+        ObjectId owner = 0;
         status = messages_->OpenSendHandle(caller, info.privilege, endpoint,
-                                           &handle);
+                                           &handle,
+                                           out_owner == 0 ? nullptr : &owner);
         if (status == MessageStatus::kOk) {
           *reinterpret_cast<uint32_t*>(out_handle) = handle;
+          if (out_owner != 0) *reinterpret_cast<ObjectId*>(out_owner) = owner;
         }
       }
       outcome.status = status;

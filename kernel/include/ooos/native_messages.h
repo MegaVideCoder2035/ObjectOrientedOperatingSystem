@@ -33,7 +33,8 @@ class NativeMessages {
   // Creates a send handle for an open endpoint when the endpoint is public to
   // userspace or the caller has kernel privilege.
   MessageStatus OpenSendHandle(ObjectId requester, Privilege privilege,
-                               EndpointId endpoint, Handle* out_handle);
+                               EndpointId endpoint, Handle* out_handle,
+                               ObjectId* out_owner = nullptr);
 
   // Sends a message. When the sender channel is full, the payload is copied
   // into a pending send record and `*blocked` is set to true. The process

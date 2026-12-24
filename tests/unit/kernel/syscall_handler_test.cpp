@@ -466,7 +466,8 @@ int OpenSendHandlePrivilege() {
   // private endpoint.
   const ProcessId root = fixture.processes.RootProcess();
   outcome = Invoke(&fixture, root, NativeSyscall::kOpenSendHandle,
-                   private_endpoint, reinterpret_cast<uint64_t>(&opened_handle));
+                   private_endpoint, reinterpret_cast<uint64_t>(&opened_handle),
+                   kBadAddress);
   OOOS_CHECK(outcome.status == MessageStatus::kOk);
   OOOS_CHECK(opened_handle == 0);
 
@@ -484,9 +485,18 @@ int ReceiveWithSenderReportsIdentity() {
                                              &receive_handle, &endpoint) ==
              MessageStatus::kOk);
   Handle send_handle = 0;
-  OOOS_CHECK(fixture.messages.OpenSendHandle(fixture.sender, Privilege::kUser,
-                                             endpoint, &send_handle) ==
-             MessageStatus::kOk);
+  ObjectId endpoint_owner = 0;
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.sender, NativeSyscall::kOpenSendHandleWithOwner, endpoint,
+      reinterpret_cast<uint64_t>(&send_handle),
+      reinterpret_cast<uint64_t>(&endpoint_owner));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(endpoint_owner == fixture.owner);
+  outcome = Invoke(&fixture, fixture.sender,
+                   NativeSyscall::kOpenSendHandleWithOwner,
+                   endpoint, reinterpret_cast<uint64_t>(&send_handle),
+                   kBadAddress);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
 
   const uint8_t payload[] = {0x41, 0x42};
   OOOS_CHECK(Invoke(&fixture, fixture.sender, NativeSyscall::kSend, send_handle,
@@ -495,7 +505,7 @@ int ReceiveWithSenderReportsIdentity() {
   uint8_t received[sizeof(payload)]{};
   uint32_t length = 0;
   ObjectId sender = 0;
-  SyscallOutcome outcome = Invoke(
+  outcome = Invoke(
       &fixture, fixture.owner, NativeSyscall::kReceiveWithSender,
       receive_handle, reinterpret_cast<uint64_t>(received), sizeof(received),
       reinterpret_cast<uint64_t>(&length), kBadAddress);

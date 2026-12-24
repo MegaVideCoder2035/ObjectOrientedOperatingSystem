@@ -20,6 +20,8 @@ enum class NativeSyscall : uint64_t {
   kOpenSendHandle = 9,
   // Like Receive, with the sending process ID written to the r8 address.
   kReceiveWithSender = 10,
+  // Like OpenSendHandle, with the endpoint owner written to the rdx address.
+  kOpenSendHandleWithOwner = 11,
 };
 
 }  // namespace ooos

@@ -42,6 +42,7 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/kernel/include/ooos/kernel_allocator.h \
 	$(ROOT)/kernel/include/ooos/memory.h \
 	$(ROOT)/kernel/include/ooos/message.h $(ROOT)/kernel/include/ooos/process_launch.h \
+	$(ROOT)/kernel/include/ooos/native_messages.h \
 	$(ROOT)/kernel/include/ooos/serial.h \
 	$(ROOT)/kernel/include/ooos/serialization.h $(ROOT)/kernel/include/ooos/service.h \
 	$(ROOT)/kernel/include/ooos/syscall.h \

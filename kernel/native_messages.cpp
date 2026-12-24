@@ -40,7 +40,8 @@ MessageStatus NativeMessages::CreateEndpoint(ObjectId owner,
 MessageStatus NativeMessages::OpenSendHandle(ObjectId requester,
                                              Privilege privilege,
                                              EndpointId endpoint,
-                                             Handle* out_handle) {
+                                             Handle* out_handle,
+                                             ObjectId* out_owner) {
   if (out_handle == nullptr) return MessageStatus::kInvalidMessage;
   bool public_endpoint = false;
   MessageStatus status = endpoints_.Access(endpoint, &public_endpoint);
@@ -48,12 +49,18 @@ MessageStatus NativeMessages::OpenSendHandle(ObjectId requester,
   if (!public_endpoint && privilege != Privilege::kKernel) {
     return MessageStatus::kPermissionDenied;
   }
+  ObjectId owner = 0;
+  if (out_owner != nullptr) {
+    status = endpoints_.Owner(endpoint, &owner);
+    if (status != MessageStatus::kOk) return status;
+  }
   HandleTable* table = handles_.GetOrCreate(requester);
   if (table == nullptr) return MessageStatus::kOutOfMemory;
   Handle handle = kInvalidHandle;
   status = table->Add(endpoint, kRightSend | kRightWait | kRightClose, &handle);
   if (status != MessageStatus::kOk) return status;
   *out_handle = handle;
+  if (out_owner != nullptr) *out_owner = owner;
   return MessageStatus::kOk;
 }
 

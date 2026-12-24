@@ -21,7 +21,7 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 | Memory | Physical allocator/mapping with page ownership metadata, safe freeing, address-space teardown; shared core allocator with bitset chunks and small-portion ledger wired to a fixed kernel arena | `kernel/memory.cpp`, `kernel/kernel.cpp`, `core/allocator.cpp`, `kernel/kernel_allocator.cpp` | Multiboot memory-map parsing, dynamic arena backing, fault teardown, broader mapping tests; long-term EFER.NXE and per-page execute permissions |
 | Processes | Ring-3 user processes and the EROFS ABI smoke module use separate address spaces and startup-info version 2; exited processes are destroyed; ring-0 creation is kernel-only; bootstrap services still use transitional ring-0 loops | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `tests/unit/kernel/` | Move services to ring 3; process/thread creation by processes and user identity authorization |
 | Objects | Policy helpers and process-scoped handle tables with rights have host tests | `kernel/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
-| Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-9; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
+| Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-11; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy and optional sender identity; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Folder, file, and discovery services currently use transitional ring-0 kernel bootstrap loops; intended services are ring-3 processes; EROFS is mounted at `/erofs`; chunked file I/O and user discovery/read checks work; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Move boot services to ring 3 and add requester capability checks |
 | Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs`; boot reads, maps, starts, and discovery-registers one ELF ABI smoke module | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `kernel/discovery_*.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md`, `docs/protocols/service_discovery.md` | General module service lifecycle, block device, and persistence |
@@ -227,7 +227,7 @@ capability-based endpoint handles.
    handle rights, maximum sizes, queue capacity, errors, blocking,
    cancellation, close behavior, and process-exit behavior.
 2. [done] Replace raw endpoint indexes in user syscalls with process-scoped handles.
-   Syscalls 1-9 use per-process handles. Process handle tables are stored in
+   Syscalls 1-11 use per-process handles. Process handle tables are stored in
    `ProcessHandleTables` indexed by process ID. `CreateEndpoint` and
    `OpenSendHandle` create handles.
 3. [done] Add endpoint rights for send, receive, close, and wait.
@@ -871,3 +871,12 @@ receives while leaving message bytes unchanged. Syscall 3 remains compatible.
 Host tests cover sender identity in both paths and invalid output pointers.
 This prepares discovery for ring-3 migration; the bootstrap discovery loop is
 still ring 0 until the next increment.
+
+## Completed increment: expose public endpoint ownership to services
+
+Syscall 11, `OpenSendHandleWithOwner`, returns the endpoint owner process ID
+through an `rdx` output pointer after the normal visibility check. Syscall 9
+remains unchanged, including callers that leave `rdx` unspecified. Host
+coverage checks owner results, invalid output pointers, and syscall 9
+compatibility. Discovery can now verify both the message sender and the owner
+of a registered public endpoint without kernel-only service registration logic.

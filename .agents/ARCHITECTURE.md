@@ -173,7 +173,7 @@ serialization format. Sender identity is not part of the wire layout;
 `ReceiveWithSender` returns it separately as kernel metadata when a service
 needs to authorize a request.
 
-The kernel now implements handle-based endpoints and syscalls 1-10, including
+The kernel now implements handle-based endpoints and syscalls 1-11, including
 `CreateEndpoint` and `OpenSendHandle`, per-sender 64 KiB channels, dynamic
 message storage, endpoint teardown, blocking `Send` with a sender waitlist,
 and blocking `Receive` with copy into the receiver address space. The
@@ -182,6 +182,9 @@ immediate and blocked receives. The process
 context now saves all user general registers and the iretq fields so a blocked
 syscall resumes with its result in `rax`. Syscall argument checks and handle
 dispatch live in `kernel/syscall_handler.cpp`, with host tests. The
+`OpenSendHandleWithOwner` returns the endpoint owner's process ID after the
+public-endpoint or kernel-privilege check, allowing discovery to verify
+registrations without a service-specific syscall. The
 kernel-only process launch contract is decided and implemented: the launcher
 installs initial handles in the child table, writes a startup info block, and
 starts the child with only `rdi` set to that block address. Version 1 has no

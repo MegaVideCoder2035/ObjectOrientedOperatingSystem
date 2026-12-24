@@ -32,6 +32,7 @@ memory. The kernel validates every user pointer and length before it writes.
 | 8 | `CreateEndpoint` | `rdi` = public flag (nonzero means public to userspace), `rsi` = output handle address (u32), `rdx` = output endpoint ID address (u32) |
 | 9 | `OpenSendHandle` | `rdi` = endpoint ID, `rsi` = output handle address (u32) |
 | 10 | `ReceiveWithSender` | Same arguments as `Receive`, plus `r8` = output sender process ID address (u32) |
+| 11 | `OpenSendHandleWithOwner` | Same arguments as `OpenSendHandle`, plus `rdx` = output endpoint owner process ID address (u32) |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -41,7 +42,10 @@ handle has the `receive`, `wait`, and `close` rights. The endpoint ID is what
 the caller puts in the reply endpoint field of service requests.
 `OpenSendHandle` creates a send handle for an open endpoint. It succeeds only
 when the endpoint is public to userspace or the caller has kernel privilege.
-The handle has the `send`, `wait`, and `close` rights.
+The handle has the `send`, `wait`, and `close` rights. `OpenSendHandleWithOwner`
+has the same checks and additionally writes the endpoint owner's process ID to
+the validated address in `rdx`. Keeping the owner result in a separate syscall
+preserves syscall 9 behavior for callers that leave unused registers set.
 
 `ReceiveWithSender` has the same blocking and fitting-message behavior as
 `Receive`. On success it writes the sending process ID as a u32 to the
@@ -260,7 +264,7 @@ Implemented:
   `OpenSendHandle`, `Send`, `Receive`, `Poll`, `Wait`, `CloseHandle`, and
   `DestroyProcess` (`kernel/native_messages.cpp`,
   `tests/unit/kernel/native_messages_test.cpp`).
-- Handle-based syscalls 1-9 in `kernel/kernel.cpp`, including the new
+- Handle-based syscalls 1-11 in `kernel/syscall_handler.cpp`, including the new
   `CreateEndpoint` and `OpenSendHandle` syscalls, uniform status returns,
   explicit receive capacity, and `kInvalidSyscallNumber`.
 - Blocking `Send` with a sender waitlist, round-robin promotion, and
