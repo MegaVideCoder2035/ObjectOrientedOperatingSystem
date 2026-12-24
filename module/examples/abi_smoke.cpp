@@ -1,5 +1,6 @@
 #include <stdint.h>
 
+#include "ooos/boot_image_protocol.h"
 #include "ooos/module_smoke_protocol.h"
 
 namespace {
@@ -44,6 +45,9 @@ uint32_t Read32(const uint8_t* bytes) {
 
 extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   if (startup_info == nullptr || Read32(startup_info) != 2) Fail();
+  const uint32_t startup_handle_count = Read32(startup_info + 4);
+  if (startup_handle_count < 1) Fail();
+  const uint32_t boot_image_handle = Read32(startup_info + 12);
   const uint32_t discovery_endpoint = Read32(startup_info + 8);
   if (discovery_endpoint == 0) Fail();
 
@@ -58,6 +62,44 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
            reinterpret_cast<uint64_t>(&service_endpoint)) != 0 ||
       Call(kCreateEndpoint, 1, reinterpret_cast<uint64_t>(&reply_receive),
            reinterpret_cast<uint64_t>(&reply_endpoint)) != 0) {
+    Fail();
+  }
+
+  uint32_t image_reply_receive = 0;
+  uint32_t image_reply_endpoint = 0;
+  if (Call(kCreateEndpoint, 1,
+           reinterpret_cast<uint64_t>(&image_reply_receive),
+           reinterpret_cast<uint64_t>(&image_reply_endpoint)) != 0) {
+    Fail();
+  }
+  uint8_t image_request[ooos::module::kBootImageRequestBytes]{};
+  if (!ooos::module::EncodeBootImageReadRequest(
+          ooos::module::BootImageReadRequest{0x494d4701u, image_reply_endpoint,
+                                             0, 8},
+          image_request, sizeof(image_request)) ||
+      Call(kSend, boot_image_handle,
+           reinterpret_cast<uint64_t>(image_request), sizeof(image_request)) !=
+          0) {
+    Fail();
+  }
+  uint8_t image_reply_wire[ooos::module::kBootImageReplyHeaderBytes + 8]{};
+  uint32_t image_reply_length = 0;
+  if (Call(kReceive, image_reply_receive,
+           reinterpret_cast<uint64_t>(image_reply_wire),
+           sizeof(image_reply_wire),
+           reinterpret_cast<uint64_t>(&image_reply_length)) != 0) {
+    Fail();
+  }
+  ooos::module::BootImageReadReply image_reply{};
+  if (!ooos::module::DecodeBootImageReadReply(
+          image_reply_wire, image_reply_length, &image_reply) ||
+      image_reply.request_id != 0x494d4701u ||
+      image_reply.status != ooos::module::BootImageStatus::kOk ||
+      image_reply.length != 8 || image_reply.image_size < 8 ||
+      image_reply.bytes[0] != 'O' || image_reply.bytes[1] != 'O' ||
+      image_reply.bytes[2] != 'O' || image_reply.bytes[3] != 'E' ||
+      image_reply.bytes[4] != 'R' || image_reply.bytes[5] != 'O' ||
+      image_reply.bytes[6] != 'F' || image_reply.bytes[7] != 'S') {
     Fail();
   }
 

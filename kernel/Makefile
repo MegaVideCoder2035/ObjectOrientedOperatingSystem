@@ -35,6 +35,7 @@ $(BUILD)/boot_info.o: $(ROOT)/kernel/boot_info.cpp \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
+	$(ROOT)/module/include/ooos/boot_image_protocol.h \
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
 	$(ROOT)/kernel/include/ooos/module_memory_target.h \
 	$(ROOT)/core/include/ooos/wire.h \
@@ -315,6 +316,7 @@ check: $(KERNEL)
 	grep -F "OOOS: process exit notification sent to discovery" "$$serial_log"; \
 	grep -F "OOOS: module ABI smoke process exited" "$$serial_log"; \
 	grep -F "OOOS: ring-3 module echo passed" "$$serial_log"; \
+	grep -F "OOOS: ring-3 boot image capability read passed" "$$serial_log"; \
 	grep -F "OOOS: boot service smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: service process smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: kernel service process scheduled" "$$serial_log"; \

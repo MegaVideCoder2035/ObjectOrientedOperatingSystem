@@ -58,9 +58,9 @@ the window manager translates it into queries to the VGA driver process.
    EROFS (Essential Read-Only Filesystem) is an OOOS boot subsystem and the
    first filesystem mounted in the VFS. It uses an OOOS-defined minimal
    read-only format, not the Linux EROFS format. It contains essential boot
-   modules and their dependencies. The kernel mounts EROFS before starting
-   other services or mounting other filesystems; other filesystems are then
-   mounted through the VFS.
+   modules and their dependencies. The kernel loader reads essential modules directly from embedded EROFS. The
+   ring-3 VFS mounts EROFS first using the private kernel read capability, then
+   mounts other filesystems through the VFS.
 
 8. From the point of view of its fields an object is JSON-like dictionary (binary encoded).
    That is, either an integer, or string, or a list of objects, or a hash-map (with string) keys of objects.

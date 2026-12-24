@@ -1,4 +1,5 @@
 #include "ooos/boot_info.h"
+#include "ooos/boot_image_protocol.h"
 #include "ooos/compat_fs.h"
 #include "ooos/cpu.h"
 #include "ooos/discovery_protocol.h"
@@ -44,6 +45,8 @@ BootServiceManager g_boot_services;
 ModuleMemoryTarget g_module_memory_target;
 ProcessId g_module_smoke_process = 0;
 ProcessId g_module_echo_client = 0;
+EndpointId g_boot_image_endpoint = 0;
+uint8_t g_boot_image_request_buffer[kMaximumMessageSize]{};
 
 bool UserRangeMapped(ProcessId process_id, uint64_t address, uint64_t length);
 bool UserRangeWritable(ProcessId process_id, uint64_t address,
@@ -1541,7 +1544,8 @@ bool EnsureKernelServiceThread(ProcessId process, void (*entry)(void*),
 bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
                              uint32_t discovery_endpoint,
                              ProcessId* out_process,
-                             ProcessId existing_process = 0) {
+                             ProcessId existing_process = 0,
+                             EndpointId boot_image_endpoint = 0) {
   if (image == nullptr || image_size == 0 || out_process == nullptr)
     return false;
   ProcessId process = existing_process;
@@ -1617,9 +1621,22 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
     return false;
   }
   const uint64_t stack_top = kModuleStackAddress + kModulePageSize;
+  if (boot_image_endpoint != 0) {
+    Handle capability_handle = kInvalidHandle;
+    if (g_messages.OpenSendHandle(process, Privilege::kKernel,
+                                  boot_image_endpoint,
+                                  &capability_handle) != MessageStatus::kOk) {
+      (void)g_scheduler.Exit(process);
+      (void)g_processes.Destroy(process);
+      return false;
+    }
+  }
   if (g_launcher.Launch(process, loaded.entry_point, stack_top - 8,
                         kModuleStartupAddress, KernelProcessMemoryWriter(),
                         discovery_endpoint) != ProcessStatus::kOk) {
+    WakeList wakes;
+    g_messages.DestroyProcess(process, &wakes);
+    ApplyMessageWakes(wakes);
     (void)g_scheduler.Exit(process);
     (void)g_processes.Destroy(process);
     return false;
@@ -1655,6 +1672,65 @@ bool SendBootServiceRegistration(EndpointId discovery_endpoint,
       discovery_endpoint, g_processes.RootProcess(), wire, length, &wakes);
   ApplyMessageWakes(wakes);
   return status == MessageStatus::kOk;
+}
+
+void PumpBootImageCapability() {
+  if (g_boot_image_endpoint == 0) return;
+  const ObjectId kernel_owner = g_processes.RootProcess();
+  uint32_t request_length = 0;
+  ObjectId sender = 0;
+  WakeList wakes;
+  const MessageStatus receive = g_messages.Endpoints().Receive(
+      g_boot_image_endpoint, kernel_owner, g_boot_image_request_buffer,
+      sizeof(g_boot_image_request_buffer), &request_length, &sender, &wakes);
+  ApplyMessageWakes(wakes);
+  if (receive != MessageStatus::kOk) return;
+
+  ooos::module::BootImageReadRequest request{};
+  if (!ooos::module::DecodeBootImageReadRequest(g_boot_image_request_buffer,
+                                                 request_length, &request)) {
+    return;
+  }
+  ObjectId reply_owner = 0;
+  if (g_messages.Endpoints().Owner(request.reply_endpoint, &reply_owner) !=
+          MessageStatus::kOk ||
+      reply_owner != sender) {
+    return;
+  }
+
+  const uint8_t* image = BootErofsImageData();
+  const uint32_t image_size = BootErofsImageSize();
+  uint16_t bytes_to_read = 0;
+  const uint8_t* data = image;
+  if (request.offset < image_size) {
+    const uint32_t available = image_size - request.offset;
+    bytes_to_read = static_cast<uint16_t>(
+        available < request.capacity ? available : request.capacity);
+    data += request.offset;
+  }
+  uint8_t reply_wire[ooos::module::kBootImageMaximumReplyBytes]{};
+  uint32_t reply_length = 0;
+  if (!ooos::module::EncodeBootImageReadReply(
+          request.request_id, ooos::module::BootImageStatus::kOk, image_size,
+          data, bytes_to_read, reply_wire, sizeof(reply_wire), &reply_length)) {
+    return;
+  }
+  wakes = WakeList{};
+  const MessageStatus send = g_messages.Endpoints().Send(
+      request.reply_endpoint, kernel_owner, reply_wire, reply_length, &wakes);
+  ApplyMessageWakes(wakes);
+  static bool smoke_logged = false;
+  if (send == MessageStatus::kOk && !smoke_logged && request.offset == 0 &&
+      bytes_to_read >= sizeof(kErofsMagic)) {
+    bool magic_matches = true;
+    for (uint32_t index = 0; index < sizeof(kErofsMagic); ++index) {
+      if (data[index] != kErofsMagic[index]) magic_matches = false;
+    }
+    if (magic_matches) {
+      smoke_logged = true;
+      WriteSerialLine("OOOS: ring-3 boot image capability read passed");
+    }
+  }
 }
 
 [[noreturn]] void SwitchToProcess(ProcessId next) {
@@ -1817,6 +1893,13 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
       ServiceStatus::kOk) {
     Panic("boot service process startup failed");
   }
+  Handle boot_image_receive = kInvalidHandle;
+  if (g_messages.CreateEndpoint(g_processes.RootProcess(), false,
+                                &boot_image_receive,
+                                &g_boot_image_endpoint) !=
+      MessageStatus::kOk) {
+    Panic("boot image capability endpoint creation failed");
+  }
   ProcessId discovery_process = 0;
   if (g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
                          &discovery_process) != ProcessStatus::kOk) {
@@ -1850,8 +1933,8 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   WriteSerialLine("OOOS: ring-3 discovery received boot registrations");
   if (!LaunchErofsImageProcess(g_module_smoke_image,
                                g_module_smoke_image_size,
-                               discovery_endpoint,
-                               &g_module_smoke_process)) {
+                               discovery_endpoint, &g_module_smoke_process, 0,
+                               g_boot_image_endpoint)) {
     Panic("unable to launch EROFS module smoke process");
   }
 
@@ -2798,6 +2881,7 @@ extern "C" void SyscallDispatch(uint64_t* registers, uint64_t* frame) {
   }
   const SyscallOutcome outcome = g_syscalls.Dispatch(caller, registers);
   ApplyMessageWakes(outcome.wakes);
+  if (call == NativeSyscall::kSend) PumpBootImageCapability();
   if (outcome.blocked) {
     registers[14] = MessageStatusValue(outcome.status);
     BlockAndSwitchUserProcess(registers, frame, caller);

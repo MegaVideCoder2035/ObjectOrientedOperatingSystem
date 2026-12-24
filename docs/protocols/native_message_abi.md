@@ -228,7 +228,9 @@ The block size is `12 + 4 * handle_count` bytes. The whole block must be in
 writable user memory of the child. A user process reads the discovery endpoint
 ID and calls `OpenSendHandle` to get a send handle to the discovery service.
 The discovery service handoff is documented in
-`docs/protocols/service_discovery.md`.
+`docs/protocols/service_discovery.md`. Initial handles can also carry private
+capabilities; the boot image reader is documented in
+`docs/protocols/boot_image_capability.md`.
 
 First-run register state:
 

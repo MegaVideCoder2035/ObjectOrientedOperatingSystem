@@ -16,6 +16,9 @@ creates those folders below the mount folder.
 
 - The core EROFS reader validates a read-only image and answers path lookup,
   entry enumeration, and bounded reads.
+- A private kernel endpoint can return bounded raw boot-image byte ranges to a
+  ring-3 filesystem process holding its send capability. The byte protocol is
+  specified in `docs/protocols/boot_image_capability.md`.
 - The VFS EROFS driver mounts the image at `/erofs` and answers VFS file
   operations. Create and Write return `kReadOnly`.
 - The boot smoke test reads `boot/abi_smoke.elf` from the image and maps its

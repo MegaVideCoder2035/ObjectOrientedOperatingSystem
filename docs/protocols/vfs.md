@@ -11,9 +11,11 @@ namespace and mount-point table. Each filesystem type has one ring-3 driver
 process, and that process can serve multiple mounted instances. A mount
 request names the filesystem type and carries instance parameters such as a
 device or partition. The VFS keeps those mount-point records and routes
-requests to the selected driver process. The kernel retains EROFS access only
-for loading boot modules; EROFS can also be exposed by a filesystem-type
-driver.
+requests to the selected driver process. The kernel keeps EROFS access for
+loading boot modules and exposes a private read capability that returns bounded
+raw byte ranges to selected ring-3 processes. The EROFS filesystem-type driver
+uses that capability and the core image parser; the kernel does not perform VFS
+path resolution through the capability.
 
 ## Interfaces
 

@@ -39,34 +39,39 @@ kernel while exchanging messages with clients.
 Driver code is not integrated into the kernel implementation. Early boot may
 use only minimum hardware setup and must hand off to module drivers.
 
-Boot initializes minimum kernel mechanisms, locates and mounts EROFS, then
-loads essential modules and starts other services. EROFS (Essential Read-Only
-Filesystem) is a read-only filesystem subsystem included with the kernel and
-the first filesystem mounted in the VFS. It carries essential boot modules and
-their dependencies. Only after EROFS is mounted may other filesystems be
+Boot initializes minimum kernel mechanisms and uses the embedded EROFS image
+reader to load the VFS and essential filesystem driver modules. The VFS process
+then mounts EROFS as the first filesystem through the kernel read capability.
+EROFS (Essential Read-Only Filesystem) carries essential boot modules and their
+dependencies. Only after EROFS is mounted by VFS may other filesystems be
 initialized and mounted. Optional modules may be loaded from any later mounted
-filesystem.
+filesystem. The current boot path still has transitional kernel-owned VFS state.
 
 The EROFS on-disk format is an OOOS-defined minimal read-only format, not the
 Linux EROFS format. Version 1 uses a fixed superblock, a flat entry table of
 normalized relative paths, and file data offsets. The format is documented in
-`docs/protocols/erofs.md`. The bounded reusable reader in `core/include/ooos/erofs.h` and
-`core/erofs_image.cpp` validates the whole image before use. Kernel boot-image
+`docs/protocols/erofs.md`. The bounded reusable reader in
+`core/include/ooos/erofs.h` and `core/erofs_image.cpp` validates the whole
+image before use. Kernel boot-image
 access and address-space loading remain kernel adapters. The
 host builder `tools/mkerois.cpp` creates version 1 images from checked-in boot
 files under `boot/`. The build embeds the generated image in the kernel as
-read-only data. Boot mounts it at `/erofs` through the file service.
+read-only data. A private kernel-owned read capability endpoint gives selected
+ring-3 processes bounded access to raw image byte ranges. The current boot
+mount remains transitional; namespace and mount ownership move to the ring-3
+VFS process.
 
 ### Shared core logic
 
 Pure logic shared by the kernel and userspace lives in `core/`. Core code does
 not depend on kernel headers, privileged instructions, hardware, or syscalls.
-Generic serialization, little-endian wire helpers, the abstract object model,
-and the reusable EROFS image reader
-(`ObjectId`, object records, and field policy) belong here alongside the
-freestanding runtime helpers. General ELF64 and EROFS image parsing are also
-intended to become reusable core libraries; kernel code will retain boot,
-address-space, and image-access adapters. Service implementations that migrate
+Generic serialization, little-endian wire helpers, the abstract object model
+(`ObjectId`, object records, and field policy), and the reusable EROFS image
+reader belong here alongside the freestanding runtime helpers. General ELF64
+parsing is also intended to become a reusable core library. Kernel code retains
+boot, address-space, and image-access adapters. The image-access adapter is a
+private read capability endpoint that returns bounded raw bytes; it does not
+resolve paths or own filesystem state. Service implementations that migrate
 to ring 3 move under the existing `module/` tree. The VFS process will own
 namespace and mount state there, while core may hold only general, reusable
 logic.

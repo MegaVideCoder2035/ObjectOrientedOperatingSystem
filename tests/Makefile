@@ -198,6 +198,9 @@ $(BUILD)/service_manager.o: $(ROOT)/kernel/service_manager.cpp \
 	$(ROOT)/kernel/include/ooos/file_service.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
+$(BUILD)/protocol/boot_image_protocol_test: \
+	$(ROOT)/module/include/ooos/boot_image_protocol.h
+
 # Each test source under tests/unit/<dir>/<name>_test.cpp links the shared
 # objects.
 $(BUILD)/%: $(ROOT)/tests/unit/%.cpp $(SHARED_OBJECTS) $(ROOT)/tests/unit/test_harness.h | $(BUILD)

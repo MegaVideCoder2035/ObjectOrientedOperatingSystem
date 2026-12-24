@@ -21,6 +21,7 @@ $(BUILD):
 
 $(BUILD)/abi_smoke.o: $(ROOT)/module/Makefile \
 	$(ROOT)/module/examples/abi_smoke.cpp \
+	$(ROOT)/module/include/ooos/boot_image_protocol.h \
 	$(ROOT)/module/include/ooos/module_smoke_protocol.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $(ROOT)/module/examples/abi_smoke.cpp -o $@
 
