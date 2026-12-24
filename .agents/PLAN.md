@@ -1266,6 +1266,6 @@ Makefile exposes this through `make modules`. `userspace/` is established as
 the future application source root; its build/runtime contract remains open.
 
 `make modules` builds `build/module/abi_smoke.elf`. `llvm-readelf` confirms it
-is an x86-64 `ET_EXEC` with an executable `PT_LOAD` segment at `0x400000` and
-entry point `0x400000`. The image is not yet packaged into EROFS or started by
-the kernel.
+is an x86-64 `ET_EXEC` with an executable `PT_LOAD` segment in PML4 entry 1.
+This avoids the kernel's shared identity mapping in PML4 entry 0. The image is
+not yet packaged into EROFS or started by the kernel.

@@ -11,9 +11,9 @@ using ooos::ElfLoadStatus;
 using ooos::ElfLoadTarget;
 using ooos::LoadedElf;
 
-constexpr uint64_t kEntry = 0x400001;
-constexpr uint64_t kTextAddress = 0x400000;
-constexpr uint64_t kDataAddress = 0x401000;
+constexpr uint64_t kEntry = 0x0000008000000001ULL;
+constexpr uint64_t kTextAddress = 0x0000008000000000ULL;
+constexpr uint64_t kDataAddress = 0x0000008000001000ULL;
 
 struct TargetState {
   uint32_t begins = 0;
@@ -144,7 +144,7 @@ int RejectsOverlappingAndWritableExecutableSegments() {
   OOOS_CHECK(ooos::LoadElf64Module(image.data(), image.size(), Target(&state),
                                    &loaded) == ElfLoadStatus::kOutOfRange);
 
-  WriteProgram(&image, 0, 5, 0x200, 0x80000000ULL, 4, 8);
+  WriteProgram(&image, 0, 5, 0x200, 0x0000008040000000ULL, 4, 8);
   OOOS_CHECK(ooos::LoadElf64Module(image.data(), image.size(), Target(&state),
                                    &loaded) == ElfLoadStatus::kOutOfRange);
   return 0;

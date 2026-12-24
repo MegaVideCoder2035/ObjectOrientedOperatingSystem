@@ -13,8 +13,9 @@ namespace ooos {
 using ModuleEntry = uint64_t (*)(const uint8_t* startup_info);
 
 constexpr uint32_t kModuleAbiVersion = 1;
-constexpr uint64_t kModuleMinimumAddress = 0x00400000ULL;
-constexpr uint64_t kModuleMaximumAddress = 0x40000000ULL;
+// PML4 entry 0 is reserved for the shared kernel identity mapping.
+constexpr uint64_t kModuleMinimumAddress = 0x0000008000000000ULL;
+constexpr uint64_t kModuleMaximumAddress = 0x0000008040000000ULL;
 constexpr uint32_t kModuleMaximumLoadSegments = 16;
 constexpr uint32_t kModuleMaximumImageBytes = 4U * 1024U * 1024U;
 

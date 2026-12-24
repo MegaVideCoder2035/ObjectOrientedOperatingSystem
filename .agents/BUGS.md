@@ -184,3 +184,12 @@ Status: findings 8-12 are fixed on 2026-12-24.
 No new bugs found in the EROFS VFS mount increment. The bootstrap file service
 is now registered as `file` instead of `native-fs`; host tests cover EROFS
 mounts, read-only create/write, and the test-only dictionary driver.
+
+## ELF module loader review (2026-12-24)
+
+- Finding 13: the first module address window was placed under PML4 entry 0,
+  which every non-kernel address space reserves for the shared kernel identity
+  mapping. A real module load target could not map or replace those addresses.
+  Fixed by moving the version 1 module window to PML4 entry 1 and updating the
+  ABI smoke link address and loader tests. `make test` passes, and
+  `llvm-readelf` confirms the built module segment is in PML4 entry 1.

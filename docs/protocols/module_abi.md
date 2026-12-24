@@ -12,7 +12,9 @@ dynamic linking, relocations, and writable executable segments are unsupported.
 The image may be at most 4 MiB and has at most 16 program headers. `PT_LOAD`
 segments must be readable, have nonzero memory size, have file size no greater
 than memory size, and fit completely in the image and in the low module address
-window `[0x00400000, 0x40000000)`. Segments cannot overlap. Alignment must be
+window `[0x0000008000000000, 0x0000008040000000)`. PML4 entry 0 is reserved
+for the kernel's shared identity mapping, so module images use entry 1.
+Segments cannot overlap. Alignment must be
 one or a power of two and the file and virtual addresses must be congruent.
 The entry point must lie in an executable load segment.
 
