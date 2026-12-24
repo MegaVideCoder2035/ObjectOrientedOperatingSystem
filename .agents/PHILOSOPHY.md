@@ -14,7 +14,7 @@
 4. Receiving a message or having your message received constitute an event. Processes can poll for events without locking,
    or wait on them and sleep until something happens.
 
-5. Number of distinct systemcalls is minimized. The message systemcalls are sending, receiving, polling, and waiting. Yield, close, exit, and similar primitive operations are also allowed as separate systemcalls. Prefer a new message protocol over a new systemcall. Add a systemcall only to send or manage messages.
+5. Number of distinct systemcalls is minimized. The message systemcalls are sending, receiving, polling, and waiting. Yield, close, exit, and similar primitive operations are also allowed as separate systemcalls. Prefer a new message protocol over a new systemcall. Add a systemcall only to send or manage messages. `ReceiveWithSender` is a receive variant that exposes trusted kernel sender metadata to services that enforce ownership; sender identity stays outside message bytes.
 
 Example: to create a file inside folder process sends special message to the folder,
 first indicating the ID of request kind, then length of the folder name, then the name.

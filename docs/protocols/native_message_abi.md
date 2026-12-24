@@ -1,9 +1,9 @@
 # Native Message ABI (version 1)
 
 Status: version 1 is implemented for endpoint creation, send handles, send,
-receive, poll, wait, close, blocking send, blocking receive, process teardown,
-and the kernel-only process launch contract. The implementation status is listed
-at the end of this document.
+receive, receive-with-sender, poll, wait, close, blocking send, blocking
+receive, process teardown, and the kernel-only process launch contract. The
+implementation status is listed at the end of this document.
 
 ## Syscall entry
 
@@ -31,6 +31,7 @@ memory. The kernel validates every user pointer and length before it writes.
 | 7 | `Exit` | none |
 | 8 | `CreateEndpoint` | `rdi` = public flag (nonzero means public to userspace), `rsi` = output handle address (u32), `rdx` = output endpoint ID address (u32) |
 | 9 | `OpenSendHandle` | `rdi` = endpoint ID, `rsi` = output handle address (u32) |
+| 10 | `ReceiveWithSender` | Same arguments as `Receive`, plus `r8` = output sender process ID address (u32) |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -41,6 +42,13 @@ the caller puts in the reply endpoint field of service requests.
 `OpenSendHandle` creates a send handle for an open endpoint. It succeeds only
 when the endpoint is public to userspace or the caller has kernel privilege.
 The handle has the `send`, `wait`, and `close` rights.
+
+`ReceiveWithSender` has the same blocking and fitting-message behavior as
+`Receive`. On success it writes the sending process ID as a u32 to the
+validated address in `r8`, in addition to the message length in `r10`. For a
+blocked receive, both values are written before the receiver is woken. Sender
+identity remains kernel metadata and is not added to message bytes. Processes
+that do not need sender identity can continue using syscall 3.
 
 `Yield`, `Close`, and `Exit` stay as syscalls. `PHILOSOPHY.md` item 5 is not a
 strict limit. Prefer a new message protocol over a new syscall. Add a syscall
@@ -146,7 +154,8 @@ C++ structure layout, padding, or native endianness.
   `kernel/include/ooos/serialization.h` and
   `kernel/include/ooos/serialization.cpp` for the JSON-like value model.
 - Sender identity is not in the wire layout. The endpoint separates senders
-  into distinct channels.
+  into distinct channels. `ReceiveWithSender` returns the sender process ID as
+  kernel metadata without changing the message bytes.
 - Protocol documents define payload fields, version bytes, and request IDs on
   top of this layout.
 

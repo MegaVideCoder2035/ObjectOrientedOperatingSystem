@@ -455,7 +455,8 @@ MessageStatus EndpointTable::WaitReceive(EndpointId endpoint,
                                          ObjectId receiver,
                                          uint64_t buffer_address,
                                          uint32_t capacity,
-                                         uint64_t out_length_address) {
+                                         uint64_t out_length_address,
+                                         uint64_t out_sender_address) {
   Endpoint* target = nullptr;
   const MessageStatus resolved = Resolve(endpoint, &target);
   if (resolved != MessageStatus::kOk) return resolved;
@@ -470,6 +471,7 @@ MessageStatus EndpointTable::WaitReceive(EndpointId endpoint,
   target->waiter.buffer = buffer_address;
   target->waiter.capacity = capacity;
   target->waiter.out_length = out_length_address;
+  target->waiter.out_sender = out_sender_address;
   return MessageStatus::kOk;
 }
 
@@ -499,6 +501,13 @@ void EndpointTable::DeliverToReceiverWaiter(Endpoint* endpoint,
     copied = copy_.write_u32 != nullptr &&
              copy_.write_u32(copy_.context, waiter.receiver,
                              waiter.out_length, length);
+  }
+  if (copied && waiter.out_sender != 0) {
+    const ObjectId sender = channel.sender;
+    copied = copy_.write_bytes != nullptr &&
+             copy_.write_bytes(
+                 copy_.context, waiter.receiver, waiter.out_sender,
+                 reinterpret_cast<const uint8_t*>(&sender), sizeof(sender));
   }
   const ObjectId receiver = waiter.receiver;
   if (!copied) {
@@ -604,7 +613,7 @@ MessageStatus EndpointTable::Wait(EndpointId endpoint, ObjectId receiver,
   *ready = target->message_count != 0;
   if (!*ready) {
     if (target->waiter.receiver != 0) return MessageStatus::kInvalidMessage;
-    target->waiter = ReceiverWaiter{receiver, false, 0, 0, 0};
+    target->waiter = ReceiverWaiter{receiver, false, 0, 0, 0, 0};
   }
   return MessageStatus::kOk;
 }

@@ -169,12 +169,16 @@ All syscalls return one status value in `rax`: zero for success, or a stable
 error code. Auxiliary output goes to validated user buffers. System services
 define request identifiers and payload schemas. Low-level message payloads use
 a length-prefixed byte layout; higher-level payloads use the bounded
-serialization format. Sender identity is not part of the wire layout.
+serialization format. Sender identity is not part of the wire layout;
+`ReceiveWithSender` returns it separately as kernel metadata when a service
+needs to authorize a request.
 
-The kernel now implements handle-based endpoints and syscalls 1-9, including
+The kernel now implements handle-based endpoints and syscalls 1-10, including
 `CreateEndpoint` and `OpenSendHandle`, per-sender 64 KiB channels, dynamic
 message storage, endpoint teardown, blocking `Send` with a sender waitlist,
-and blocking `Receive` with copy into the receiver address space. The process
+and blocking `Receive` with copy into the receiver address space. The
+`ReceiveWithSender` variant also writes the sender process ID for both
+immediate and blocked receives. The process
 context now saves all user general registers and the iretq fields so a blocked
 syscall resumes with its result in `rax`. Syscall argument checks and handle
 dispatch live in `kernel/syscall_handler.cpp`, with host tests. The

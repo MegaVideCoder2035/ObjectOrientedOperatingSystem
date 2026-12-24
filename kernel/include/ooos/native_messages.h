@@ -48,7 +48,8 @@ class NativeMessages {
   MessageStatus Receive(ObjectId receiver, Handle handle, uint8_t* buffer,
                         uint32_t capacity, uint32_t* out_length,
                         ObjectId* out_sender = nullptr,
-                        WakeList* wakes = nullptr, bool* blocked = nullptr);
+                        WakeList* wakes = nullptr, bool* blocked = nullptr,
+                        uint64_t out_sender_address = 0);
 
   MessageStatus Poll(ObjectId requester, Handle handle, bool* ready);
   // Records the reader as a waiter when no message is ready.

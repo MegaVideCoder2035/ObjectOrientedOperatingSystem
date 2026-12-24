@@ -861,3 +861,13 @@ The ring-3 echo module now uses shared header-only helpers to decode requests
 and encode replies. Host protocol tests cover valid round trips, malformed
 lengths, invalid reply endpoints, null arguments, and capacity limits. Run
 `make test` for those checks and `make check` for the end-to-end QEMU echo.
+
+## Completed increment: expose sender identity to ring-3 message services
+
+Native syscall 10, `ReceiveWithSender`, is the generic receive variant for
+services that need to authorize requests by process identity. It returns the
+sender ID through a validated u32 output pointer for immediate and blocked
+receives while leaving message bytes unchanged. Syscall 3 remains compatible.
+Host tests cover sender identity in both paths and invalid output pointers.
+This prepares discovery for ring-3 migration; the bootstrap discovery loop is
+still ring 0 until the next increment.

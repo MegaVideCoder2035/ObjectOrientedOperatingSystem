@@ -10,6 +10,7 @@ constexpr uint32_t kRdiIndex = 8;
 constexpr uint32_t kRsiIndex = 9;
 constexpr uint32_t kRdxIndex = 12;
 constexpr uint32_t kR10Index = 5;
+constexpr uint32_t kR8Index = 7;
 
 }  // namespace
 
@@ -61,21 +62,33 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
       outcome.status = status;
       return outcome;
     }
-    case NativeSyscall::kReceive: {
+    case NativeSyscall::kReceive:
+    case NativeSyscall::kReceiveWithSender: {
       const Handle handle = static_cast<Handle>(registers[kRdiIndex]);
       const uint64_t buffer = registers[kRsiIndex];
       const uint32_t capacity = static_cast<uint32_t>(registers[kRdxIndex]);
       const uint64_t out_length = registers[kR10Index];
+      const bool with_sender = call == NativeSyscall::kReceiveWithSender;
+      const uint64_t out_sender = with_sender ? registers[kR8Index] : 0;
       MessageStatus status = MessageStatus::kOk;
       if (!Writable(caller, out_length, sizeof(uint32_t))) {
+        status = MessageStatus::kPermissionDenied;
+      } else if (with_sender &&
+                 !Writable(caller, out_sender, sizeof(ObjectId))) {
         status = MessageStatus::kPermissionDenied;
       } else if (capacity != 0 && !Writable(caller, buffer, capacity)) {
         status = MessageStatus::kPermissionDenied;
       } else {
+        ObjectId sender = 0;
         status = messages_->Receive(
             caller, handle, reinterpret_cast<uint8_t*>(buffer), capacity,
-            reinterpret_cast<uint32_t*>(out_length), nullptr, &outcome.wakes,
-            &outcome.blocked);
+            reinterpret_cast<uint32_t*>(out_length),
+            with_sender ? &sender : nullptr, &outcome.wakes, &outcome.blocked,
+            out_sender);
+        if (status == MessageStatus::kOk && with_sender &&
+            !outcome.blocked) {
+          *reinterpret_cast<ObjectId*>(out_sender) = sender;
+        }
       }
       outcome.status = status;
       return outcome;

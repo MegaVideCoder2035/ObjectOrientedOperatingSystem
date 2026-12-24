@@ -149,7 +149,8 @@ class EndpointTable {
   // callback writes into the saved buffer and the receiver wakes with kOk.
   MessageStatus WaitReceive(EndpointId endpoint, ObjectId receiver,
                             uint64_t buffer_address, uint32_t capacity,
-                            uint64_t out_length_address);
+                            uint64_t out_length_address,
+                            uint64_t out_sender_address = 0);
   MessageStatus Poll(EndpointId endpoint, bool* ready) const;
   // Checks that the endpoint is open and reports whether it is public to
   // userspace. Used when a process opens a send handle.
@@ -189,6 +190,7 @@ class EndpointTable {
     uint64_t buffer;
     uint32_t capacity;
     uint64_t out_length;
+    uint64_t out_sender;
   };
 
   struct Endpoint {

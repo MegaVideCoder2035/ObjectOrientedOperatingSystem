@@ -18,6 +18,8 @@ enum class NativeSyscall : uint64_t {
   kExit = 7,
   kCreateEndpoint = 8,
   kOpenSendHandle = 9,
+  // Like Receive, with the sending process ID written to the r8 address.
+  kReceiveWithSender = 10,
 };
 
 }  // namespace ooos

@@ -22,6 +22,7 @@ using ooos::ProcessTable;
 using ooos::SyscallHandler;
 using ooos::SyscallOutcome;
 using ooos::UserRangeCheck;
+using ooos::WakeList;
 
 struct TestAllocator {
   uint32_t allocations;
@@ -133,20 +134,23 @@ void Shutdown(Fixture* fixture) {
 }
 
 void SetRegisters(uint64_t* registers, uint64_t call, uint64_t arg0,
-                  uint64_t arg1 = 0, uint64_t arg2 = 0, uint64_t arg3 = 0) {
+                  uint64_t arg1 = 0, uint64_t arg2 = 0, uint64_t arg3 = 0,
+                  uint64_t arg4 = 0) {
   for (uint32_t index = 0; index < 15; ++index) registers[index] = 0;
   registers[14] = call;  // rax
   registers[8] = arg0;   // rdi
   registers[9] = arg1;   // rsi
   registers[12] = arg2;  // rdx
   registers[5] = arg3;   // r10
+  registers[7] = arg4;   // r8
 }
 
 SyscallOutcome Invoke(Fixture* fixture, ProcessId caller, NativeSyscall call,
                       uint64_t arg0 = 0, uint64_t arg1 = 0, uint64_t arg2 = 0,
-                      uint64_t arg3 = 0) {
+                      uint64_t arg3 = 0, uint64_t arg4 = 0) {
   uint64_t registers[15];
-  SetRegisters(registers, static_cast<uint64_t>(call), arg0, arg1, arg2, arg3);
+  SetRegisters(registers, static_cast<uint64_t>(call), arg0, arg1, arg2, arg3,
+               arg4);
   return fixture->handler.Dispatch(caller, registers);
 }
 
@@ -471,6 +475,58 @@ int OpenSendHandlePrivilege() {
   return 0;
 }
 
+int ReceiveWithSenderReportsIdentity() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  Handle receive_handle = 0;
+  EndpointId endpoint = 0;
+  OOOS_CHECK(fixture.messages.CreateEndpoint(fixture.owner, true,
+                                             &receive_handle, &endpoint) ==
+             MessageStatus::kOk);
+  Handle send_handle = 0;
+  OOOS_CHECK(fixture.messages.OpenSendHandle(fixture.sender, Privilege::kUser,
+                                             endpoint, &send_handle) ==
+             MessageStatus::kOk);
+
+  const uint8_t payload[] = {0x41, 0x42};
+  OOOS_CHECK(Invoke(&fixture, fixture.sender, NativeSyscall::kSend, send_handle,
+                    reinterpret_cast<uint64_t>(payload), sizeof(payload))
+                 .status == MessageStatus::kOk);
+  uint8_t received[sizeof(payload)]{};
+  uint32_t length = 0;
+  ObjectId sender = 0;
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.owner, NativeSyscall::kReceiveWithSender,
+      receive_handle, reinterpret_cast<uint64_t>(received), sizeof(received),
+      reinterpret_cast<uint64_t>(&length), kBadAddress);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  outcome = Invoke(
+      &fixture, fixture.owner, NativeSyscall::kReceiveWithSender,
+      receive_handle, reinterpret_cast<uint64_t>(received), sizeof(received),
+      reinterpret_cast<uint64_t>(&length), reinterpret_cast<uint64_t>(&sender));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && !outcome.blocked);
+  OOOS_CHECK(length == sizeof(payload) && sender == fixture.sender);
+  OOOS_CHECK(received[0] == payload[0] && received[1] == payload[1]);
+
+  length = 0;
+  sender = 0;
+  outcome = Invoke(
+      &fixture, fixture.owner, NativeSyscall::kReceiveWithSender,
+      receive_handle, reinterpret_cast<uint64_t>(received), sizeof(received),
+      reinterpret_cast<uint64_t>(&length), reinterpret_cast<uint64_t>(&sender));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && outcome.blocked);
+  const uint8_t next[] = {0x43};
+  WakeList wakes;
+  OOOS_CHECK(fixture.messages.Send(fixture.sender, send_handle, next,
+                                   sizeof(next), &wakes) == MessageStatus::kOk);
+  OOOS_CHECK(wakes.Count() == 1 && wakes.At(0).process == fixture.owner);
+  OOOS_CHECK(length == sizeof(next) && sender == fixture.sender);
+  OOOS_CHECK(received[0] == next[0]);
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -481,6 +537,7 @@ int main() {
       {"syscall_handler.normal_and_blocking_flow", NormalAndBlockingFlow},
       {"syscall_handler.open_send_handle_privilege", OpenSendHandlePrivilege},
       {"syscall_handler.read_only_output_buffers", ReadOnlyOutputBuffers},
+      {"syscall_handler.receive_with_sender", ReceiveWithSenderReportsIdentity},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

@@ -80,7 +80,8 @@ MessageStatus NativeMessages::Receive(ObjectId receiver, Handle handle,
                                       uint8_t* buffer, uint32_t capacity,
                                       uint32_t* out_length,
                                       ObjectId* out_sender, WakeList* wakes,
-                                      bool* blocked) {
+                                      bool* blocked,
+                                      uint64_t out_sender_address) {
   if (blocked != nullptr) *blocked = false;
   HandleTable* table = handles_.Find(receiver);
   if (table == nullptr) return MessageStatus::kInvalidHandle;
@@ -99,7 +100,7 @@ MessageStatus NativeMessages::Receive(ObjectId receiver, Handle handle,
       received == MessageStatus::kBufferTooSmall) {
     const MessageStatus waiting = endpoints_.WaitReceive(
         endpoint, receiver, reinterpret_cast<uint64_t>(buffer), capacity,
-        reinterpret_cast<uint64_t>(out_length));
+        reinterpret_cast<uint64_t>(out_length), out_sender_address);
     if (waiting != MessageStatus::kOk) return waiting;
     if (blocked != nullptr) *blocked = true;
     return MessageStatus::kOk;
