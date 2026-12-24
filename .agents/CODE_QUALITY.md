@@ -94,3 +94,7 @@ This file tracks concrete readability and maintenance work. It complements
   paths from its own global IDs instead of asking clients to know filesystem
   layout. The path-based read handler validates reply ownership and keeps
   filesystem-local file IDs inside the VFS-to-filesystem exchange.
+- 2026-12-25: defined the block protocol with explicit 64-bit logical block
+  offsets, bounded transfers, per-operation field checks, and reserved-field
+  validation. Host tests cover geometry/read/write messages and invalid
+  operation/length combinations before a device service is added.

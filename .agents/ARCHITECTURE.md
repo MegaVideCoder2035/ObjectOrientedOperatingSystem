@@ -126,10 +126,10 @@ modules; its built-in folder and file services are transitional implementations
 to remove during the migration. The in-memory native dictionary driver exists
 only for host tests.
 Format parsing for compatibility filesystems and optional drivers belongs in
-modules. EROFS is the bootstrapping filesystem exception: its minimal read-only
-implementation is part of the kernel so the loader can read essential modules
-before other filesystem drivers exist. Keep its parser isolated behind a
-narrow interface from kernel mechanisms.
+modules. The reusable EROFS parser lives in `core/`; the kernel uses it only to
+load essential boot modules and a ring-3 EROFS service exposes the embedded
+image through the filesystem protocol. A transitional kernel EROFS adapter
+remains for old boot smoke coverage and is scheduled for removal.
 
 ### Processes and objects
 

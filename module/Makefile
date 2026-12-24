@@ -16,7 +16,13 @@ LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/module/module.ld
 
 all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/erofs.elf \
-	$(BUILD)/filesystem_protocol.o $(BUILD)/vfs_file_protocol.o
+	$(BUILD)/filesystem_protocol.o $(BUILD)/vfs_file_protocol.o \
+	$(BUILD)/block_protocol.o
+
+$(BUILD)/block_protocol.o: $(ROOT)/module/protocols/block_protocol.cpp \
+	$(ROOT)/module/include/ooos/block_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD):
 	mkdir -p $@
