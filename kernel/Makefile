@@ -34,6 +34,11 @@ $(BUILD)/boot_info.o: $(ROOT)/kernel/boot_info.cpp \
 	$(ROOT)/kernel/include/ooos/boot_info.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/iommu.o: $(ROOT)/kernel/iommu.cpp \
+	$(ROOT)/kernel/include/ooos/iommu.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
 	$(ROOT)/module/include/ooos/boot_image_protocol.h \
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
@@ -256,7 +261,7 @@ $(BUILD)/file_service.o: $(ROOT)/kernel/file_service.cpp \
 	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/serial.o $(BUILD)/cpu.o \
+$(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/kernel.o $(BUILD)/serial.o $(BUILD)/cpu.o \
 	$(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o $(BUILD)/process_launch.o \
 	$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o \
 	$(BUILD)/native_messages.o $(BUILD)/syscall_handler.o \
@@ -271,7 +276,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 	$(BUILD)/file_protocol.o $(BUILD)/file_service.o $(BUILD)/runtime.o \
 	$(BUILD)/allocator.o $(BUILD)/kernel_allocator.o \
 	$(BUILD)/mkerois $(BUILD)/boot.erofs $(ROOT)/kernel/linker.ld
-	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/serial.o \
+	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/kernel.o $(BUILD)/serial.o \
 		$(BUILD)/cpu.o $(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o \
 		$(BUILD)/process_launch.o \
 		$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o $(BUILD)/native_messages.o \

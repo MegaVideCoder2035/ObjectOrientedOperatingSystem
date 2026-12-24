@@ -1,0 +1,88 @@
+#include <cstdint>
+#include <vector>
+
+#include "ooos/iommu.h"
+#include "ooos/wire.h"
+#include "test_harness.h"
+
+namespace {
+
+std::vector<uint8_t> DmarImage() {
+  std::vector<uint8_t> image(64, 0);
+  image[0] = 'D';
+  image[1] = 'M';
+  image[2] = 'A';
+  image[3] = 'R';
+  ooos::wire::Write32(image.data() + 4, image.size());
+  image[36] = 0x2F;
+  image[37] = 0;
+  ooos::wire::Write16(image.data() + 48, 0);
+  ooos::wire::Write16(image.data() + 50, 16);
+  image[52] = 1;
+  ooos::wire::Write16(image.data() + 54, 2);
+  ooos::wire::Write64(image.data() + 56, 0xFED90000);
+  uint8_t sum = 0;
+  for (uint8_t byte : image) sum = static_cast<uint8_t>(sum + byte);
+  image[9] = static_cast<uint8_t>(0 - sum);
+  return image;
+}
+
+int ParseValidRemappingUnit() {
+  const std::vector<uint8_t> image = DmarImage();
+  ooos::DmarInfo info{};
+  OOOS_CHECK(ooos::ParseDmarTable(image.data(), image.size(), &info) ==
+             ooos::DmarParseStatus::kOk);
+  OOOS_CHECK(info.host_address_width == 0x2F);
+  OOOS_CHECK(info.unit_count == 1);
+  OOOS_CHECK(info.units[0].register_base == 0xFED90000);
+  OOOS_CHECK(info.units[0].segment == 2);
+  OOOS_CHECK(info.units[0].include_all_devices);
+  return 0;
+}
+
+int RejectBadLengthChecksumAndUnit() {
+  ooos::DmarInfo info{};
+  std::vector<uint8_t> image = DmarImage();
+  OOOS_CHECK(ooos::ParseDmarTable(image.data(), 63, &info) ==
+             ooos::DmarParseStatus::kMalformed);
+  image[63] ^= 1;
+  OOOS_CHECK(ooos::ParseDmarTable(image.data(), image.size(), &info) ==
+             ooos::DmarParseStatus::kMalformed);
+  image = DmarImage();
+  ooos::wire::Write16(image.data() + 50, 15);
+  uint8_t sum = 0;
+  image[9] = 0;
+  for (uint8_t byte : image) sum = static_cast<uint8_t>(sum + byte);
+  image[9] = static_cast<uint8_t>(0 - sum);
+  OOOS_CHECK(ooos::ParseDmarTable(image.data(), image.size(), &info) ==
+             ooos::DmarParseStatus::kMalformed);
+  return 0;
+}
+
+int RejectUnsupportedAndInvalidArguments() {
+  std::vector<uint8_t> image = DmarImage();
+  ooos::DmarInfo info{};
+  image[36] = 64;
+  image[9] = 0;
+  uint8_t sum = 0;
+  for (uint8_t byte : image) sum = static_cast<uint8_t>(sum + byte);
+  image[9] = static_cast<uint8_t>(0 - sum);
+  OOOS_CHECK(ooos::ParseDmarTable(image.data(), image.size(), &info) ==
+             ooos::DmarParseStatus::kUnsupported);
+  OOOS_CHECK(ooos::ParseDmarTable(nullptr, image.size(), &info) ==
+             ooos::DmarParseStatus::kInvalidArgument);
+  OOOS_CHECK(ooos::ParseDmarTable(image.data(), image.size(), nullptr) ==
+             ooos::DmarParseStatus::kInvalidArgument);
+  return 0;
+}
+
+}  // namespace
+
+int main() {
+  const TestCase tests[] = {
+      {"iommu.parse_valid_remapping_unit", ParseValidRemappingUnit},
+      {"iommu.reject_bad_length_checksum_unit", RejectBadLengthChecksumAndUnit},
+      {"iommu.reject_unsupported_and_invalid", RejectUnsupportedAndInvalidArguments},
+  };
+  return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
+}

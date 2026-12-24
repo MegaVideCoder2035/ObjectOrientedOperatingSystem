@@ -105,3 +105,7 @@ This file tracks concrete readability and maintenance work. It complements
   and storage buffers so block operations do not consume the one-page user
   stack. The service checks geometry and transfer bounds before touching data;
   the QEMU smoke verifies a full sector write/readback.
+- 2026-12-25: added bounded ACPI DMAR parsing with whole-table checksum and
+  per-structure length checks. Unknown structures are skipped by validated
+  length, while malformed remapping units and unsupported address widths are
+  rejected before any IOMMU register access.

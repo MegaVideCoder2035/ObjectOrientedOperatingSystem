@@ -40,6 +40,14 @@ exchanging messages with clients.
 Driver code is not integrated into the kernel implementation. Early boot may
 use only minimum hardware setup and must hand off to module drivers.
 
+The first hardware path uses a per-device capability with bounded PCI
+configuration, port/MMIO access, and DMA operations. DMA pages are allocated by
+the kernel and mapped only into that device's IOMMU domain; modules never
+receive arbitrary physical DMA authority. QEMU Intel VT-d is the first IOMMU
+target. A ring-3 virtio-blk module owns virtqueue policy and talks to VFS clients
+through the block protocol. Until IOMMU translation is active, no bus-mastering
+device capability may be granted.
+
 Boot initializes minimum kernel mechanisms and uses the embedded EROFS image
 reader to load the VFS and essential filesystem driver modules. The VFS process
 then mounts EROFS as the first filesystem through the kernel read capability.

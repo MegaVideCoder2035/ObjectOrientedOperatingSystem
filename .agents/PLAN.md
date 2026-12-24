@@ -28,7 +28,7 @@ bugs before adding dependent features.
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-11; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy and optional sender identity; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `core/serialization.cpp`, `core/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Ring-3 VFS owns the global folder tree and mount table, calls selected filesystem processes for mount/enumeration, and provides path-based chunked reads through EROFS; create/write/flush client routing and transitional kernel folder/file retirement remain | `module/services/vfs.cpp`, `module/services/erofs.cpp`, `module/services/vfs_namespace.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_protocol.cpp`, `module/protocols/vfs_file_protocol.cpp`, `kernel/folder_service.cpp`, `kernel/file_service.cpp`, `docs/protocols/filesystem_service.md`, `docs/protocols/vfs_file_service.md`, `tests/unit/protocol/` | Add VFS create/write/flush paths and retire transitional kernel file paths |
-| Storage | EROFS parser is in core and its ring-3 service is mounted/read through VFS; block protocol v1 is consumed by a ring-3 RAM service with QEMU geometry/write/read coverage; no hardware block driver exists | `core/erofs_image.cpp`, `module/services/erofs.cpp`, `module/services/ram_block.cpp`, `module/include/ooos/block_protocol.h`, `module/protocols/block_protocol.cpp`, `kernel/kernel.cpp`, `docs/protocols/block_device.md`, `docs/protocols/boot_image_capability.md`, `docs/protocols/erofs.md`, `docs/protocols/filesystem_service.md` | Implement the QEMU `virtio-blk` ring-3 driver using kernel-mediated per-device capabilities |
+| Storage | EROFS parser is in core and its ring-3 service is mounted/read through VFS; block protocol v1 is consumed by a ring-3 RAM service with QEMU geometry/write/read coverage; no hardware block driver exists | `core/erofs_image.cpp`, `module/services/erofs.cpp`, `module/services/ram_block.cpp`, `module/include/ooos/block_protocol.h`, `module/protocols/block_protocol.cpp`, `kernel/kernel.cpp`, `docs/protocols/block_device.md`, `docs/protocols/boot_image_capability.md`, `docs/protocols/erofs.md`, `docs/protocols/filesystem_service.md` | Implement QEMU VT-d-backed per-device capabilities, then a ring-3 `virtio-blk` module |
 | Drivers/windowing | No hardware driver modules; ring-3 ABI, discovery, native messages, and service endpoints are available; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add block-device service protocol and QEMU `virtio-blk`; display/input are later Milestone 8 work |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 
@@ -420,8 +420,11 @@ other mounted filesystems. Application and library sources belong in
    endpoint per device service. `module/services/ram_block.cpp` implements a
    ring-3 128-block RAM device; the QEMU smoke discovers it, checks geometry,
    writes a block, then reads and compares all 512 bytes.
-4. Implement a QEMU `virtio-blk` driver module using kernel-mediated
-   per-device capability handles. Then add SATA support through ATA PIO or
+4. [partial] Add ACPI DMAR discovery and QEMU Intel VT-d initialization. Grant a
+   per-device capability only after translation is active; it bounds PCI
+   configuration and port/MMIO access and maps kernel-approved DMA pages only
+   into that device's domain. Keep virtqueue policy in a ring-3 `virtio-blk`
+   module. Then add SATA support through ATA PIO or
    AHCI, NVMe over PCIe, and a floppy controller with geometry and media-change
    behavior. Define the exact handle operations and transport with the first
    hardware driver.
@@ -1104,3 +1107,14 @@ entire block. Storage is volatile and confined to the service's BSS; no
 hardware access is involved. `make test`, `make modules`, and `make check`
 pass. The next step is a QEMU `virtio-blk` driver using selected per-device
 capabilities.
+
+## Completed increment: define the IOMMU-backed device capability and parse DMAR
+
+Recorded the selected boundary in `docs/protocols/device_capability.md`: the
+kernel allocates DMA pages and maps only approved pages into the assigned
+device's IOMMU domain; no bus-mastering capability is granted before
+translation. Added a bounded ACPI DMAR parser for remapping-unit records, with
+checksum, structure-length, register-base, and address-width validation. Host
+tests cover a valid unit and malformed/unsupported tables. This increment does
+not enable VT-d yet. Next, discover DMAR from ACPI at boot, enable QEMU VT-d,
+and verify remapping hardware state before creating device domains.
