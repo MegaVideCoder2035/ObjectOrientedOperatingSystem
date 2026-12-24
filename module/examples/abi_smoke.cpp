@@ -182,21 +182,24 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
            reinterpret_cast<uint64_t>(&vfs_send)) != 0) {
     Fail();
   }
-  ooos::FolderRequestMessage create_folder{};
-  create_folder.version = ooos::kFolderProtocolVersion;
-  create_folder.request_id = 0x56465302u;
-  create_folder.request = ooos::FolderRequest::kCreate;
-  create_folder.folder = 1;
-  create_folder.reply_endpoint = reply_endpoint;
-  create_folder.name_length = 5;
-  create_folder.name[0] = 'p';
-  create_folder.name[1] = 'r';
-  create_folder.name[2] = 'o';
-  create_folder.name[3] = 'b';
-  create_folder.name[4] = 'e';
+
+  // Bad client input must not take down the long-lived VFS process.
+  uint8_t malformed_folder_request[ooos::kFolderRequestHeaderBytes]{};
+  if (Call(kSend, vfs_send,
+           reinterpret_cast<uint64_t>(malformed_folder_request),
+           sizeof(malformed_folder_request)) != 0) {
+    Fail();
+  }
+
+  ooos::FolderRequestMessage invalid_mount{};
+  invalid_mount.version = ooos::kFolderProtocolVersion;
+  invalid_mount.request_id = 0x56465301u;
+  invalid_mount.request = ooos::FolderRequest::kMount;
+  invalid_mount.service = vfs_endpoint;
+  invalid_mount.reply_endpoint = reply_endpoint;
   uint8_t folder_request_wire[ooos::kMaximumFolderMessageSize]{};
   uint32_t folder_request_length = 0;
-  if (ooos::EncodeFolderRequest(create_folder, folder_request_wire,
+  if (ooos::EncodeFolderRequest(invalid_mount, folder_request_wire,
                                 sizeof(folder_request_wire),
                                 &folder_request_length) !=
           ooos::FolderProtocolStatus::kOk ||
@@ -213,6 +216,42 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     Fail();
   }
   ooos::FolderReplyMessage folder_reply{};
+  if (ooos::DecodeFolderReply(folder_reply_wire, folder_reply_length,
+                              &folder_reply) !=
+          ooos::FolderProtocolStatus::kOk ||
+      folder_reply.request_id != invalid_mount.request_id ||
+      folder_reply.status != ooos::ServiceStatus::kInvalidMount) {
+    Fail();
+  }
+
+  ooos::FolderRequestMessage create_folder{};
+  create_folder.version = ooos::kFolderProtocolVersion;
+  create_folder.request_id = 0x56465302u;
+  create_folder.request = ooos::FolderRequest::kCreate;
+  create_folder.folder = 1;
+  create_folder.reply_endpoint = reply_endpoint;
+  create_folder.name_length = 5;
+  create_folder.name[0] = 'p';
+  create_folder.name[1] = 'r';
+  create_folder.name[2] = 'o';
+  create_folder.name[3] = 'b';
+  create_folder.name[4] = 'e';
+  if (ooos::EncodeFolderRequest(create_folder, folder_request_wire,
+                                sizeof(folder_request_wire),
+                                &folder_request_length) !=
+          ooos::FolderProtocolStatus::kOk ||
+      Call(kSend, vfs_send, reinterpret_cast<uint64_t>(folder_request_wire),
+           folder_request_length) != 0) {
+    Fail();
+  }
+  folder_reply_length = 0;
+  if (Call(kReceive, reply_receive,
+           reinterpret_cast<uint64_t>(folder_reply_wire),
+           sizeof(folder_reply_wire),
+           reinterpret_cast<uint64_t>(&folder_reply_length)) != 0) {
+    Fail();
+  }
+  folder_reply = ooos::FolderReplyMessage{};
   if (ooos::DecodeFolderReply(folder_reply_wire, folder_reply_length,
                               &folder_reply) !=
           ooos::FolderProtocolStatus::kOk ||

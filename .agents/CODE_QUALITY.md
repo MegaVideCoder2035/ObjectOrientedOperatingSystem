@@ -71,3 +71,6 @@ This file tracks concrete readability and maintenance work. It complements
   constant and derived the QEMU lookup fixture's array and send lengths from
   that constant and its path length. This removes the duplicated literal that
   caused Finding 24.
+- 2026-12-25: separated fatal receive-syscall failures from malformed client
+  requests in the VFS loop. Invalid input is dropped without terminating the
+  service; the QEMU smoke checks that the next valid request is still handled.

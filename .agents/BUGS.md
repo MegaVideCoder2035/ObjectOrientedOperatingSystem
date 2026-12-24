@@ -311,3 +311,17 @@ full are still open boundaries.
   reply, preventing later module smoke checks. Updated the send length to 30.
   `make test` and `make check` now pass, including VFS folder creation and the
   ring-3 echo path.
+
+## Ring-3 VFS request review (2026-12-25)
+
+- Finding 25: the ring-3 mount handler passed a folder ID directly to
+  `MountTable`, which only checks the numeric range. A nonexistent but
+  in-range folder could therefore consume a mount slot. VFS now checks the
+  folder tree first and replies `kInvalidMount`; the QEMU smoke sends a mount
+  to folder 0 and verifies rejection.
+- Finding 26: any malformed folder request or invalid reply endpoint made the
+  VFS service call its fatal path. A client could terminate the long-lived
+  namespace service with one bad message. VFS now drops that request and
+  continues receiving. The QEMU smoke sends a malformed request, then verifies
+  that a valid mount rejection and folder create still complete.
+- `make test` and `make check` pass with both regressions covered.

@@ -175,9 +175,12 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
       if (reply.status == ooos::ServiceStatus::kOk) FillRoute(reply.folder, &reply);
       break;
     case ooos::FolderRequest::kMount:
-      reply.status = g_vfs.mounts.Mount(
-          request.folder, request.service, request.parameters,
-          request.parameter_length, nullptr);
+      reply.status = g_vfs.folders.IsValid(request.folder)
+                         ? g_vfs.mounts.Mount(
+                               request.folder, request.service,
+                               request.parameters, request.parameter_length,
+                               nullptr)
+                         : ooos::ServiceStatus::kInvalidMount;
       reply.folder = request.folder;
       if (reply.status == ooos::ServiceStatus::kOk) FillRoute(reply.folder, &reply);
       break;
@@ -274,10 +277,11 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     if (Call(kReceiveWithSender, receive_handle,
              reinterpret_cast<uint64_t>(request), sizeof(request),
              reinterpret_cast<uint64_t>(&length),
-             reinterpret_cast<uint64_t>(&sender)) != 0 ||
-        !HandleRequest(request, length, reply, sizeof(reply), &length,
-                       sender)) {
+             reinterpret_cast<uint64_t>(&sender)) != 0) {
       Fail();
     }
+    // Malformed requests and inaccessible reply endpoints are client errors.
+    // Drop them and keep the long-lived VFS service available.
+    (void)HandleRequest(request, length, reply, sizeof(reply), &length, sender);
   }
 }

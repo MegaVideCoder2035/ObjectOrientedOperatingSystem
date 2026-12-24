@@ -996,3 +996,11 @@ folder creation. During the protocol update, a hand-built kernel client sent
 and `make check` pass. Transitional kernel file handling remains; next, define
 and implement the filesystem driver mount and file-operation message boundary
 so the VFS can route requests to one process per filesystem type.
+
+## Completed increment: review ring-3 VFS request handling
+
+Recorded and fixed two service-boundary bugs: mounts accepted nonexistent
+folder IDs, and malformed requests stopped the VFS process. Mount now validates
+the folder against the VFS tree, and malformed requests are dropped while the
+service continues. The QEMU smoke verifies both rejection and successful
+handling of the following folder create. `make test` and `make check` pass.
