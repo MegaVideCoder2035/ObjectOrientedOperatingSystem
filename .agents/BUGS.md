@@ -230,3 +230,10 @@ mounts, read-only create/write, and the test-only dictionary driver.
   exiting process and marking its mounts unavailable before endpoint teardown.
   Host coverage verifies owner-wide removal, and QEMU boots a module that exits
   with a live registration and asserts the cleanup marker.
+
+## Module echo protocol review (2026-12-24)
+
+- No new correctness bugs found in discovery ownership checks, process-exit
+  registration cleanup, or the bounded echo request/reply codec. The codec
+  rejects malformed lengths, zero reply endpoints, null required pointers,
+  and payloads beyond the 56-byte limit. `make test` and `make check` passed.
