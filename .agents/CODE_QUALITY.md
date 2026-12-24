@@ -74,3 +74,8 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-25: separated fatal receive-syscall failures from malformed client
   requests in the VFS loop. Invalid input is dropped without terminating the
   service; the QEMU smoke checks that the next valid request is still handled.
+- 2026-12-25: added a bounded filesystem service wire codec with explicit
+  little-endian fields, per-operation validation, and host tests for mount
+  parameters, enumeration, file chunks, completion, and malformed requests.
+  The codec remains independent from VFS integration so that the filesystem
+  boundary can be reviewed and tested before service migration.

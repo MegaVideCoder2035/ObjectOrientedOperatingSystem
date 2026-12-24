@@ -17,6 +17,8 @@ SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/vfs.o $(BUILD)/folder_service.o $(BUILD)/file_service.o \
 	$(BUILD)/service_manager.o $(BUILD)/process_stubs.o
 
+SHARED_OBJECTS += $(BUILD)/filesystem_protocol.o
+
 SHARED_OBJECTS += $(BUILD)/elf_loader.o $(BUILD)/module_memory_target.o
 
 TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
@@ -52,6 +54,11 @@ $(BUILD)/serialization.o: $(ROOT)/core/serialization.cpp \
 $(BUILD)/folder_protocol.o: $(ROOT)/kernel/folder_protocol.cpp \
 	$(ROOT)/kernel/include/ooos/folder_protocol.h \
 	$(ROOT)/kernel/include/ooos/service.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/filesystem_protocol.o: $(ROOT)/module/protocols/filesystem_protocol.cpp \
+	$(ROOT)/module/include/ooos/filesystem_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 

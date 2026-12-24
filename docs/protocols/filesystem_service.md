@@ -1,0 +1,130 @@
+# Filesystem Service Protocol (prototype)
+
+Status: version 1 defines the message boundary between the ring-3 VFS and one
+ring-3 process for each filesystem type. The VFS owns global folder IDs and
+mount points. A filesystem service owns format-specific state for each mount
+instance. The VFS asks the service to enumerate directories and inserts those
+results into its global folder tree.
+
+Each operation is one request and one reply on the filesystem service's public
+endpoint. The requester creates a reply endpoint and includes its ID in the
+request. The service verifies that the reply endpoint belongs to the request
+sender before replying. Messages are explicitly encoded; native C++ structure
+layout is never used on the wire.
+
+## Limits and request format
+
+- Protocol version: `kFilesystemProtocolVersion` = 1.
+- Request header: 28 bytes.
+- Maximum relative path: 44 bytes.
+- Maximum component name: 31 bytes.
+- Maximum mount parameters: 48 opaque bytes.
+- Maximum read or write chunk: 45 bytes.
+- Maximum request size: 196 bytes.
+- All multi-byte fields are unsigned little-endian integers.
+
+| Offset | Size | Field |
+|---|---:|---|
+| 0 | 1 | version |
+| 1 | 4 | request ID |
+| 5 | 1 | operation |
+| 6 | 4 | VFS mount-instance ID |
+| 10 | 4 | filesystem-local object ID |
+| 14 | 4 | offset, or enumeration cursor |
+| 18 | 4 | reply endpoint ID |
+| 22 | 1 | relative path length |
+| 23 | 1 | name length |
+| 24 | 1 | mount parameter length |
+| 25 | 1 | data length |
+| 26 | 2 | maximum result length |
+| 28 | variable | path, name, parameters, and data in that order |
+
+The payload fields are concatenated in header order. Their lengths must exactly
+match the request size. `path` is relative to the mount root and has no leading
+slash. For lookup and create operations it names the parent directory; `name`
+is the final component. An empty path means the mount root. Nonempty paths are
+normalized relative paths: they have no leading, trailing, or repeated slash,
+empty, dot, or dot-dot components, control bytes, or backslashes. Names are
+one component and follow the same restrictions.
+
+## Operations
+
+| Value | Operation | Request meaning |
+|---:|---|---|
+| 1 | `kMount` | Attach the VFS-assigned mount instance with opaque parameters. |
+| 2 | `kUnmount` | Release one mount instance. |
+| 3 | `kEnumerate` | Return one child of `path` at cursor `offset`; advance the cursor in the reply. |
+| 4 | `kLookup` | Find `name` in `path`; return a filesystem-local file ID and size. |
+| 5 | `kRead` | Read at most `maximum_result_length` bytes from `object` at `offset`. |
+| 6 | `kCreate` | Create an empty file named `name` in `path`. |
+| 7 | `kWrite` | Write the data bytes to `object` at `offset`. |
+| 8 | `kFlush` | Flush one file (`object`) or the whole mount when object is zero. |
+| 9 | `kCreateDirectory` | Create directory `name` in `path`; VFS then assigns its global folder ID. |
+
+The VFS sends `kMount` before using a mount instance and `kUnmount` when the
+mount is removed. A service may support multiple instances at once. Instance
+IDs are assigned by the VFS and are unique for the lifetime of its mount
+table. The service must reject requests for unknown instances.
+
+`kEnumerate` returns one entry per reply. A successful reply names a directory
+or file and gives a cursor strictly greater than the request cursor. The VFS
+repeats until the service returns `kEnd`. This bounds each response and lets
+the VFS recursively populate its global folder tree. A file entry also carries
+its filesystem-local object ID and total byte length.
+
+`kLookup` and `kCreate` return a filesystem-local file object ID. Reads and
+writes use that ID together with the mount-instance ID, so object IDs from two
+mounts cannot collide. Read and write are chunked. A successful read returns
+the requested offset, current total file length, and zero to 45 data bytes; a
+successful write returns the new total file length. A read beyond end returns
+an empty successful chunk.
+
+`kCreateDirectory` returns a filesystem-local directory object ID. VFS assigns
+the global folder ID and retains the association for later operations.
+
+`FilesystemStatus` values:
+
+| Value | Name | Meaning |
+|---:|---|---|
+| 0 | `kOk` | Operation succeeded. |
+| 1 | `kEnd` | Directory enumeration is complete. |
+| 2 | `kInvalidRequest` | Fields are invalid for the operation. |
+| 3 | `kNotFound` | Mount, directory, or file was not found. |
+| 4 | `kAlreadyExists` | The requested entry already exists. |
+| 5 | `kReadOnly` | The operation would modify a read-only filesystem. |
+| 6 | `kNoSpace` | The filesystem has no room for the operation. |
+| 7 | `kIoError` | The driver could not complete the operation. |
+| 8 | `kPermissionDenied` | The caller is not authorized for the operation. |
+
+## Reply format
+
+The reply header is 22 bytes, followed by the entry name and then data:
+
+| Offset | Size | Field |
+|---|---:|---|
+| 0 | 1 | version |
+| 1 | 4 | request ID copied from the request |
+| 5 | 1 | `FilesystemStatus` |
+| 6 | 4 | filesystem-local object ID |
+| 10 | 4 | total file length |
+| 14 | 4 | next enumeration cursor |
+| 18 | 1 | entry type (`kNone`, `kDirectory`, or `kFile`) |
+| 19 | 1 | name length |
+| 20 | 1 | data length |
+| 21 | 1 | reserved, must be zero |
+| 22 | variable | entry name followed by data |
+
+`kOk` carries operation results. `kEnd` ends directory enumeration and has no
+entry name or data. Other statuses also have no name or data. The codec rejects
+unknown versions, operations, statuses, entry types, invalid field
+combinations, nonzero reserved bytes, and lengths that do not exactly match
+the encoded payload.
+
+## Current scope
+
+The protocol codec and host boundary tests are implemented. No filesystem
+service consumes this protocol yet. The next filesystem increment moves the
+EROFS filesystem implementation under `module/`, serves mount and enumeration
+requests through this protocol, and lets VFS populate its folder tree from the
+service's results. The protocol's create/write/flush operations prepare for a
+writable filesystem but the EROFS service will return `kReadOnly` for them.
