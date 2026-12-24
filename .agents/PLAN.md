@@ -377,9 +377,11 @@ other mounted filesystems. Application and library sources belong in
    validation, loading, and lifecycle. The version 1 ELF64 entry contract and
    bounded transactional `ET_EXEC` segment loader are defined in
    `docs/protocols/module_abi.md`; startup info version 2 is passed in `RDI`.
-   Loading from EROFS, process creation, service registration, and establishing
-   `module/` and `userspace/` build roots remain. Loaded modules call kernel
-   services only through syscalls, and service registration will be a syscall.
+   `module/` has a freestanding ELF build and ABI smoke example. The
+   `userspace/` source root is established, but it has no build/runtime ABI
+   yet. Loading from EROFS, process creation, and service registration remain.
+   Loaded modules call kernel services only through syscalls, and service
+   registration will be a syscall.
 2. [done] Implement minimal read-only EROFS under `kernel/erofs/`: bounded
    parsing, version and feature checks, path lookup, entry enumeration, and
    reads. Version 1 uses a custom minimal OOOS format
@@ -1253,5 +1255,17 @@ tables, overlapping segments, writable-executable rejection, and rollback.
 
 `make test` passes with 110 tests. `make kernel` builds `kernel.elf` and
 `make check` passes through QEMU boot. Module process creation, EROFS loader
-integration, service registration, and the `module/` and `userspace/` build
-roots remain open.
+integration, service registration, and a userspace build/runtime remain open.
+
+## Completed increment: module source root and ABI smoke image
+
+`module/Makefile` and `module/module.ld` build a freestanding static x86-64
+ELF64 executable. `module/examples/abi_smoke.cpp` exports the exact
+`ooos_module_main(const uint8_t*)` entry point from the module ABI. The root
+Makefile exposes this through `make modules`. `userspace/` is established as
+the future application source root; its build/runtime contract remains open.
+
+`make modules` builds `build/module/abi_smoke.elf`. `llvm-readelf` confirms it
+is an x86-64 `ET_EXEC` with an executable `PT_LOAD` segment at `0x400000` and
+entry point `0x400000`. The image is not yet packaged into EROFS or started by
+the kernel.
