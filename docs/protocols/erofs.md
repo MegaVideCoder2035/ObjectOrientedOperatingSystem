@@ -17,13 +17,14 @@ creates those folders below the mount folder.
   entry enumeration, and bounded reads.
 - The VFS EROFS driver mounts the image at `/erofs` and answers VFS file
   operations. Create and Write return `kReadOnly`.
-- The future module loader reads module ELF bytes from the image.
+- The boot smoke test reads `boot/abi_smoke.elf` from the image and maps its
+  validated ELF segments into a temporary address space.
 - The host image builder `tools/mkerois.cpp` creates the image at build time
-  from files under `boot/`. The kernel build embeds the image as read-only
-  data, and a boot smoke test validates it and reads `etc/boot.conf`.
+  from `boot/etc/boot.conf` and the generated `module/` ABI smoke executable.
+  The kernel build embeds the image as read-only data.
 
 The boot image is mounted at `/erofs` in the VFS before other filesystem
-mounts. Module loading from the image comes in a later increment.
+mounts. Starting the loaded module as a process comes in a later increment.
 
 ## Common rules
 
@@ -133,13 +134,13 @@ unreadable host files, invalid or duplicate image paths, too many entries,
 files over 4 MiB, and images over 16 MiB.
 
 The kernel Makefile builds `build/kernel/mkerois`, creates
-`build/kernel/boot.erofs` from `boot/etc/boot.conf`, and includes the image in
-`.rodata` through a generated assembly object. `kernel/erofs/boot_image.cpp`
-exposes the image bytes to the kernel.
+`build/kernel/boot.erofs` from `boot/etc/boot.conf` and
+`build/module/abi_smoke.elf`, and includes the image in `.rodata` through a
+generated assembly object. `kernel/erofs/boot_image.cpp` exposes the image
+bytes to the kernel.
 
 ## Future work
 
-- Loading ELF modules from EROFS and starting them as kernel-level service
-  processes.
+- Starting ELF modules read from EROFS as kernel-level service processes.
 - Multiple or larger EROFS mounts if boot modules outgrow the single embedded
   image.

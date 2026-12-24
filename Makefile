@@ -22,4 +22,5 @@ run:
 
 clean:
 	$(MAKE) -C kernel clean
+	$(MAKE) -C module clean
 	$(MAKE) -C tests clean

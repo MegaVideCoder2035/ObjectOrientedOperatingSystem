@@ -24,7 +24,7 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-9; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Folder, file, and discovery services run as ring-0 kernel bootstrap service processes with own address spaces, public endpoints, cooperative kernel loops, and ensure_alive supervision; failure side effects, timer clock, startup-info discovery handoff, and QEMU user discovery plus `/erofs/etc/boot.conf` lookup/read and read-only checks work; VFS splits namespace, mount table, driver interface, and POSIX path lookup with mount-aware routing; EROFS is mounted at `/erofs`; chunked file I/O works with file protocol version 2; the in-memory dictionary driver is only for host tests; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Requester capability checks and per-driver namespaces |
-| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs` first through the file service; create and write return `kReadOnly`; host builder packages checked-in boot files; a bounded ELF64 `ET_EXEC` segment loader and module entry ABI exist, but loading from EROFS and starting module processes remain open | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/include/ooos/elf_loader.h`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md` | EROFS module loading, process startup, block device, and persistence |
+| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs` first through the file service; create and write return `kReadOnly`; host builder packages checked-in boot files; boot reads and maps one ELF ABI smoke module from EROFS into a temporary address space | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md` | General module process startup, service registration, block device, and persistence |
 | Drivers/windowing | Not started | Module build root and ABI smoke image exist; no loaded drivers or window manager | Module process startup and userspace window manager |
 | Executables/compatibility | Partial | Bounded static ELF64 module parser and transactional segment loader; no process startup adapter or compatibility library yet | EROFS module launch, POSIX layer, later PE/WinAPI |
 
@@ -383,8 +383,9 @@ other mounted filesystems. Application and library sources belong in
    `module/` has a freestanding ELF build and ABI smoke example. The
    `userspace/` source root is established, but it has no build/runtime ABI
    yet. A transactional address-space target now allocates pages, copies
-   segments, zero-fills BSS, and rolls back partial mapping. Loading from EROFS,
-   process creation, and service registration remain.
+   segments, zero-fills BSS, and rolls back partial mapping. Boot reads and
+   maps one ABI smoke image from EROFS; process creation and service
+   registration remain.
    Loaded modules call kernel services only through syscalls, and service
    registration will be a syscall.
 2. [done] Implement minimal read-only EROFS under `kernel/erofs/`: bounded
@@ -724,14 +725,14 @@ Modules use syscalls and do not link against kernel symbols.
 
 `kernel/elf_loader.cpp` validates the full image before target mutation, then
 passes each load segment through a begin/load/commit callback transaction. It
-calls rollback after segment or commit failure. Address-space target policy,
-zero-filling, process and stack creation, EROFS file loading, and launching a
-module remain follow-up work. Host tests cover valid loading, malformed program
-tables, overlapping segments, writable-executable rejection, and rollback.
+calls rollback after segment or commit failure. Process and stack creation and
+launching a module remain follow-up work. Host tests cover valid loading,
+malformed program tables, overlapping segments, writable-executable rejection,
+and rollback.
 
 `make test` passes with 110 tests. `make kernel` builds `kernel.elf` and
-`make check` passes through QEMU boot. Module process creation, EROFS loader
-integration, service registration, and a userspace build/runtime remain open.
+`make check` passes through QEMU boot. General module process creation, service
+registration, and a userspace build/runtime remain open.
 
 ## Completed increment: module source root and ABI smoke image
 
@@ -743,8 +744,9 @@ the future application source root; its build/runtime contract remains open.
 
 `make modules` builds `build/module/abi_smoke.elf`. `llvm-readelf` confirms it
 is an x86-64 `ET_EXEC` with an executable `PT_LOAD` segment in PML4 entry 1.
-This avoids the kernel's shared identity mapping in PML4 entry 0. The image is
-not yet packaged into EROFS or started by the kernel.
+This avoids the kernel's shared identity mapping in PML4 entry 0. Kernel builds
+package the image in EROFS; boot maps it into a temporary address space but
+does not start it as a process.
 
 ## Completed increment: ELF loader readability and validation results
 
@@ -769,5 +771,16 @@ segment copying, BSS zero-fill, page flags, mapping failure, and cleanup.
 
 `make test` passes with 113 tests. `make kernel` builds the target into the
 kernel and `make check` passes through QEMU boot. The target is not yet wired to
-module process creation or EROFS reads. NX enforcement remains a long-term
-memory-protection goal.
+module process creation. NX enforcement remains a long-term memory-protection
+goal.
+
+## Completed increment: EROFS module mapping smoke test
+
+The kernel build now packages `build/module/abi_smoke.elf` beside
+`etc/boot.conf` in the embedded EROFS image. At boot, the kernel reads the ELF
+through `ErofsImage`, validates and maps it into a temporary address space with
+`ModuleMemoryTarget`, checks the entry mapping and its read-only status, then
+destroys the address space. The module is not started as a process.
+
+`make test` passes with 113 tests. `make check` asserts the new
+`OOOS: EROFS module ELF load smoke test passed` marker.

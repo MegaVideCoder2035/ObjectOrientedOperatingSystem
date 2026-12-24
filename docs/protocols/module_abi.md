@@ -1,8 +1,8 @@
 # ELF64 Module ABI (version 1)
 
-Status: initial ABI and bounded image loader. The loader validates and
-transactionally loads ELF segments through an address-space target interface.
-Creating module processes, registering services, and loading modules from EROFS
+Status: initial ABI and bounded image loader. Boot reads the ABI smoke module
+from embedded EROFS and transactionally maps its ELF segments into a temporary
+address space. Creating and starting module processes and registering services
 are follow-up work.
 
 ## Executable format

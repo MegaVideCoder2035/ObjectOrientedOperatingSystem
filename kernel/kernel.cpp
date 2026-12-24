@@ -1,6 +1,7 @@
 #include "ooos/boot_info.h"
 #include "ooos/compat_fs.h"
 #include "ooos/cpu.h"
+#include "ooos/elf_loader.h"
 #include "ooos/erofs.h"
 #include "ooos/erofs_boot_image.h"
 #include "ooos/filesystem.h"
@@ -12,6 +13,7 @@
 #include "ooos/handle.h"
 #include "ooos/memory.h"
 #include "ooos/message.h"
+#include "ooos/module_memory_target.h"
 #include "ooos/native_messages.h"
 #include "ooos/object.h"
 #include "ooos/process.h"
@@ -37,6 +39,7 @@ SyscallHandler g_syscalls;
 ProcessId g_current_process = 0;
 ServiceProcessManager g_boot_lifecycle;
 BootServiceManager g_boot_services;
+ModuleMemoryTarget g_module_memory_target;
 
 bool UserRangeMapped(ProcessId process_id, uint64_t address, uint64_t length);
 bool UserRangeWritable(ProcessId process_id, uint64_t address,
@@ -53,6 +56,9 @@ namespace {
 constexpr uint32_t kVgaWidth = 80;
 constexpr uint32_t kVgaHeight = 25;
 constexpr uintptr_t kVgaMemory = 0xB8000;
+constexpr uint32_t kModuleSmokeImageCapacity = 16U * 1024U;
+
+uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
 
 volatile uint16_t* const kVga =
     reinterpret_cast<volatile uint16_t*>(kVgaMemory);
@@ -936,7 +942,7 @@ bool RunErofsBootImageSmokeTest() {
   ErofsImage image;
   if (image.Initialize(BootErofsImageData(), BootErofsImageSize()) !=
           ErofsStatus::kOk ||
-      image.FileCount() != 1) {
+      image.FileCount() != 2) {
     return false;
   }
   ErofsFile file{};
@@ -959,7 +965,54 @@ bool RunErofsBootImageSmokeTest() {
   ErofsFile missing{};
   if (image.Lookup("missing", &missing) != ErofsStatus::kNotFound)
     return false;
-  return true;
+
+  ErofsFile module_file{};
+  if (image.Lookup("boot/abi_smoke.elf", &module_file) != ErofsStatus::kOk ||
+      module_file.size > sizeof(g_module_smoke_image) ||
+      image.Read(module_file, 0, g_module_smoke_image,
+                 sizeof(g_module_smoke_image), &length) != ErofsStatus::kOk ||
+      length != module_file.size) {
+    return false;
+  }
+
+  const uint64_t address_space = AllocateAddressSpace();
+  if (address_space == 0) return false;
+  g_module_memory_target.Initialize(
+      address_space,
+      ModuleMemoryOperations{
+          nullptr,
+          [](void*) { return AllocatePage(); },
+          [](void*, uint64_t root, uint64_t virtual_address,
+             uint64_t physical_address, uint64_t flags) {
+            return MapPageInAddressSpace(root, virtual_address,
+                                         physical_address, flags) ==
+                   MemoryStatus::kOk;
+          },
+          [](void*, uint64_t root, uint64_t virtual_address) {
+            return UnmapPageInAddressSpace(root, virtual_address) ==
+                   MemoryStatus::kOk;
+          },
+          [](void*, uint64_t physical_address) {
+            return FreePage(physical_address) == MemoryStatus::kOk;
+          },
+          [](void*, uint64_t physical_address) {
+            return reinterpret_cast<uint8_t*>(physical_address);
+          }});
+  LoadedElf loaded{};
+  const ElfLoadStatus load_status = LoadElf64Module(
+      g_module_smoke_image, length, g_module_memory_target.Target(), &loaded);
+  uint64_t physical_address = 0;
+  uint64_t page_flags = 0;
+  const bool mapped =
+      load_status == ElfLoadStatus::kOk &&
+      TranslatePageInAddressSpace(address_space, loaded.entry_point,
+                                  &physical_address, &page_flags) &&
+      (page_flags & kPageUser) != 0 && (page_flags & kPageWritable) == 0;
+  const bool destroyed =
+      DestroyAddressSpace(address_space) == MemoryStatus::kOk;
+  if (mapped && destroyed)
+    WriteSerialLine("OOOS: EROFS module ELF load smoke test passed");
+  return destroyed && mapped;
 }
 
 bool RunBootInfoSmokeTest() {

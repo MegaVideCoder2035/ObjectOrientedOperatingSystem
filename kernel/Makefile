@@ -34,6 +34,8 @@ $(BUILD)/boot_info.o: $(ROOT)/kernel/boot_info.cpp \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
+	$(ROOT)/kernel/include/ooos/elf_loader.h \
+	$(ROOT)/kernel/include/ooos/module_memory_target.h \
 	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/kernel/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/erofs_boot_image.h \
 	$(ROOT)/kernel/include/ooos/kernel_allocator.h \
@@ -155,9 +157,15 @@ $(BUILD)/erofs_file_system.o: $(ROOT)/kernel/erofs/erofs_file_system.cpp \
 $(BUILD)/mkerois: $(ROOT)/tools/mkerois.cpp | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) $< -o $@
 
-$(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf
+$(ROOT)/build/module/abi_smoke.elf: $(ROOT)/module/Makefile \
+	$(ROOT)/module/module.ld $(ROOT)/module/examples/abi_smoke.cpp
+	$(MAKE) -C $(ROOT)/module all
+
+$(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
+	$(ROOT)/build/module/abi_smoke.elf
 	$(BUILD)/mkerois --output $@ --file \
-		etc/boot.conf=$(ROOT)/boot/etc/boot.conf
+		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
+		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf
 
 $(BUILD)/boot_erofs_image.o: $(BUILD)/boot.erofs | $(BUILD)
 	@printf '.section .rodata\n.balign 64\n.global kBootErofsImageStart\nkBootErofsImageStart:\n.incbin "%s"\n.global kBootErofsImageEnd\nkBootErofsImageEnd:\n' \
@@ -294,6 +302,7 @@ check: $(KERNEL)
 	grep -F "OOOS: compatibility filesystem smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: EROFS VFS smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: EROFS boot image smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: EROFS module ELF load smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: boot service smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: service process smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: kernel service process scheduled" "$$serial_log"; \
