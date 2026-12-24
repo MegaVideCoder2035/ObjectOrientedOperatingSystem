@@ -1537,8 +1537,10 @@ bool EnsureKernelServiceThread(ProcessId process, void (*entry)(void*),
   return status == ProcessStatus::kOk;
 }
 
-bool LaunchErofsModuleProcess(uint32_t discovery_endpoint) {
-  if (g_module_smoke_image_size == 0 || discovery_endpoint == 0) return false;
+bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
+                             uint32_t discovery_endpoint,
+                             ProcessId* out_process) {
+  if (image == nullptr || image_size == 0 || out_process == nullptr) return false;
   ProcessId process = 0;
   if (g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
                          &process) != ProcessStatus::kOk) {
@@ -1575,8 +1577,8 @@ bool LaunchErofsModuleProcess(uint32_t discovery_endpoint) {
             return reinterpret_cast<uint8_t*>(physical_address);
           }});
   LoadedElf loaded{};
-  if (LoadElf64Module(g_module_smoke_image, g_module_smoke_image_size,
-                      g_module_memory_target.Target(), &loaded) !=
+  if (LoadElf64Module(image, image_size, g_module_memory_target.Target(),
+                      &loaded) !=
       ElfLoadStatus::kOk) {
     (void)g_scheduler.Exit(process);
     (void)g_processes.Destroy(process);
@@ -1615,7 +1617,7 @@ bool LaunchErofsModuleProcess(uint32_t discovery_endpoint) {
     (void)g_processes.Destroy(process);
     return false;
   }
-  g_module_smoke_process = process;
+  *out_process = process;
   return true;
 }
 
@@ -1783,7 +1785,10 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   if (discovery_endpoint == 0) {
     Panic("discovery service endpoint unavailable");
   }
-  if (!LaunchErofsModuleProcess(discovery_endpoint)) {
+  if (!LaunchErofsImageProcess(g_module_smoke_image,
+                               g_module_smoke_image_size,
+                               discovery_endpoint,
+                               &g_module_smoke_process)) {
     Panic("unable to launch EROFS module smoke process");
   }
 

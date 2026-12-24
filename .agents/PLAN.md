@@ -24,7 +24,7 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-11; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy and optional sender identity; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Folder, file, and discovery services currently use transitional ring-0 kernel bootstrap loops; intended services are ring-3 processes; EROFS is mounted at `/erofs`; chunked file I/O and user discovery/read checks work; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Move boot services to ring 3 and add requester capability checks |
-| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs`; boot reads, maps, starts, and discovery-registers one ELF ABI smoke module; discovery ELF is packaged and its user code/data mappings are smoke-checked | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `kernel/discovery_*.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md`, `docs/protocols/service_discovery.md` | Start ring-3 discovery from EROFS and route boot clients to it |
+| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs`; boot reads and starts an ELF ABI smoke module through the shared EROFS image launcher; discovery ELF is packaged and its user code/data mappings are smoke-checked | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `kernel/discovery_*.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md`, `docs/protocols/service_discovery.md` | Start ring-3 discovery from EROFS and route boot clients to it |
 | Drivers/windowing | Not started | Ring-3 EROFS module smoke service registers, echoes one bounded request, and exits; no loaded drivers or window manager | General module service lifecycle and userspace window manager |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 
@@ -923,3 +923,12 @@ isolated address space and verifies user code and writable BSS permissions.
 The next step is to create a ring-3 discovery process and route the existing
 boot clients through its endpoint; folder and file remain transitional
 ring-0 services.
+
+## Completed increment: generalize EROFS process launch
+
+The boot ELF launch helper now accepts an image pointer and size, an optional
+discovery endpoint, and returns the new process ID. The ABI smoke module still
+uses the same mapping, startup-info, and scheduling path. This lets boot launch
+other EROFS modules, including discovery, without duplicating the ELF process
+setup. The next discovery migration needs a bootstrap path for publishing the
+existing folder and file endpoints to the ring-3 registry.
