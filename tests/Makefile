@@ -144,8 +144,8 @@ $(BUILD)/filesystem.o: $(ROOT)/kernel/filesystem.cpp \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
-$(BUILD)/erofs_image.o: $(ROOT)/kernel/erofs/erofs_image.cpp \
-	$(ROOT)/kernel/include/ooos/erofs.h \
+$(BUILD)/erofs_image.o: $(ROOT)/core/erofs_image.cpp \
+	$(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
@@ -163,13 +163,13 @@ $(BUILD)/module_memory_target.o: $(ROOT)/kernel/module_memory_target.cpp \
 
 $(BUILD)/erofs_file_system.o: $(ROOT)/kernel/erofs/erofs_file_system.cpp \
 	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
-	$(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
 	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/vfs.o: $(ROOT)/kernel/vfs.cpp $(ROOT)/kernel/include/ooos/vfs.h \
-	$(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
 	$(ROOT)/kernel/include/ooos/mount_table.h \

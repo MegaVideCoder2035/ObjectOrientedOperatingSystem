@@ -1,19 +1,20 @@
 # OOOS EROFS Boot Image Format (version 1)
 
-Status: version 1 format and in-kernel reader implemented. This is an
+Status: version 1 format and shared core reader implemented. This is an
 OOOS-defined minimal read-only format, not the Linux EROFS format. The format
 is chosen by the project owner so the kernel can validate and read essential
 boot files without a large parser or host tool dependency.
 
-The reader lives in `kernel/include/ooos/erofs.h` and
-`kernel/erofs/erofs_image.cpp`. The image itself holds files only in this
+The reusable reader lives in `core/include/ooos/erofs.h` and
+`core/erofs_image.cpp`. Kernel boot-image access and filesystem adapters remain
+in `kernel/`. The image itself holds files only in this
 version; folders are implied by the path strings. The read-only VFS driver in
 `kernel/erofs/erofs_file_system.cpp` mounts the boot image at `/erofs` and
 creates those folders below the mount folder.
 
 ## Participants
 
-- The kernel EROFS reader validates a read-only image and answers path lookup,
+- The core EROFS reader validates a read-only image and answers path lookup,
   entry enumeration, and bounded reads.
 - The VFS EROFS driver mounts the image at `/erofs` and answers VFS file
   operations. Create and Write return `kReadOnly`.

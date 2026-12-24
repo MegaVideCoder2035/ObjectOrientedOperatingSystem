@@ -50,8 +50,9 @@ filesystem.
 The EROFS on-disk format is an OOOS-defined minimal read-only format, not the
 Linux EROFS format. Version 1 uses a fixed superblock, a flat entry table of
 normalized relative paths, and file data offsets. The format is documented in
-`docs/protocols/erofs.md`. The bounded reader in `kernel/include/ooos/erofs.h`
-and `kernel/erofs/erofs_image.cpp` validates the whole image before use. The
+`docs/protocols/erofs.md`. The bounded reusable reader in `core/include/ooos/erofs.h` and
+`core/erofs_image.cpp` validates the whole image before use. Kernel boot-image
+access and address-space loading remain kernel adapters. The
 host builder `tools/mkerois.cpp` creates version 1 images from checked-in boot
 files under `boot/`. The build embeds the generated image in the kernel as
 read-only data. Boot mounts it at `/erofs` through the file service.
@@ -60,7 +61,8 @@ read-only data. Boot mounts it at `/erofs` through the file service.
 
 Pure logic shared by the kernel and userspace lives in `core/`. Core code does
 not depend on kernel headers, privileged instructions, hardware, or syscalls.
-Generic serialization, little-endian wire helpers, and the abstract object model
+Generic serialization, little-endian wire helpers, the abstract object model,
+and the reusable EROFS image reader
 (`ObjectId`, object records, and field policy) belong here alongside the
 freestanding runtime helpers. General ELF64 and EROFS image parsing are also
 intended to become reusable core libraries; kernel code will retain boot,

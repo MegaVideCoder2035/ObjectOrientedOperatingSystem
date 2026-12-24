@@ -1,5 +1,5 @@
-#ifndef OOOS_KERNEL_EROFS_H_
-#define OOOS_KERNEL_EROFS_H_
+#ifndef OOOS_CORE_EROFS_H_
+#define OOOS_CORE_EROFS_H_
 
 #include <stdint.h>
 
@@ -71,4 +71,4 @@ class ErofsImage {
 
 }  // namespace ooos
 
-#endif  // OOOS_KERNEL_EROFS_H_
+#endif  // OOOS_CORE_EROFS_H_

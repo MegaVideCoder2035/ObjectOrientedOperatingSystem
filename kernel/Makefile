@@ -38,7 +38,7 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
 	$(ROOT)/kernel/include/ooos/module_memory_target.h \
 	$(ROOT)/core/include/ooos/wire.h \
-	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/erofs_boot_image.h \
 	$(ROOT)/kernel/include/ooos/kernel_allocator.h \
 	$(ROOT)/kernel/include/ooos/memory.h \
@@ -133,8 +133,8 @@ $(BUILD)/filesystem.o: $(ROOT)/kernel/filesystem.cpp \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/erofs_image.o: $(ROOT)/kernel/erofs/erofs_image.cpp \
-	$(ROOT)/kernel/include/ooos/erofs.h \
+$(BUILD)/erofs_image.o: $(ROOT)/core/erofs_image.cpp \
+	$(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -152,7 +152,7 @@ $(BUILD)/module_memory_target.o: $(ROOT)/kernel/module_memory_target.cpp \
 
 $(BUILD)/erofs_file_system.o: $(ROOT)/kernel/erofs/erofs_file_system.cpp \
 	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
-	$(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
 	$(ROOT)/kernel/include/ooos/vfs_namespace.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -196,7 +196,7 @@ $(BUILD)/folder_protocol.o: $(ROOT)/kernel/folder_protocol.cpp \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/vfs.o: $(ROOT)/kernel/vfs.cpp $(ROOT)/kernel/include/ooos/vfs.h \
-	$(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
 	$(ROOT)/kernel/include/ooos/filesystem_driver.h \
 	$(ROOT)/kernel/include/ooos/mount_table.h \
