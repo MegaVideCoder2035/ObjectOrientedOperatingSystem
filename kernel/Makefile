@@ -139,6 +139,12 @@ $(BUILD)/elf_loader.o: $(ROOT)/kernel/elf_loader.cpp \
 	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/module_memory_target.o: $(ROOT)/kernel/module_memory_target.cpp \
+	$(ROOT)/kernel/include/ooos/module_memory_target.h \
+	$(ROOT)/kernel/include/ooos/elf_loader.h \
+	$(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/erofs_file_system.o: $(ROOT)/kernel/erofs/erofs_file_system.cpp \
 	$(ROOT)/kernel/include/ooos/erofs_file_system.h \
 	$(ROOT)/kernel/include/ooos/erofs.h \
@@ -220,6 +226,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 	$(BUILD)/discovery_protocol.o $(BUILD)/discovery_service.o \
 	$(BUILD)/erofs_image.o $(BUILD)/erofs_file_system.o $(BUILD)/boot_image.o \
 	$(BUILD)/elf_loader.o \
+	$(BUILD)/module_memory_target.o \
 	$(BUILD)/boot_erofs_image.o $(BUILD)/compat_fs.o \
 	$(BUILD)/folder_protocol.o $(BUILD)/vfs_namespace.o $(BUILD)/mount_table.o \
 	$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/folder_service.o \
@@ -236,6 +243,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/kernel.o $(BUILD)/seria
 		$(BUILD)/discovery_protocol.o $(BUILD)/discovery_service.o \
 		$(BUILD)/erofs_image.o $(BUILD)/erofs_file_system.o $(BUILD)/boot_image.o \
 		$(BUILD)/elf_loader.o \
+		$(BUILD)/module_memory_target.o \
 		$(BUILD)/boot_erofs_image.o $(BUILD)/compat_fs.o \
 		$(BUILD)/folder_protocol.o $(BUILD)/vfs_namespace.o \
 		$(BUILD)/mount_table.o \

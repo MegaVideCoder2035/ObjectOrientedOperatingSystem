@@ -199,3 +199,8 @@ mounts, read-only create/write, and the test-only dictionary driver.
   rejecting zero alignment, separating validation categories, and testing the
   malformed-alignment and writable-executable flag results. Hardware NX
   enforcement remains a separately documented long-term goal.
+- Finding 15: two byte-disjoint ELF segments could occupy the same virtual
+  page, but the page target maps complete pages and cannot represent separate
+  permissions for those ranges. Fixed by rejecting page-sharing segments
+  during image validation before the target begins. A host test covers adjacent
+  byte ranges that collide at page granularity.

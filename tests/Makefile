@@ -16,7 +16,7 @@ SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/vfs.o $(BUILD)/folder_service.o $(BUILD)/file_service.o \
 	$(BUILD)/service_manager.o $(BUILD)/process_stubs.o
 
-SHARED_OBJECTS += $(BUILD)/elf_loader.o
+SHARED_OBJECTS += $(BUILD)/elf_loader.o $(BUILD)/module_memory_target.o
 
 TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/serialization/*_test.cpp) \
@@ -152,6 +152,12 @@ $(BUILD)/elf_loader.o: $(ROOT)/kernel/elf_loader.cpp \
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
 	$(ROOT)/kernel/include/ooos/module_abi.h \
 	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/module_memory_target.o: $(ROOT)/kernel/module_memory_target.cpp \
+	$(ROOT)/kernel/include/ooos/module_memory_target.h \
+	$(ROOT)/kernel/include/ooos/elf_loader.h \
+	$(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/erofs_file_system.o: $(ROOT)/kernel/erofs/erofs_file_system.cpp \

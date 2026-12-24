@@ -2,6 +2,8 @@
 #include <vector>
 
 #include "ooos/elf_loader.h"
+#include "ooos/module_memory_target.h"
+#include "ooos/memory.h"
 #include "ooos/wire.h"
 #include "test_harness.h"
 
@@ -10,6 +12,8 @@ namespace {
 using ooos::ElfLoadStatus;
 using ooos::ElfLoadTarget;
 using ooos::LoadedElf;
+using ooos::ModuleMemoryOperations;
+using ooos::ModuleMemoryTarget;
 
 constexpr uint64_t kEntry = 0x0000008000000001ULL;
 constexpr uint64_t kTextAddress = 0x0000008000000000ULL;
@@ -140,6 +144,10 @@ int RejectsOverlappingAndWritableExecutableSegments() {
                                    &loaded) == ElfLoadStatus::kMalformed);
   OOOS_CHECK(state.begins == 0);
 
+  WriteProgram(&image, 1, 6, 0x200, kTextAddress + 8, 4, 8);
+  OOOS_CHECK(ooos::LoadElf64Module(image.data(), image.size(), Target(&state),
+                                   &loaded) == ElfLoadStatus::kMalformed);
+
   WriteProgram(&image, 1, 7, 0x200, kDataAddress, 4, 16);
   OOOS_CHECK(ooos::LoadElf64Module(image.data(), image.size(), Target(&state),
                                    &loaded) == ElfLoadStatus::kUnsupported);
@@ -151,6 +159,18 @@ int RejectsOverlappingAndWritableExecutableSegments() {
   WriteProgram(&image, 0, 5, 0x200, 0x0000008040000000ULL, 4, 8);
   OOOS_CHECK(ooos::LoadElf64Module(image.data(), image.size(), Target(&state),
                                    &loaded) == ElfLoadStatus::kOutOfRange);
+  return 0;
+}
+
+int RejectsOversizedMemoryImage() {
+  std::vector<uint8_t> image = ValidImage();
+  WriteProgram(&image, 0, 5, 0x200, kTextAddress, 4,
+               ooos::kModuleMaximumMemoryBytes + 1);
+  TargetState state{};
+  LoadedElf loaded{};
+  OOOS_CHECK(ooos::LoadElf64Module(image.data(), image.size(), Target(&state),
+                                   &loaded) == ElfLoadStatus::kOutOfRange);
+  OOOS_CHECK(state.begins == 0);
   return 0;
 }
 
@@ -166,6 +186,109 @@ int RollsBackTargetFailure() {
   return 0;
 }
 
+struct MockMemory {
+  uint64_t root = 0x4000;
+  uint32_t allocations = 0;
+  uint32_t map_calls = 0;
+  uint32_t fail_map_call = 0;
+  uint32_t mapping_count = 0;
+  uint64_t virtual_pages[4]{};
+  uint64_t physical_pages[4]{};
+  uint64_t flags[4]{};
+  bool allocated[4]{};
+  uint8_t contents[4][ooos::kPageSize]{};
+};
+
+uint64_t AllocateMockPage(void* context) {
+  auto* memory = static_cast<MockMemory*>(context);
+  if (memory->allocations == 4) return 0;
+  const uint32_t index = memory->allocations++;
+  memory->allocated[index] = true;
+  return 0x100000 + index * ooos::kPageSize;
+}
+
+bool MapMockPage(void* context, uint64_t root, uint64_t virtual_address,
+                 uint64_t physical_address, uint64_t flags) {
+  auto* memory = static_cast<MockMemory*>(context);
+  ++memory->map_calls;
+  if (root != memory->root || memory->map_calls == memory->fail_map_call ||
+      memory->mapping_count == 4) {
+    return false;
+  }
+  const uint32_t index = memory->mapping_count++;
+  memory->virtual_pages[index] = virtual_address;
+  memory->physical_pages[index] = physical_address;
+  memory->flags[index] = flags;
+  return true;
+}
+
+bool UnmapMockPage(void* context, uint64_t root, uint64_t virtual_address) {
+  auto* memory = static_cast<MockMemory*>(context);
+  if (root != memory->root || memory->mapping_count == 0 ||
+      memory->virtual_pages[memory->mapping_count - 1] != virtual_address) {
+    return false;
+  }
+  --memory->mapping_count;
+  return true;
+}
+
+bool FreeMockPage(void* context, uint64_t physical_address) {
+  auto* memory = static_cast<MockMemory*>(context);
+  const uint32_t index = (physical_address - 0x100000) / ooos::kPageSize;
+  if (physical_address < 0x100000 || index >= 4 || !memory->allocated[index])
+    return false;
+  memory->allocated[index] = false;
+  return true;
+}
+
+uint8_t* MockPageBytes(void* context, uint64_t physical_address) {
+  auto* memory = static_cast<MockMemory*>(context);
+  const uint32_t index = (physical_address - 0x100000) / ooos::kPageSize;
+  if (physical_address < 0x100000 || index >= 4 || !memory->allocated[index])
+    return nullptr;
+  return memory->contents[index];
+}
+
+ModuleMemoryOperations MockOperations(MockMemory* memory) {
+  return ModuleMemoryOperations{memory, AllocateMockPage, MapMockPage,
+                                UnmapMockPage, FreeMockPage, MockPageBytes};
+}
+
+int MapsSegmentsAndZeroFillsMemory() {
+  std::vector<uint8_t> image = ValidImage();
+  MockMemory memory{};
+  ModuleMemoryTarget target;
+  target.Initialize(memory.root, MockOperations(&memory));
+  LoadedElf loaded{};
+  OOOS_CHECK(ooos::LoadElf64Module(image.data(), image.size(), target.Target(),
+                                   &loaded) == ElfLoadStatus::kOk);
+  OOOS_CHECK(memory.mapping_count == 2 && loaded.segment_count == 2);
+  OOOS_CHECK(memory.virtual_pages[0] == kTextAddress &&
+             memory.virtual_pages[1] == kDataAddress);
+  OOOS_CHECK((memory.flags[0] & ooos::kPageUser) != 0 &&
+             (memory.flags[0] & ooos::kPageWritable) == 0);
+  OOOS_CHECK((memory.flags[1] & ooos::kPageWritable) != 0);
+  OOOS_CHECK(memory.contents[0][0] == 0x11 &&
+             memory.contents[0][3] == 0x44 && memory.contents[0][7] == 0);
+  OOOS_CHECK(memory.contents[1][0] == 0x11 &&
+             memory.contents[1][15] == 0);
+  return 0;
+}
+
+int RollsBackPartiallyMappedImage() {
+  std::vector<uint8_t> image = ValidImage();
+  MockMemory memory{};
+  memory.fail_map_call = 2;
+  ModuleMemoryTarget target;
+  target.Initialize(memory.root, MockOperations(&memory));
+  LoadedElf loaded{};
+  OOOS_CHECK(ooos::LoadElf64Module(image.data(), image.size(), target.Target(),
+                                   &loaded) == ElfLoadStatus::kTargetFailure);
+  OOOS_CHECK(memory.mapping_count == 0);
+  for (bool allocated : memory.allocated) OOOS_CHECK(!allocated);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -175,7 +298,13 @@ int main() {
        RejectsMalformedBeforeTargetMutation},
       {"elf_loader.rejects_overlapping_and_writable_executable_segments",
        RejectsOverlappingAndWritableExecutableSegments},
+      {"elf_loader.rejects_oversized_memory_image",
+       RejectsOversizedMemoryImage},
       {"elf_loader.rolls_back_target_failure", RollsBackTargetFailure},
+      {"elf_loader.maps_segments_and_zero_fills_memory",
+       MapsSegmentsAndZeroFillsMemory},
+      {"elf_loader.rolls_back_partially_mapped_image",
+       RollsBackPartiallyMappedImage},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

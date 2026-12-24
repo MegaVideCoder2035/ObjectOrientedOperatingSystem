@@ -29,6 +29,18 @@ bool RangeFits(uint64_t offset, uint64_t length, uint64_t limit) {
 
 bool CanonicalLow(uint64_t address) { return address < (1ULL << 47); }
 
+bool PageRangesOverlap(const Segment& left, const Segment& right) {
+  const uint64_t left_begin = left.virtual_address & ~(kModulePageSize - 1);
+  const uint64_t right_begin = right.virtual_address & ~(kModulePageSize - 1);
+  const uint64_t left_end =
+      (left.virtual_address + left.memory_size + kModulePageSize - 1) &
+      ~(kModulePageSize - 1);
+  const uint64_t right_end =
+      (right.virtual_address + right.memory_size + kModulePageSize - 1) &
+      ~(kModulePageSize - 1);
+  return left_begin < right_end && right_begin < left_end;
+}
+
 ElfLoadStatus ValidateSegment(const Segment& segment, uint32_t image_size) {
   if ((segment.flags & ~(kFlagRead | kFlagWrite | kFlagExecute)) != 0 ||
       (segment.flags & kFlagRead) == 0 ||
@@ -90,6 +102,7 @@ ElfLoadStatus LoadElf64Module(const uint8_t* image, uint32_t image_size,
 
   Segment segments[kModuleMaximumLoadSegments]{};
   uint32_t segment_count = 0;
+  uint64_t total_memory_size = 0;
   bool entry_executable = false;
   for (uint32_t index = 0; index < phnum; ++index) {
     const uint8_t* header = image + phoff + index * kProgramHeaderSize;
@@ -103,12 +116,20 @@ ElfLoadStatus LoadElf64Module(const uint8_t* image, uint32_t image_size,
     segment.alignment = wire::Read64(header + 48);
     const ElfLoadStatus validation = ValidateSegment(segment, image_size);
     if (validation != ElfLoadStatus::kOk) return validation;
+    if (segment.memory_size >
+        kModuleMaximumMemoryBytes - total_memory_size) {
+      return ElfLoadStatus::kOutOfRange;
+    }
+    total_memory_size += segment.memory_size;
     const uint64_t segment_end = segment.virtual_address + segment.memory_size;
     for (uint32_t prior = 0; prior < segment_count; ++prior) {
       const uint64_t prior_end =
           segments[prior].virtual_address + segments[prior].memory_size;
       if (segment.virtual_address < prior_end &&
           segments[prior].virtual_address < segment_end) {
+        return ElfLoadStatus::kMalformed;
+      }
+      if (PageRangesOverlap(segments[prior], segment)) {
         return ElfLoadStatus::kMalformed;
       }
     }

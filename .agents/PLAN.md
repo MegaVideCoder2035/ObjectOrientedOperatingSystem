@@ -382,7 +382,9 @@ other mounted filesystems. Application and library sources belong in
    `docs/protocols/module_abi.md`; startup info version 2 is passed in `RDI`.
    `module/` has a freestanding ELF build and ABI smoke example. The
    `userspace/` source root is established, but it has no build/runtime ABI
-   yet. Loading from EROFS, process creation, and service registration remain.
+   yet. A transactional address-space target now allocates pages, copies
+   segments, zero-fills BSS, and rolls back partial mapping. Loading from EROFS,
+   process creation, and service registration remain.
    Loaded modules call kernel services only through syscalls, and service
    registration will be a syscall.
 2. [done] Implement minimal read-only EROFS under `kernel/erofs/`: bounded
@@ -755,3 +757,17 @@ maintenance notes and deferred cleanup.
 
 `make test` passes with 110 tests. `make modules` builds the ABI smoke image,
 and `make kernel` builds the freestanding kernel.
+
+## Completed increment: transactional module page target
+
+`ModuleMemoryTarget` adapts validated ELF segments to page allocation, mapping,
+copy, and rollback callbacks. It zero-fills complete pages before copying file
+bytes, preserves read-only versus writable segment intent, and caps mapped
+memory at 16 MiB. The loader rejects segment ranges that share a page, which a
+page-granular target cannot safely map as separate segments. Host tests cover
+segment copying, BSS zero-fill, page flags, mapping failure, and cleanup.
+
+`make test` passes with 113 tests. `make kernel` builds the target into the
+kernel and `make check` passes through QEMU boot. The target is not yet wired to
+module process creation or EROFS reads. NX enforcement remains a long-term
+memory-protection goal.

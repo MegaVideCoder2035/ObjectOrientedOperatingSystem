@@ -36,7 +36,9 @@ The loader validates every load segment before beginning target mutation. The
 target provides begin, load-segment, commit, and rollback callbacks. A target
 must zero the memory from the end of file data to the end of each segment's
 memory size. If a segment load or commit fails, the loader calls rollback.
-Successful loading returns the ELF entry point and segment count.
+Segments may not share a virtual page, even when their byte ranges do not
+overlap. Total segment memory is limited to 16 MiB. Successful loading returns
+the ELF entry point and segment count.
 
 ## Entry and startup information
 

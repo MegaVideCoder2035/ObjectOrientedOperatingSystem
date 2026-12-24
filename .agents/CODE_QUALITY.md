@@ -21,8 +21,13 @@ This file tracks concrete readability and maintenance work. It complements
   fragments only if duplication starts causing stale or inconsistent builds.
 - Older completed-increment detail makes `.agents/PLAN.md` long. Preserve
   current milestones and open work when compacting historical entries.
+- `ModuleMemoryTarget` now isolates page operations behind callbacks and has
+  host coverage. It is not wired to process startup yet; keep the loader,
+  process lifecycle, and EROFS byte source as separate testable boundaries.
 
 ## Completed quality increments
 
 - 2026-12-24: clarified ELF segment validation and error statuses; rejected
   zero alignment, which the documented module ABI does not permit.
+- 2026-12-24: added a transactional page target with BSS clearing, bounded
+  mapped memory, and rollback tests.
