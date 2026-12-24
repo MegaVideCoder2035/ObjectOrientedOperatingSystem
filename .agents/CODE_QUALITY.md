@@ -46,3 +46,5 @@ This file tracks concrete readability and maintenance work. It complements
   echoed response before the service exits.
 - 2026-12-24: extracted the module echo wire codec into a shared freestanding
   header and added host tests for request/reply round trips and bounds.
+- 2026-12-24: added a fixed-capacity discovery registry helper under the
+  module public headers, with host coverage for ownership and exit cleanup.

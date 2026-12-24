@@ -890,3 +890,13 @@ service-manager coverage verifies fanout and kernel sender identity. This lets
 ring-3 discovery reclaim service names after their owner exits. Event delivery
 uses the existing bounded endpoint queues; reliable retry under indefinite
 service backpressure remains future work.
+
+## Completed increment: isolate ring-3 discovery registry logic
+
+Added a freestanding fixed-capacity discovery registry helper under
+`module/include/ooos/`. It owns only service name, process owner, and public
+endpoint data, and supports lookup, owner-checked unregister, duplicate/full
+statuses, and process-exit cleanup. Host protocol tests cover maximum names,
+capacity, ownership, invalid inputs, and owner-wide removal. This helper is
+ready for the ring-3 discovery service entry point; boot still uses the
+transitional kernel discovery implementation.
