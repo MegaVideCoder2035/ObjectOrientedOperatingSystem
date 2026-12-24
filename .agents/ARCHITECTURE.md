@@ -99,13 +99,14 @@ The kernel is a small mechanism layer. Its responsibilities are:
   service. Boot mounts the embedded read-only EROFS image at `/erofs` first.
 - A minimal boot-time system process launcher and fatal-error reporting.
 
-The kernel should not parse ordinary filesystem formats, implement window
-policy, or expose a growing collection of operation-specific system calls.
-Those belong in separately loaded service modules and are reached through
-messages. The VFS namespace and its bootstrap folder and file services are the
-exception: they must run before any file can be loaded, so they are part of
-the kernel image and run as kernel-level service processes. The in-memory
-native dictionary driver exists only for host tests.
+The kernel should not own filesystem namespace or mount policy, parse ordinary
+filesystem formats, implement window policy, or expose a growing collection
+of operation-specific system calls. Those belong in separately loaded service
+modules and are reached through messages. The ring-3 VFS service owns folder
+and mount state. The kernel retains EROFS reading only to load the first boot
+modules; its built-in folder and file services are transitional implementations
+to remove during the migration. The in-memory native dictionary driver exists
+only for host tests.
 Format parsing for compatibility filesystems and optional drivers belongs in
 modules. EROFS is the bootstrapping filesystem exception: its minimal read-only
 implementation is part of the kernel so the loader can read essential modules
@@ -256,16 +257,16 @@ A QEMU user process uses this path to discover the folder service, resolve
 
 ### Bootstrap services and the service manager
 
-The VFS and its root folder service are built into the kernel image. They
-must operate before the loader can read any file, so they cannot be loaded
-from EROFS or another filesystem. Their current implementations run as
-separate ring-0 bootstrap processes, each with an owned public listening
-endpoint, so requests cross the message boundary. The file service remains a
-transitional ring-0 bootstrap service. Discovery is loaded from EROFS as a
-ring-3 process. The in-memory dictionary filesystem driver is kept only for
-host tests. The user's long-term direction is that only
-the VFS and EROFS stay kernel-resident; other services are loaded from EROFS or
-permanent storage once the loader exists.
+The VFS is one ring-3 service process. It owns the folder namespace and mount
+table and routes filesystem requests to filesystem-type driver processes.
+There is one process for each filesystem implementation, not one process per
+mount; a driver can serve multiple mounted instances. A mount request selects
+the driver type and carries mount parameters such as a partition identifier.
+The folder and file services still run as separate ring-0 bootstrap processes
+in this transition. Discovery and its registry already run in ring 3. The
+in-memory dictionary filesystem driver is kept only for host tests. The kernel
+retains EROFS read access needed by the module loader, not VFS namespace or
+mount state.
 
 The kernel boot service manager starts these services and tracks their
 lifecycle state. A service may be marked `ensure_alive`. The manager restarts
@@ -277,33 +278,24 @@ failure rules are in `docs/protocols/service_lifecycle.md`. Journaling and a
 dmesg-style log are long-term goals; COM1 is the diagnostic channel today.
 
 ### VFS and filesystems
-The VFS is a tree of folder and mount objects. A mount request is sent to the
-folder object where the mount is requested. The VFS routes filesystem work to
-the process implementing that filesystem. Filesystem drivers parse their own
-formats and answer VFS messages; the kernel does not contain per-format logic.
-Path lookup, mount traversal, permissions, and error propagation are VFS
-responsibilities and must have defined message protocols.
+The VFS is one ring-3 service and owns the folder tree and mount table. A mount
+request is sent to the VFS at the folder where the mount is to appear. It
+selects a filesystem-type service and supplies parameters for that mounted
+instance. The VFS keeps mount-point state and routes later operations to the
+selected driver process. Each filesystem type has one process that can serve
+multiple mount instances. Filesystem drivers parse their own formats and
+answer VFS messages; the kernel contains no per-format logic.
 
-The VFS folder service and the file service are currently kernel bootstrap
-implementations, compiled into the kernel until ring-3 startup can replace
-them. The intended service model is ring 3. The VFS separates the folder
-namespace (`vfs_namespace.h`),
-mount table (`mount_table.h`), and filesystem driver interface
-(`filesystem_driver.h`). Path lookup is POSIX-style and crosses mount
-boundaries. The folder service returns the mounted service ID and public
-endpoint ID, so a client routes file operations to the mounted service. Boot
-mounts the embedded read-only EROFS image at `/erofs` first through
-`VirtualFileSystem::MountErofs`. The read-only EROFS driver
-(`erofs_file_system.h`) creates the folders implied by image paths, serves
-lookup and reads, and returns `kReadOnly` for create and write. File reads are
-chunked over small bounded messages. Each chunk carries a byte offset, and
-replies report the chunk offset and the file size. Client code should use a
-standard file API or library that splits large writes into chunks and joins
-read chunks, so applications do not manage chunking themselves. The in-memory
-`DictionaryFileSystem` driver is kept only for host tests. Compatibility
-filesystem parsers (FAT, EXT) and optional drivers remain separate modules
-loaded later. Requester capability tokens and per-driver namespaces are open
-work; see `docs/protocols/vfs.md`.
+The VFS separates the folder namespace (`vfs_namespace.h`), mount table
+(`mount_table.h`), and filesystem driver interface (`filesystem_driver.h`).
+Path lookup is POSIX-style and crosses mount boundaries. The VFS returns the
+selected driver endpoint so clients and filesystem drivers communicate through
+messages. The existing VFS and file service still run as kernel bootstrap
+implementations while their ring-3 replacements are built. The kernel uses
+its embedded EROFS reader only to load boot modules; a filesystem-type EROFS
+driver can later expose the same image through the VFS. File reads remain
+chunked over bounded messages. Requester capability tokens and per-driver
+namespaces are open work; see `docs/protocols/vfs.md`.
 
 The native filesystem stores files as JSON-like binary dictionaries, allowing
 metadata and content to coexist as fields. Compatibility filesystems represent

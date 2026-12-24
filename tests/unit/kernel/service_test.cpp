@@ -10,6 +10,8 @@ namespace {
 using ooos::EndpointId;
 using ooos::FolderId;
 using ooos::FolderTree;
+using ooos::kMaximumMountParameterBytes;
+using ooos::MountInfo;
 using ooos::MountTable;
 using ooos::ObjectId;
 using ooos::ServiceId;
@@ -237,14 +239,42 @@ int MountTableBasics() {
   mounts.Initialize();
   const FolderId system = 2;
   ServiceId mounted = 0;
+  const uint8_t partition_a[] = {0x11, 0x22};
+  const uint8_t partition_b[] = {0x33};
+  uint32_t first_instance = 0;
+  uint32_t second_instance = 0;
   OOOS_CHECK(mounts.Unmount(system) == ServiceStatus::kNotFound);
   OOOS_CHECK(mounts.GetMount(system, &mounted) ==
              ServiceStatus::kNotFound);
   OOOS_CHECK(mounts.Mount(system, 0) == ServiceStatus::kInvalidMount);
-  OOOS_CHECK(mounts.Mount(system, 5) == ServiceStatus::kOk);
+  OOOS_CHECK(mounts.Mount(system, 5, partition_a, sizeof(partition_a),
+                          &first_instance) == ServiceStatus::kOk);
+  OOOS_CHECK(first_instance != 0);
   OOOS_CHECK(mounts.Mount(system, 5) == ServiceStatus::kAlreadyMounted);
   OOOS_CHECK(mounts.GetMount(system, &mounted) == ServiceStatus::kOk);
   OOOS_CHECK(mounted == 5);
+  MountInfo mount_info{};
+  OOOS_CHECK(mounts.GetMountInfo(system, &mount_info) == ServiceStatus::kOk);
+  OOOS_CHECK(mount_info.folder == system &&
+             mount_info.filesystem_service == 5 &&
+             mount_info.instance_id == first_instance &&
+             mount_info.parameter_length == sizeof(partition_a) &&
+             mount_info.parameters[0] == partition_a[0] &&
+             mount_info.parameters[1] == partition_a[1]);
+  // Multiple mount instances can be served by one filesystem-type process.
+  OOOS_CHECK(mounts.Mount(3, 5, partition_b, sizeof(partition_b),
+                          &second_instance) == ServiceStatus::kOk);
+  OOOS_CHECK(second_instance != first_instance);
+  OOOS_CHECK(mounts.GetMountInfo(3, &mount_info) == ServiceStatus::kOk);
+  OOOS_CHECK(mount_info.filesystem_service == 5 &&
+             mount_info.instance_id == second_instance &&
+             mount_info.parameter_length == sizeof(partition_b) &&
+             mount_info.parameters[0] == partition_b[0]);
+  OOOS_CHECK(mounts.Mount(4, 5, nullptr, sizeof(partition_b), nullptr) ==
+             ServiceStatus::kInvalidMount);
+  OOOS_CHECK(mounts.Mount(4, 5, partition_a,
+                          kMaximumMountParameterBytes + 1, nullptr) ==
+             ServiceStatus::kInvalidMount);
   OOOS_CHECK(mounts.GetMount(system, nullptr) ==
              ServiceStatus::kInvalidMount);
   // An unavailable mount returns kInvalidMount until it is restored.
@@ -261,6 +291,10 @@ int MountTableBasics() {
   OOOS_CHECK(mounts.RebindMount(5, 7) == ServiceStatus::kOk);
   OOOS_CHECK(mounts.GetMount(system, &mounted) == ServiceStatus::kOk);
   OOOS_CHECK(mounted == 7);
+  OOOS_CHECK(mounts.GetMountInfo(system, &mount_info) == ServiceStatus::kOk);
+  OOOS_CHECK(mount_info.instance_id == first_instance &&
+             mount_info.parameter_length == sizeof(partition_a) &&
+             mount_info.parameters[1] == partition_a[1]);
   OOOS_CHECK(mounts.RebindMount(5, 8) == ServiceStatus::kNotFound);
   OOOS_CHECK(mounts.RebindMount(0, 8) == ServiceStatus::kInvalidMount);
   OOOS_CHECK(mounts.GetMount(system, &mounted) == ServiceStatus::kOk);

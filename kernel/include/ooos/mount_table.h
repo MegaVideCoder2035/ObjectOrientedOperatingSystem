@@ -8,14 +8,29 @@
 
 namespace ooos {
 
-// Mount table maps a folder in the namespace to a filesystem service.
+constexpr uint32_t kMaximumMountParameterBytes = 48;
+
+struct MountInfo {
+  FolderId folder;
+  ServiceId filesystem_service;
+  uint32_t instance_id;
+  uint32_t parameter_length;
+  uint8_t parameters[kMaximumMountParameterBytes];
+};
+
+// Mount table maps VFS folders to filesystem-type services. A service ID can
+// appear in multiple entries, so one driver process can serve many mounts.
 class MountTable {
  public:
   void Initialize();
   ServiceStatus Mount(FolderId folder, ServiceId service);
+  ServiceStatus Mount(FolderId folder, ServiceId service,
+                      const uint8_t* parameters, uint32_t parameter_length,
+                      uint32_t* instance_id);
   // Returns kNotFound when the folder has no mount and kInvalidMount when the
   // mounted service is marked unavailable.
   ServiceStatus GetMount(FolderId folder, ServiceId* service) const;
+  ServiceStatus GetMountInfo(FolderId folder, MountInfo* info) const;
   ServiceStatus Unmount(FolderId folder);
   // Marks every mount of `service` available or unavailable.
   ServiceStatus SetMountAvailable(ServiceId service, bool available);
@@ -28,11 +43,15 @@ class MountTable {
   struct Entry {
     FolderId folder;
     ServiceId service;
+    uint32_t instance_id;
+    uint32_t parameter_length;
+    uint8_t parameters[kMaximumMountParameterBytes];
     bool available;
   };
 
   Entry entries_[FolderTree::kMaximumFolders];
   uint32_t count_;
+  uint32_t next_instance_id_;
 };
 
 }  // namespace ooos

@@ -138,6 +138,14 @@ ServiceStatus VirtualFileSystem::MountFolder(FolderId folder,
   return mounts_.Mount(folder, service);
 }
 
+ServiceStatus VirtualFileSystem::MountFolder(
+    FolderId folder, ServiceId filesystem_service, const uint8_t* parameters,
+    uint32_t parameter_length, uint32_t* instance_id) {
+  if (!folders_.IsValid(folder)) return ServiceStatus::kInvalidMount;
+  return mounts_.Mount(folder, filesystem_service, parameters,
+                       parameter_length, instance_id);
+}
+
 ServiceStatus VirtualFileSystem::MountErofs(FolderId folder,
                                              const uint8_t* image_data,
                                              uint32_t image_size,

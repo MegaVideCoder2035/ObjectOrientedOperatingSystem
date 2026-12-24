@@ -107,17 +107,17 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     requests where it can, through polling or asynchronous concurrency. Threads
     and subprocesses may come later.
 
-25. The VFS and its folder service are built into the kernel image because
-    they must run before any files can be loaded. Long term only the VFS and
-    EROFS stay kernel-resident. Other services, including discovery and the
-    native filesystem service, are loaded from EROFS or permanent storage once
-    the loader exists. Discovery already runs as a ring-3 process; folder and
-    file remain transitional kernel bootstrap implementations. Services run
-    as ring-3 processes and request hardware access
-    from the kernel. The working VFS
-    separates folder namespace, mounts, path lookup, and filesystem drivers,
-    with POSIX-style path rules and mount-aware routing. It still uses bounded
-    in-memory prototype storage; persistence comes later.
+25. The VFS is one ring-3 service process. It owns the folder namespace and
+    mount-point data and routes requests to filesystem drivers. There is one
+    ring-3 process per filesystem type, such as FAT32 or ext2; each driver can
+    serve multiple mounts. A mount request identifies the filesystem driver
+    and carries its parameters, such as a disk partition. The kernel keeps
+    only the EROFS access needed to load boot modules. Discovery already runs
+    as a ring-3 process; folder and file handling remain transitional kernel
+    bootstrap implementations during the migration. Services run as ring-3
+    processes and request hardware access from the kernel. The VFS uses
+    POSIX-style paths and mount-aware routing; persistence comes from mounted
+    filesystem drivers.
 
 26. The kernel boot service manager starts bootstrap services and other kernel
     services. A service may be marked `ensure_alive`. The manager restarts it

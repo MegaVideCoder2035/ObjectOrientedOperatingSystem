@@ -4,36 +4,69 @@ namespace ooos {
 
 void MountTable::Initialize() {
   for (uint32_t index = 0; index < FolderTree::kMaximumFolders; ++index) {
-    entries_[index].folder = 0;
-    entries_[index].service = 0;
-    entries_[index].available = false;
+    entries_[index] = Entry{};
   }
   count_ = 0;
+  next_instance_id_ = 1;
 }
 
 ServiceStatus MountTable::Mount(FolderId folder, ServiceId service) {
+  return Mount(folder, service, nullptr, 0, nullptr);
+}
+
+ServiceStatus MountTable::Mount(FolderId folder, ServiceId service,
+                                const uint8_t* parameters,
+                                uint32_t parameter_length,
+                                uint32_t* instance_id) {
   if (folder == 0 || folder > FolderTree::kMaximumFolders || service == 0 ||
-      count_ >= FolderTree::kMaximumFolders)
+      parameter_length > kMaximumMountParameterBytes ||
+      (parameter_length != 0 && parameters == nullptr) ||
+      count_ >= FolderTree::kMaximumFolders || next_instance_id_ == 0) {
     return ServiceStatus::kInvalidMount;
+  }
   for (uint32_t index = 0; index < count_; ++index) {
     if (entries_[index].folder == folder)
       return ServiceStatus::kAlreadyMounted;
   }
-  entries_[count_].folder = folder;
-  entries_[count_].service = service;
-  entries_[count_].available = true;
+  Entry& entry = entries_[count_];
+  entry = Entry{};
+  entry.folder = folder;
+  entry.service = service;
+  entry.instance_id = next_instance_id_++;
+  entry.parameter_length = parameter_length;
+  for (uint32_t index = 0; index < parameter_length; ++index)
+    entry.parameters[index] = parameters[index];
+  entry.available = true;
   ++count_;
+  if (instance_id != nullptr) *instance_id = entry.instance_id;
   return ServiceStatus::kOk;
 }
 
 ServiceStatus MountTable::GetMount(FolderId folder, ServiceId* service) const {
-  if (service == nullptr || folder == 0 ||
-      folder > FolderTree::kMaximumFolders)
+  if (service == nullptr) return ServiceStatus::kInvalidMount;
+  MountInfo info{};
+  const ServiceStatus status = GetMountInfo(folder, &info);
+  if (status != ServiceStatus::kOk) return status;
+  *service = info.filesystem_service;
+  return ServiceStatus::kOk;
+}
+
+ServiceStatus MountTable::GetMountInfo(FolderId folder,
+                                       MountInfo* info) const {
+  if (info == nullptr || folder == 0 || folder > FolderTree::kMaximumFolders)
     return ServiceStatus::kInvalidMount;
+  *info = MountInfo{};
   for (uint32_t index = 0; index < count_; ++index) {
     if (entries_[index].folder == folder) {
       if (!entries_[index].available) return ServiceStatus::kInvalidMount;
-      *service = entries_[index].service;
+      info->folder = entries_[index].folder;
+      info->filesystem_service = entries_[index].service;
+      info->instance_id = entries_[index].instance_id;
+      info->parameter_length = entries_[index].parameter_length;
+      for (uint32_t parameter = 0;
+           parameter < entries_[index].parameter_length; ++parameter) {
+        info->parameters[parameter] = entries_[index].parameters[parameter];
+      }
       return ServiceStatus::kOk;
     }
   }

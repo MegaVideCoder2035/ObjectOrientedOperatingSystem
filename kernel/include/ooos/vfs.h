@@ -29,6 +29,10 @@ class VirtualFileSystem {
   }
   ServiceStatus Mount(const char* path, ServiceId service);
   ServiceStatus MountFolder(FolderId folder, ServiceId service);
+  ServiceStatus MountFolder(FolderId folder, ServiceId filesystem_service,
+                            const uint8_t* parameters,
+                            uint32_t parameter_length,
+                            uint32_t* instance_id);
   // Mounts the embedded read-only EROFS image at `folder` for `service`. The
   // image bytes must stay valid while the VFS is mounted. Only one EROFS image
   // can be mounted. The image must be mounted before other filesystem mounts.

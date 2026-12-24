@@ -23,7 +23,7 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 | Objects | Policy helpers and process-scoped handle tables with rights have host tests | `kernel/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-11; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy and optional sender identity; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
-| Services/VFS | Discovery runs as a ring-3 EROFS module; folder and file remain transitional ring-0 bootstrap loops; EROFS is mounted at `/erofs`; chunked file I/O and ring-3 discovery/read checks work; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Move folder and file services to ring 3 and add requester capability checks |
+| Services/VFS | Discovery runs as a ring-3 EROFS module; folder and file services remain transitional ring-0 bootstrap loops; current kernel owns VFS namespace and mount state pending migration; mount records now model unique instances and opaque parameters; requester capabilities and per-filesystem-type wire protocols are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Move VFS namespace and mount state into one ring-3 VFS process; use one process per filesystem type with mount parameters |
 | Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs`; boot starts ring-3 discovery and the ELF ABI smoke module through the shared EROFS image launcher | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `kernel/discovery_*.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md`, `docs/protocols/service_discovery.md` | General module service lifecycle and process supervision |
 | Drivers/windowing | Not started | Ring-3 EROFS module smoke service registers, echoes one bounded request, and exits; no loaded drivers or window manager | General module service lifecycle and userspace window manager |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
@@ -942,6 +942,16 @@ go to ring-3 discovery, which removes the exiting owner's registrations.
 `make test` and `make check` cover host behavior and QEMU discovery, folder,
 file, and module echo paths. A post-exit lookup also verifies that discovery
 removed the module's name after receiving the process-exit event.
+
+## Completed increment: define filesystem mount instances
+
+The VFS mount table now records the selected filesystem service, a unique
+mount-instance ID, and up to 48 opaque driver-parameter bytes. Multiple mount
+records can refer to the same filesystem service ID, matching the one-process
+per-filesystem-type model. Restart rebind preserves mount IDs and parameters.
+Host tests cover independent mounts, parameter retention, validation, and
+service rebinding. The records remain in the transitional kernel VFS until
+the ring-3 VFS process takes ownership.
 
 ## Completed increment: review ring-3 discovery integration
 

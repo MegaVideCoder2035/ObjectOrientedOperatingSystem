@@ -7,11 +7,13 @@ services. The code that implements this framework is
 
 ## Bootstrap services
 
-The VFS, the root folder service, and the file service are bootstrap services.
-They are part of the kernel image because no file can be loaded from a
-filesystem before they work. Boot mounts the embedded read-only EROFS image at
-`/erofs` through the VFS before other filesystem mounts. The in-memory
-dictionary filesystem driver is kept only for host tests.
+The folder and file services currently run as kernel bootstrap services while
+their ring-3 replacements are built. The target VFS is one ring-3 process that
+owns the namespace and mount table. Filesystem drivers have one ring-3 process
+per filesystem type, and each process can serve multiple mount instances with
+different parameters. The kernel keeps only the EROFS access needed to load
+boot modules. The in-memory dictionary filesystem driver is kept only for
+host tests.
 
 - They run as separate kernel-level service processes. The kernel does not
   handle their requests through direct C++ calls on the request path.
@@ -22,9 +24,7 @@ dictionary filesystem driver is kept only for host tests.
 
 The discovery service runs as a ring-3 EROFS module. It answers service-name
 lookup requests using its local registry as defined in
-`docs/protocols/service_discovery.md`. The folder and file services remain
-temporary kernel-level bootstrap services until the loader can start them
-from EROFS or permanent storage.
+`docs/protocols/service_discovery.md`.
 
 ## Kernel service processes
 
