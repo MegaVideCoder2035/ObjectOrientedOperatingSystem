@@ -1492,7 +1492,13 @@ bool LaunchErofsModuleProcess(uint32_t discovery_endpoint) {
     return false;
   }
   ProcessInfo info{};
-  if (!g_processes.Get(process, &info)) return false;
+  if (!g_processes.Get(process, &info)) {
+    if (g_scheduler.Exit(process) != ProcessStatus::kOk ||
+        g_processes.Destroy(process) != ProcessStatus::kOk) {
+      Panic("unable to roll back missing module process");
+    }
+    return false;
+  }
 
   g_module_memory_target.Initialize(
       info.address_space_root,

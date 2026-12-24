@@ -800,3 +800,14 @@ still an explicit open decision.
 
 `make test` passes with 113 tests. `make check` asserts the module mapping and
 `OOOS: module ABI smoke process returned` markers.
+
+## Completed increment: module launch failure cleanup
+
+`LaunchErofsModuleProcess` now rolls back the process slot and its address
+space if the post-creation process-table lookup fails. Failure to exit or
+destroy that just-created process is treated as a kernel invariant violation.
+This closes a latent leak path; normal boot does not currently provide a way to
+force it.
+
+`.agents/BUGS.md` records finding 16. `make check` passed, including the full
+QEMU boot smoke sequence.

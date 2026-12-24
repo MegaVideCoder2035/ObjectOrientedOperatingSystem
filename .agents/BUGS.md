@@ -211,3 +211,12 @@ mounts, read-only create/write, and the test-only dictionary driver.
   address-space mapping, or teardown path. A clean `make clean && make test &&
   make check` rebuild passed and asserted the module-load smoke marker. Findings
   14 and 15 were also exercised by the rebuilt host suite.
+
+## Module launch rollback review (2026-12-24)
+
+- Finding 16: if process creation succeeded but the immediate process-table
+  lookup failed, `LaunchErofsModuleProcess` returned without exiting or
+  destroying the newly created process. The process and its address space
+  would remain allocated. Fixed by exiting and destroying the process before
+  returning; failure of either cleanup step now panics as an invariant
+  violation. The path cannot be triggered through normal boot inputs.
