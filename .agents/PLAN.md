@@ -1119,5 +1119,20 @@ tests cover a valid unit and malformed/unsupported tables. This increment does
 not enable VT-d yet. The following increment followed firmware pointers from
 the EBDA/BIOS RSDP through RSDT/XSDT, validating table checksums and bounds.
 QEMU q35 now boots with Intel VT-d enabled and the kernel reports DMAR parsed.
-The bug review found no new defect. Next, map remapping-unit registers and
-inspect capabilities/status without enabling translation or granting a device.
+The bug review found Finding 29: widening the generic page mapper for BAR
+addresses would allow unrelated callers to map unmanaged physical addresses.
+The fix adds separate device-page mapping entry points and keeps ordinary RAM
+mapping capped at allocator-managed memory. The following increment probes
+remapping-unit capabilities without enabling translation or granting a device.
+
+## Completed increment: probe the VT-d register unit
+
+The kernel now maps each validated DMAR register page through a device-only
+page-mapping API and reads VT-d version, CAP, and ECAP. It requires a valid
+version and 39-bit second-level address support before marking the unit
+available; it does not set global translation enable or grant any device. The
+generic page mapper remains capped at the first GiB of allocator-managed RAM.
+Finding 29 caught and fixed an attempted broadening of that generic boundary.
+Host parser/capability tests and the QEMU q35 boot check pass. Next, build and
+load VT-d root/context tables and prove a device domain can be enabled with a
+small approved DMA mapping.

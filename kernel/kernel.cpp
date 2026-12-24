@@ -77,6 +77,8 @@ constexpr uint32_t kDmarScratchBytes = 64U * 1024U;
 
 uint8_t g_dmar_scratch[kDmarScratchBytes]{};
 DmarInfo g_dmar_info{};
+VtdCapabilities g_vtd_capabilities[kMaximumDmarUnits]{};
+bool g_dmar_available = false;
 
 uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
 uint32_t g_module_smoke_image_size = 0;
@@ -100,6 +102,30 @@ bool ReadPhysical(void* context, uint64_t address, uint8_t* output,
     return false;
   }
   memcpy(output, reinterpret_cast<const void*>(address), length);
+  return true;
+}
+
+bool ProbeVtdUnits() {
+  if (!g_dmar_available || g_dmar_info.unit_count == 0) return false;
+  for (uint32_t index = 0; index < g_dmar_info.unit_count; ++index) {
+    const uint64_t base = g_dmar_info.units[index].register_base;
+    const MemoryStatus map = MapDevicePage(base, base, kPageWritable);
+    if (map != MemoryStatus::kOk && map != MemoryStatus::kAlreadyMapped) {
+      return false;
+    }
+    volatile const uint32_t* registers =
+        reinterpret_cast<volatile const uint32_t*>(base);
+    const uint32_t version = registers[0];
+    const uint64_t capability =
+        *reinterpret_cast<volatile const uint64_t*>(base + 0x08);
+    const uint64_t extended_capability =
+        *reinterpret_cast<volatile const uint64_t*>(base + 0x10);
+    if (!DecodeVtdCapabilities(version, capability, extended_capability,
+                               &g_vtd_capabilities[index]) ||
+        g_vtd_capabilities[index].max_guest_address_width < 38) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -281,6 +307,24 @@ bool RunAddressSpaceSmokeTest() {
   if (!TranslatePageInAddressSpace(root, kTestAddress + 17,
                                    &effective_address, &effective_flags) ||
       effective_address != page + 17 ||
+      (effective_flags & kPageUser) == 0) {
+    return false;
+  }
+  constexpr uint64_t kDevicePhysicalAddress = 0x100000000ULL;
+  constexpr uint64_t kDeviceVirtualAddress = kTestAddress + 2 * kPageSize;
+  if (MapPageInAddressSpace(root, kDeviceVirtualAddress,
+                            kDevicePhysicalAddress,
+                            kPageWritable | kPageUser) !=
+      MemoryStatus::kInvalidAddress) {
+    return false;
+  }
+  if (MapDevicePageInAddressSpace(root, kDeviceVirtualAddress,
+                                  kDevicePhysicalAddress,
+                                  kPageWritable | kPageUser) !=
+      MemoryStatus::kOk ||
+      !TranslatePageInAddressSpace(root, kDeviceVirtualAddress + 23,
+                                   &effective_address, &effective_flags) ||
+      effective_address != kDevicePhysicalAddress + 23 ||
       (effective_flags & kPageUser) == 0) {
     return false;
   }
@@ -3037,7 +3081,13 @@ extern "C" void kmain(uint32_t multiboot_magic,
       ReadPhysical, nullptr, g_dmar_scratch, sizeof(g_dmar_scratch),
       &g_dmar_info);
   if (dmar_status == DmarParseStatus::kOk) {
+    g_dmar_available = true;
     WriteSerialLine("OOOS: ACPI DMAR table parsed");
+    if (ProbeVtdUnits()) {
+      WriteSerialLine("OOOS: VT-d register unit probed");
+    } else {
+      WriteSerialLine("OOOS: VT-d register probe failed; device DMA disabled");
+    }
   } else {
     WriteSerialLine("OOOS: ACPI DMAR unavailable; device DMA disabled");
   }

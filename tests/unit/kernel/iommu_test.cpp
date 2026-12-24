@@ -128,6 +128,26 @@ int DiscoverDmarThroughAcpiRoots() {
   return 0;
 }
 
+int DecodeVtdCapabilities() {
+  ooos::VtdCapabilities decoded{};
+  const uint64_t capability = 0x2FULL << 16 | (1ULL << 8) | (1ULL << 9) |
+                              (1ULL << 10) | 7;
+  const uint64_t extended = (1ULL << 1) | (1ULL << 6);
+  OOOS_CHECK(ooos::DecodeVtdCapabilities(0x10, capability, extended,
+                                         &decoded));
+  OOOS_CHECK(decoded.version_major == 1);
+  OOOS_CHECK(decoded.version_minor == 0);
+  OOOS_CHECK(decoded.max_guest_address_width == 0x2F);
+  OOOS_CHECK(decoded.domain_count_exponent == 7);
+  OOOS_CHECK(decoded.supports_39_bit_addressing);
+  OOOS_CHECK(decoded.supports_48_bit_addressing);
+  OOOS_CHECK(decoded.supports_queued_invalidation);
+  OOOS_CHECK(decoded.supports_pass_through);
+  OOOS_CHECK(!ooos::DecodeVtdCapabilities(0, capability, extended, &decoded));
+  OOOS_CHECK(!ooos::DecodeVtdCapabilities(0x10, 1, extended, &decoded));
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -136,6 +156,7 @@ int main() {
       {"iommu.reject_bad_length_checksum_unit", RejectBadLengthChecksumAndUnit},
       {"iommu.reject_unsupported_and_invalid", RejectUnsupportedAndInvalidArguments},
       {"iommu.discover_dmar_through_acpi_roots", DiscoverDmarThroughAcpiRoots},
+      {"iommu.decode_vtd_capabilities", DecodeVtdCapabilities},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

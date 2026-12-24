@@ -112,3 +112,11 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-25: ACPI discovery follows firmware-provided RSDP/RSDT/XSDT addresses
   through a bounded physical-read callback. Checksums are streamed in small
   chunks, and table data is staged only into caller-provided fixed storage.
+- 2026-12-25: kept ordinary RAM mapping limited to allocator-managed physical
+  memory and added a separate device-page mapper for authorized MMIO. Mapping
+  counts now compare the full-width page number before indexing RAM metadata,
+  so high BAR addresses cannot wrap into allocator bookkeeping.
+- 2026-12-25: VT-d capability decoding is pure and host-tested. Boot maps only
+  DMAR-listed register pages through the device mapping entry point, checks
+  version and supported address width, and leaves translation disabled until
+  context-table setup is implemented.

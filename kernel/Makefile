@@ -327,6 +327,7 @@ check: $(KERNEL)
 	grep -F "OOOS: GDT and IDT installed" "$$serial_log"; \
 	grep -F "OOOS: physical memory allocator initialized" "$$serial_log"; \
 	grep -F "OOOS: ACPI DMAR table parsed" "$$serial_log"; \
+	grep -F "OOOS: VT-d register unit probed" "$$serial_log"; \
 	grep -F "OOOS: boot information smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: memory mapping smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: address space teardown smoke test passed" "$$serial_log"; \

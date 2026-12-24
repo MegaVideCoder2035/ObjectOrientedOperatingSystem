@@ -367,8 +367,7 @@ full are still open boundaries.
 - Finding 29: the first VT-d probe widened `MapPageInAddressSpace` to accept
   physical addresses beyond allocator-managed RAM so it could map the VT-d
   register BAR. That also widened the general RAM mapping API and could let a
-  future caller map unmanaged physical memory accidentally. The fix is to
-  restore the RAM limit and add a separate device-page mapping entry point for
-  explicitly authorized MMIO mappings. The QEMU probe currently succeeds, but
-  this review finding must be fixed before treating the mapping boundary as
-  complete.
+  future caller map unmanaged physical memory accidentally. Fixed by restoring
+  the RAM limit and adding separate `MapDevicePage` entry points for explicitly
+  authorized MMIO mappings. The QEMU smoke verifies the generic mapping rejects
+  a 4 GiB physical address while the device mapping accepts and translates it.

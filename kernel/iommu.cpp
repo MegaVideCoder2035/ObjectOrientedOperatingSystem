@@ -218,4 +218,25 @@ DmarParseStatus DiscoverDmarTable(PhysicalRead read_physical, void* context,
                         scratch, scratch_bytes, info);
 }
 
+bool DecodeVtdCapabilities(uint32_t version, uint64_t capability,
+                           uint64_t extended_capability,
+                           VtdCapabilities* decoded) {
+  if (decoded == nullptr) return false;
+  VtdCapabilities result{};
+  result.version_major = static_cast<uint8_t>((version >> 4) & 0x0F);
+  result.version_minor = static_cast<uint8_t>(version & 0x0F);
+  result.domain_count_exponent = static_cast<uint8_t>(capability & 0x07);
+  const uint8_t sagaw = static_cast<uint8_t>((capability >> 8) & 0x1F);
+  result.supports_39_bit_addressing = (sagaw & (1u << 1)) != 0;
+  result.supports_48_bit_addressing = (sagaw & (1u << 2)) != 0;
+  result.max_guest_address_width = static_cast<uint8_t>((capability >> 16) & 0x3F);
+  result.supports_queued_invalidation = (extended_capability & (1ULL << 1)) != 0;
+  result.supports_pass_through = (extended_capability & (1ULL << 6)) != 0;
+  if (result.version_major == 0 || !result.supports_39_bit_addressing) {
+    return false;
+  }
+  *decoded = result;
+  return true;
+}
+
 }  // namespace ooos

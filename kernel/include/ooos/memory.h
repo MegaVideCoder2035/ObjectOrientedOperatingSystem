@@ -25,8 +25,16 @@ MemoryStatus FreePage(uint64_t physical_address);
 MemoryStatus MapPageInAddressSpace(uint64_t address_space_root,
                                    uint64_t virtual_address,
                                    uint64_t physical_address, uint64_t flags);
+// Maps an authorized device register page. The caller must already have a
+// device capability that grants the physical page; this does not allocate RAM.
+MemoryStatus MapDevicePageInAddressSpace(uint64_t address_space_root,
+                                         uint64_t virtual_address,
+                                         uint64_t physical_address,
+                                         uint64_t flags);
 MemoryStatus MapPage(uint64_t virtual_address, uint64_t physical_address,
                     uint64_t flags);
+MemoryStatus MapDevicePage(uint64_t virtual_address, uint64_t physical_address,
+                           uint64_t flags);
 MemoryStatus UnmapPage(uint64_t virtual_address);
 MemoryStatus UnmapPageInAddressSpace(uint64_t address_space_root,
                                      uint64_t virtual_address);

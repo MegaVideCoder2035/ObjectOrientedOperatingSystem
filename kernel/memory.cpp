@@ -10,6 +10,7 @@ namespace ooos {
 namespace {
 
 constexpr uint64_t kMaxPhysicalAddress = 1ULL << 30;
+constexpr uint64_t kMaxDevicePhysicalAddress = 1ULL << 52;
 constexpr uint32_t kMaxPages = kMaxPhysicalAddress / kPageSize;
 constexpr uint32_t kBitmapWords = (kMaxPages + 63) / 64;
 constexpr uint64_t kEntryAddressMask = 0x000FFFFFFFFFF000ULL;
@@ -96,6 +97,44 @@ uint64_t* GetTable(uint64_t* parent, uint32_t index, uint64_t flags,
   return Table(parent[index]);
 }
 
+MemoryStatus MapPageInAddressSpaceBounded(uint64_t root,
+                                          uint64_t virtual_address,
+                                          uint64_t physical_address,
+                                          uint64_t flags,
+                                          uint64_t physical_limit) {
+  if (!ValidAddressSpaceRoot(root) || !Canonical(virtual_address) ||
+      !Aligned(virtual_address) || !Aligned(physical_address) ||
+      physical_address >= physical_limit) {
+    return MemoryStatus::kInvalidAddress;
+  }
+  if (root != reinterpret_cast<uint64_t>(kernel_pml4) &&
+      ((virtual_address >> 39) & 0x1FF) == 0) {
+    return MemoryStatus::kInvalidAddress;
+  }
+  MemoryStatus status = MemoryStatus::kOk;
+  uint64_t* pml4 = reinterpret_cast<uint64_t*>(root);
+  uint64_t* pdpt = GetTable(pml4, (virtual_address >> 39) & 0x1FF, flags,
+                            &status);
+  if (pdpt == nullptr) return status;
+  uint64_t* pd = GetTable(pdpt, (virtual_address >> 30) & 0x1FF, flags,
+                          &status);
+  if (pd == nullptr) return status;
+  uint64_t* pt = GetTable(pd, (virtual_address >> 21) & 0x1FF, flags,
+                          &status);
+  if (pt == nullptr) return status;
+  const uint32_t index = (virtual_address >> 12) & 0x1FF;
+  if ((pt[index] & kPagePresent) != 0) return MemoryStatus::kAlreadyMapped;
+  pt[index] = physical_address | kPagePresent |
+              (flags & (kPageWritable | kPageUser));
+  const uint64_t physical_page = physical_address / kPageSize;
+  if (physical_page < kMaxPages &&
+      page_map_count[static_cast<uint32_t>(physical_page)] != UINT16_MAX) {
+    ++page_map_count[static_cast<uint32_t>(physical_page)];
+  }
+  __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
+  return MemoryStatus::kOk;
+}
+
 }  // namespace
 
 void InitializeMemory(const BootInfo& boot_info) {
@@ -169,38 +208,29 @@ MemoryStatus FreePage(uint64_t address) {
 
 MemoryStatus MapPage(uint64_t virtual_address, uint64_t physical_address,
                      uint64_t flags) {
-  return MapPageInAddressSpace(reinterpret_cast<uint64_t>(kernel_pml4),
-                               virtual_address, physical_address, flags);
+  return MapPageInAddressSpaceBounded(
+      reinterpret_cast<uint64_t>(kernel_pml4), virtual_address,
+      physical_address, flags, kMaxPhysicalAddress);
+}
+
+MemoryStatus MapDevicePage(uint64_t virtual_address, uint64_t physical_address,
+                           uint64_t flags) {
+  return MapDevicePageInAddressSpace(reinterpret_cast<uint64_t>(kernel_pml4),
+                                     virtual_address, physical_address, flags);
 }
 
 MemoryStatus MapPageInAddressSpace(uint64_t root, uint64_t virtual_address,
                                    uint64_t physical_address, uint64_t flags) {
-  if (!ValidAddressSpaceRoot(root) || !Canonical(virtual_address) ||
-      !Aligned(virtual_address) || !Aligned(physical_address) ||
-      physical_address >= kMaxPhysicalAddress) return MemoryStatus::kInvalidAddress;
-  // Non-kernel address spaces share the kernel identity mapping in pml4[0].
-  if (root != reinterpret_cast<uint64_t>(kernel_pml4) &&
-      ((virtual_address >> 39) & 0x1FF) == 0) {
-    return MemoryStatus::kInvalidAddress;
-  }
-  MemoryStatus status = MemoryStatus::kOk;
-  uint64_t* pml4 = reinterpret_cast<uint64_t*>(root);
-  uint64_t* pdpt = GetTable(pml4, (virtual_address >> 39) & 0x1FF, flags, &status);
-  if (pdpt == nullptr) return status;
-  uint64_t* pd = GetTable(pdpt, (virtual_address >> 30) & 0x1FF, flags, &status);
-  if (pd == nullptr) return status;
-  uint64_t* pt = GetTable(pd, (virtual_address >> 21) & 0x1FF, flags, &status);
-  if (pt == nullptr) return status;
-  const uint32_t index = (virtual_address >> 12) & 0x1FF;
-  if ((pt[index] & kPagePresent) != 0) return MemoryStatus::kAlreadyMapped;
-  pt[index] = physical_address | kPagePresent |
-              (flags & (kPageWritable | kPageUser));
-  const uint32_t physical_page = static_cast<uint32_t>(physical_address / kPageSize);
-  if (physical_page < kMaxPages && page_map_count[physical_page] != UINT16_MAX) {
-    ++page_map_count[physical_page];
-  }
-  __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
-  return MemoryStatus::kOk;
+  return MapPageInAddressSpaceBounded(root, virtual_address, physical_address,
+                                      flags, kMaxPhysicalAddress);
+}
+
+MemoryStatus MapDevicePageInAddressSpace(uint64_t root,
+                                         uint64_t virtual_address,
+                                         uint64_t physical_address,
+                                         uint64_t flags) {
+  return MapPageInAddressSpaceBounded(root, virtual_address, physical_address,
+                                      flags, kMaxDevicePhysicalAddress);
 }
 
 MemoryStatus UnmapPage(uint64_t virtual_address) {
@@ -229,9 +259,10 @@ MemoryStatus UnmapPageInAddressSpace(uint64_t root, uint64_t virtual_address) {
   const uint32_t index = (virtual_address >> 12) & 0x1FF;
   if ((pt[index] & kPagePresent) == 0) return MemoryStatus::kNotMapped;
   const uint64_t physical = pt[index] & kEntryAddressMask;
-  const uint32_t physical_page = static_cast<uint32_t>(physical / kPageSize);
-  if (physical_page < kMaxPages && page_map_count[physical_page] > 0) {
-    --page_map_count[physical_page];
+  const uint64_t physical_page = physical / kPageSize;
+  if (physical_page < kMaxPages &&
+      page_map_count[static_cast<uint32_t>(physical_page)] > 0) {
+    --page_map_count[static_cast<uint32_t>(physical_page)];
   }
   pt[index] = 0;
   __asm__ volatile("invlpg (%0)" : : "r"(virtual_address) : "memory");
@@ -269,10 +300,10 @@ MemoryStatus DestroyAddressSpace(uint64_t root) {
           if ((pt[pt_index] & kPagePresent) == 0) continue;
           const uint64_t entry = pt[pt_index];
           const uint64_t physical = entry & kEntryAddressMask;
-          const uint32_t physical_page =
-              static_cast<uint32_t>(physical / kPageSize);
-          if (physical_page < kMaxPages && page_map_count[physical_page] > 0) {
-            --page_map_count[physical_page];
+          const uint64_t physical_page = physical / kPageSize;
+          if (physical_page < kMaxPages &&
+              page_map_count[static_cast<uint32_t>(physical_page)] > 0) {
+            --page_map_count[static_cast<uint32_t>(physical_page)];
           }
           if ((entry & kPageUser) != 0) ReleaseUserPage(physical);
           pt[pt_index] = 0;

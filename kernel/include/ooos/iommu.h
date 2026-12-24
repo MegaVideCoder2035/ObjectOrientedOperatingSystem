@@ -20,6 +20,17 @@ struct DmarInfo {
   DmarUnit units[kMaximumDmarUnits];
 };
 
+struct VtdCapabilities {
+  uint8_t version_major;
+  uint8_t version_minor;
+  uint8_t max_guest_address_width;
+  uint8_t domain_count_exponent;
+  bool supports_39_bit_addressing;
+  bool supports_48_bit_addressing;
+  bool supports_queued_invalidation;
+  bool supports_pass_through;
+};
+
 enum class DmarParseStatus : uint8_t {
   kOk,
   kInvalidArgument,
@@ -41,6 +52,11 @@ DmarParseStatus ParseDmarTable(const uint8_t* bytes, uint32_t available_bytes,
 DmarParseStatus DiscoverDmarTable(PhysicalRead read_physical, void* context,
                                   uint8_t* scratch, uint32_t scratch_bytes,
                                   DmarInfo* info);
+
+// Decodes the version, CAP, and ECAP registers without touching hardware.
+bool DecodeVtdCapabilities(uint32_t version, uint64_t capability,
+                           uint64_t extended_capability,
+                           VtdCapabilities* decoded);
 
 }  // namespace ooos
 
