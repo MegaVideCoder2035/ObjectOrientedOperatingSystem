@@ -133,4 +133,9 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     Registering a module as a service uses a syscall that manages its listening
     endpoint.
 
+29. Version 1 modules use static little-endian x86-64 ELF64 `ET_EXEC` images.
+    Their entry point receives the version 2 startup-info block in `RDI` and
+    returns a 64-bit exit value. Dynamic linking, relocations, and writable
+    executable segments are outside the initial module ABI.
+
 

@@ -24,9 +24,9 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-9; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Folder, file, and discovery services run as ring-0 kernel bootstrap service processes with own address spaces, public endpoints, cooperative kernel loops, and ensure_alive supervision; failure side effects, timer clock, startup-info discovery handoff, and QEMU user discovery plus `/erofs/etc/boot.conf` lookup/read and read-only checks work; VFS splits namespace, mount table, driver interface, and POSIX path lookup with mount-aware routing; EROFS is mounted at `/erofs`; chunked file I/O works with file protocol version 2; the in-memory dictionary driver is only for host tests; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Requester capability checks and per-driver namespaces |
-| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs` first through the file service; create and write return `kReadOnly`; host builder packages checked-in boot files; `DictionaryFileSystem` and compatibility files remain host-test/prototype code; module loading is open | `kernel/erofs/erofs_image.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/erofs/boot_image.cpp`, `tools/mkerois.cpp`, `boot/`, `docs/protocols/erofs.md` | Module loading, block device, and persistence |
+| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs` first through the file service; create and write return `kReadOnly`; host builder packages checked-in boot files; a bounded ELF64 `ET_EXEC` segment loader and module entry ABI exist, but loading from EROFS and starting module processes remain open | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/include/ooos/elf_loader.h`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md` | EROFS module loading, process startup, block device, and persistence |
 | Drivers/windowing | Not started | No module/ or userspace/ subsystem exists | Separately loaded modules and userspace window manager |
-| Executables/compatibility | Not started | No loader or compatibility library exists | ELF loader, POSIX layer, later PE/WinAPI |
+| Executables/compatibility | Partial | Bounded static ELF64 module parser and transactional segment loader; no process startup adapter or compatibility library yet | EROFS module launch, POSIX layer, later PE/WinAPI |
 
 Comprehensive test coverage, led by integration tests of real kernel behavior,
 is an essential long-term goal. Unit tests for pure logic are also important
@@ -374,8 +374,11 @@ other mounted filesystems. Application and library sources belong in
 ### Implementation path
 
 1. [partial] Define module ABI, entry point, capability handoff, executable
-   validation, loading, and lifecycle. Establish `module/` and `userspace/`
-   build roots. The boundary decision is recorded: loaded modules call kernel
+   validation, loading, and lifecycle. The version 1 ELF64 entry contract and
+   bounded transactional `ET_EXEC` segment loader are defined in
+   `docs/protocols/module_abi.md`; startup info version 2 is passed in `RDI`.
+   Loading from EROFS, process creation, service registration, and establishing
+   `module/` and `userspace/` build roots remain. Loaded modules call kernel
    services only through syscalls, and service registration will be a syscall.
 2. [done] Implement minimal read-only EROFS under `kernel/erofs/`: bounded
    parsing, version and feature checks, path lookup, entry enumeration, and
@@ -443,11 +446,14 @@ kernel.
 
 ### 9A. ELF
 
-1. Add a pure parser under `kernel/loader/elf_parser.cpp` with tests for headers,
-   segments, alignment, overflow, permissions, entry points, and malformed
-   files.
-2. Add an ELF loader service that creates an address space, maps validated
-   segments, creates a stack, and supplies a documented startup ABI.
+1. [partial] Add a bounded ELF64 parser/loader with tests for headers,
+   segments, alignment, range checks, permissions, entry points, and malformed
+   files. `kernel/elf_loader.cpp` validates static x86-64 `ET_EXEC` images,
+   rejects overlapping and writable-executable segments, and transactionally
+   sends segments to a load target.
+2. Add kernel load targets and an ELF loader service that create an address
+   space, map validated segments, create a stack, and start a process using the
+   documented module startup ABI.
 3. Replace hand-written byte arrays in `RunUserModeSmokeTest()` with a small
    test ELF application built by the repository toolchain.
 
@@ -1226,5 +1232,26 @@ is removed from the kernel boot and VFS path, and kept only for host tests in
 The QEMU user process resolves `/erofs/etc`, looks up and reads `boot.conf`,
 and checks that create and write return `kReadOnly`. `make test` passes with
 106 tests. `make kernel` builds `kernel.elf`. `make check` passes through QEMU
-boot with the `OOOS: EROFS VFS smoke test passed` marker. ELF module loading,
-the module entry ABI, and the service registration syscall are still open.
+boot with the `OOOS: EROFS VFS smoke test passed` marker. See the following
+increment for the ELF module ABI and loader boundary.
+
+## Completed increment: ELF64 module ABI and bounded loader
+
+`docs/protocols/module_abi.md` defines static little-endian x86-64 ELF64
+`ET_EXEC` modules, a 4 MiB image limit, a 16-program-header limit, a bounded
+module address window, non-overlapping readable load segments, W^X validation,
+and an executable entry point. The module entry receives startup-info version
+2 in `RDI` and returns a 64-bit exit value. Modules use syscalls and do not
+link against kernel symbols.
+
+`kernel/elf_loader.cpp` validates the full image before target mutation, then
+passes each load segment through a begin/load/commit callback transaction. It
+calls rollback after segment or commit failure. Address-space target policy,
+zero-filling, process and stack creation, EROFS file loading, and launching a
+module remain follow-up work. Host tests cover valid loading, malformed program
+tables, overlapping segments, writable-executable rejection, and rollback.
+
+`make test` passes with 110 tests. `make kernel` builds `kernel.elf` and
+`make check` passes through QEMU boot. Module process creation, EROFS loader
+integration, service registration, and the `module/` and `userspace/` build
+roots remain open.

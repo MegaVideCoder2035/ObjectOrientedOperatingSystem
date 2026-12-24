@@ -16,6 +16,8 @@ SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/vfs.o $(BUILD)/folder_service.o $(BUILD)/file_service.o \
 	$(BUILD)/service_manager.o $(BUILD)/process_stubs.o
 
+SHARED_OBJECTS += $(BUILD)/elf_loader.o
+
 TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/serialization/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/protocol/*_test.cpp) \
@@ -143,6 +145,12 @@ $(BUILD)/filesystem.o: $(ROOT)/kernel/filesystem.cpp \
 
 $(BUILD)/erofs_image.o: $(ROOT)/kernel/erofs/erofs_image.cpp \
 	$(ROOT)/kernel/include/ooos/erofs.h \
+	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/elf_loader.o: $(ROOT)/kernel/elf_loader.cpp \
+	$(ROOT)/kernel/include/ooos/elf_loader.h \
+	$(ROOT)/kernel/include/ooos/module_abi.h \
 	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 

@@ -15,9 +15,9 @@ handle-based message endpoints with blocking send and receive, bounded
 serialization, versioned folder/file protocols, in-kernel folder and file
 service objects, a bounded reader for the OOOS EROFS boot image format, and a
 host EROFS image builder. The kernel embeds a generated boot EROFS image and
-validates it at boot; EROFS is not yet mounted in the VFS or used to load
-files. An ELF loader, modules, drivers, and persistent filesystems do not exist
-yet.
+mounts it at `/erofs`. A bounded ELF64 module image loader and initial module
+entry ABI are implemented, but loaded module process creation and execution
+are not yet wired into boot.
 
 ## Architectural boundaries
 
@@ -51,8 +51,7 @@ normalized relative paths, and file data offsets. The format is documented in
 and `kernel/erofs/erofs_image.cpp` validates the whole image before use. The
 host builder `tools/mkerois.cpp` creates version 1 images from checked-in boot
 files under `boot/`. The build embeds the generated image in the kernel as
-read-only data, and a boot smoke test validates and reads it. Boot mounting in
-the VFS is not yet implemented.
+read-only data. Boot mounts it at `/erofs` through the file service.
 
 ### Shared core logic
 
@@ -297,18 +296,21 @@ format parsing; EROFS is the only in-kernel filesystem subsystem.
 ### Modules and source layout
 
 `module/` contains separately built kernel-level services and device drivers.
-Each module has an explicit entry point and message protocol, is linked as an
-ELF executable initially (PE may be supported by the loader later), and is
-loaded from EROFS when essential or another filesystem when optional.
-`userspace/` contains user-level applications and libraries. The loader
-validates executable images and grants modules only capabilities needed for
-their device or service role.
+Each module has an explicit entry point and message protocol, is linked as a
+static little-endian x86-64 ELF64 `ET_EXEC` initially (PE may be supported by
+the loader later), and is loaded from EROFS when essential or another
+filesystem when optional. `userspace/` contains user-level applications and
+libraries. The initial loader validates bounded `PT_LOAD` segments and hands
+them to a transactional address-space target. It rejects dynamic linking,
+relocations, overlapping segments, and writable executable segments. The
+version 1 entry receives startup-info version 2 in `RDI` and returns a u64 exit
+value.
 
 Loaded modules call kernel services only through syscalls. They do not link
 against kernel symbols and do not receive a kernel function pointer table.
 Service registration for a loaded module will be a syscall that registers the
-module's listening endpoint. The module entry ABI and the exact service
-registration syscall format are still to be defined.
+module's listening endpoint. Module process creation, EROFS loader integration,
+and the exact service registration syscall format are still open.
 
 ### Drivers and devices
 

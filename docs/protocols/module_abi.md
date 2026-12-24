@@ -1,0 +1,42 @@
+# ELF64 Module ABI (version 1)
+
+Status: initial ABI and bounded image loader. The loader validates and
+transactionally loads ELF segments through an address-space target interface.
+Creating module processes, registering services, and loading modules from EROFS
+are follow-up work.
+
+## Executable format
+
+Modules are little-endian x86-64 ELF64 `ET_EXEC` images. ELF interpreters,
+dynamic linking, relocations, and writable executable segments are unsupported.
+The image may be at most 4 MiB and has at most 16 program headers. `PT_LOAD`
+segments must be readable, have nonzero memory size, have file size no greater
+than memory size, and fit completely in the image and in the low module address
+window `[0x00400000, 0x40000000)`. Segments cannot overlap. Alignment must be
+one or a power of two and the file and virtual addresses must be congruent.
+The entry point must lie in an executable load segment.
+
+The loader validates every load segment before beginning target mutation. The
+target provides begin, load-segment, commit, and rollback callbacks. A target
+must zero the memory from the end of file data to the end of each segment's
+memory size. If a segment load or commit fails, the loader calls rollback.
+Successful loading returns the ELF entry point and segment count.
+
+## Entry and startup information
+
+The module entry point has this C ABI:
+
+```cpp
+uint64_t ooos_module_main(const uint8_t* startup_info);
+```
+
+The process starts with the startup-info address in `RDI`. The pointed-to
+little-endian block uses startup-info version 2 from
+`docs/protocols/native_message_abi.md`: version, initial handle count,
+discovery endpoint ID, then initial handle numbers. The module returns a u64
+exit value. Kernel services are accessed through syscalls; module images do
+not link against kernel symbols or receive kernel function pointers.
+
+This version defines the entry signature and image contract. Process creation,
+stack setup, syscall service registration, and lifetime supervision are not
+implemented by the ELF image loader yet.
