@@ -60,6 +60,15 @@ read-only data. Boot mounts it at `/erofs` through the file service.
 
 Pure logic shared by the kernel and userspace lives in `core/`. Core code does
 not depend on kernel headers, privileged instructions, hardware, or syscalls.
+Generic serialization, little-endian wire helpers, and the abstract object model
+(`ObjectId`, object records, and field policy) belong here alongside the
+freestanding runtime helpers. General ELF64 and EROFS image parsing are also
+intended to become reusable core libraries; kernel code will retain boot,
+address-space, and image-access adapters. Service implementations that migrate
+to ring 3 move under the existing `module/` tree. The VFS process will own
+namespace and mount state there, while core may hold only general, reusable
+logic.
+
 It contains the freestanding runtime helpers (`memcpy`, `memmove`, `memset`,
 `memcmp`, `memchr`, and the common `str*` functions) and the abstract memory
 allocator. The kernel and future userspace cstdlib compile the same sources and

@@ -38,7 +38,11 @@ the window manager translates it into queries to the VGA driver process.
    services that are not part of the small kernel mechanism are separate kernel
    modules, never compiled into the kernel implementation. Modules live in
    `module/`, are built as ELF or PE executables, and are loaded by the kernel
-   from a filesystem. Essential modules are stored in EROFS; optional modules
+   from a filesystem. When a service or driver moves to ring 3, its process
+   implementation source moves out of `kernel/` and into `module/`. Shared
+   serialization, wire primitives, and abstract-general object logic belong in
+   `core/`; reusable ELF64 and EROFS parsers are intended to live there too,
+   with kernel boot and memory adapters remaining in `kernel/`. Essential modules are stored in EROFS; optional modules
    may be stored on another mounted filesystem.
 
    Current bootstrap implementations are compiled into the kernel because

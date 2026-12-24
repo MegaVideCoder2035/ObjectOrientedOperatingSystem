@@ -9,7 +9,7 @@ CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding \
 	-mcmodel=large \
 	-mno-sse -mno-mmx -mno-sse2 -fno-exceptions -fno-rtti \
 	-fno-use-cxa-atexit -Wall -Wextra -Werror -O2 -g \
-	-I$(ROOT)/module/include -I$(ROOT)/kernel/include
+	-I$(ROOT)/module/include -I$(ROOT)/kernel/include -I$(ROOT)/core/include
 LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/module/module.ld
 
 .PHONY: all clean
@@ -37,7 +37,7 @@ $(BUILD)/discovery.o: $(ROOT)/module/Makefile \
 $(BUILD)/discovery_protocol.o: $(ROOT)/module/Makefile \
 	$(ROOT)/kernel/discovery_protocol.cpp \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
-	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $(ROOT)/kernel/discovery_protocol.cpp -o $@
 
 $(BUILD)/discovery.elf: $(BUILD)/discovery.o $(BUILD)/discovery_protocol.o \

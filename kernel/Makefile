@@ -37,7 +37,7 @@ $(BUILD)/boot_info.o: $(ROOT)/kernel/boot_info.cpp \
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
 	$(ROOT)/kernel/include/ooos/module_memory_target.h \
-	$(ROOT)/kernel/include/ooos/wire.h \
+	$(ROOT)/core/include/ooos/wire.h \
 	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/kernel/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/erofs_boot_image.h \
 	$(ROOT)/kernel/include/ooos/kernel_allocator.h \
@@ -45,7 +45,7 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/kernel/include/ooos/message.h $(ROOT)/kernel/include/ooos/process_launch.h \
 	$(ROOT)/kernel/include/ooos/native_messages.h \
 	$(ROOT)/kernel/include/ooos/serial.h \
-	$(ROOT)/kernel/include/ooos/serialization.h $(ROOT)/kernel/include/ooos/service.h \
+	$(ROOT)/core/include/ooos/serialization.h $(ROOT)/kernel/include/ooos/service.h \
 	$(ROOT)/kernel/include/ooos/syscall.h \
 	$(ROOT)/kernel/include/ooos/syscall_handler.h \
 	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
@@ -72,17 +72,17 @@ $(BUILD)/memory.o: $(ROOT)/kernel/memory.cpp $(ROOT)/kernel/include/ooos/memory.
 	$(ROOT)/kernel/include/ooos/boot_info.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/object.o: $(ROOT)/kernel/object.cpp $(ROOT)/kernel/include/ooos/object.h | $(BUILD)
+$(BUILD)/object.o: $(ROOT)/core/object.cpp $(ROOT)/core/include/ooos/object.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/process.o: $(ROOT)/kernel/process.cpp $(ROOT)/kernel/include/ooos/process.h \
-	$(ROOT)/kernel/include/ooos/object.h $(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
+	$(ROOT)/core/include/ooos/object.h $(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/process_launch.o: $(ROOT)/kernel/process_launch.cpp \
 	$(ROOT)/kernel/include/ooos/process_launch.h \
 	$(ROOT)/kernel/include/ooos/process.h $(ROOT)/kernel/include/ooos/handle.h \
-	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/syscall_handler.o: $(ROOT)/kernel/syscall_handler.cpp \
@@ -97,7 +97,7 @@ $(BUILD)/timer.o: $(ROOT)/kernel/timer.cpp $(ROOT)/kernel/include/ooos/timer.h \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/message.o: $(ROOT)/kernel/message.cpp $(ROOT)/kernel/include/ooos/message.h \
-	$(ROOT)/kernel/include/ooos/object.h | $(BUILD)
+	$(ROOT)/core/include/ooos/object.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/handle.o: $(ROOT)/kernel/handle.cpp $(ROOT)/kernel/include/ooos/handle.h \
@@ -110,8 +110,8 @@ $(BUILD)/native_messages.o: $(ROOT)/kernel/native_messages.cpp \
 	$(ROOT)/kernel/include/ooos/message.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/serialization.o: $(ROOT)/kernel/serialization.cpp \
-	$(ROOT)/kernel/include/ooos/serialization.h | $(BUILD)
+$(BUILD)/serialization.o: $(ROOT)/core/serialization.cpp \
+	$(ROOT)/core/include/ooos/serialization.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/service.o: $(ROOT)/kernel/service.cpp \
@@ -135,13 +135,13 @@ $(BUILD)/filesystem.o: $(ROOT)/kernel/filesystem.cpp \
 
 $(BUILD)/erofs_image.o: $(ROOT)/kernel/erofs/erofs_image.cpp \
 	$(ROOT)/kernel/include/ooos/erofs.h \
-	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/elf_loader.o: $(ROOT)/kernel/elf_loader.cpp \
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
 	$(ROOT)/kernel/include/ooos/module_abi.h \
-	$(ROOT)/kernel/include/ooos/wire.h | $(BUILD)
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/module_memory_target.o: $(ROOT)/kernel/module_memory_target.cpp \
@@ -188,7 +188,7 @@ $(BUILD)/boot_image.o: $(ROOT)/kernel/erofs/boot_image.cpp \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/compat_fs.o: $(ROOT)/kernel/compat_fs.cpp \
-	$(ROOT)/kernel/include/ooos/compat_fs.h $(ROOT)/kernel/include/ooos/object.h | $(BUILD)
+	$(ROOT)/kernel/include/ooos/compat_fs.h $(ROOT)/core/include/ooos/object.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/folder_protocol.o: $(ROOT)/kernel/folder_protocol.cpp \

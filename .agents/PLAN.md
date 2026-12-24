@@ -9,7 +9,9 @@ Each milestone has a concrete implementation path, an explicit boundary for
 what is not yet complete, and a reviewable completion condition.
 
 Current priority: continue Milestone 7 increments toward EROFS-first boot and
-loading services from files. Fix new correctness bugs before new features when
+loading services from files. Generic serialization, wire helpers, and object
+policy have moved into `core/`; future ring-3 service implementations move to
+`module/`, and reusable ELF64/EROFS parsing is a core extraction goal. Fix new correctness bugs before new features when
 they are found. All findings in `.agents/BUGS.md` are fixed.
 
 ## Current state at a glance
@@ -20,9 +22,9 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 | CPU/interrupts | Basic setup only | `kernel/cpu.cpp`, `kernel/timer.cpp` | Real exception and IRQ dispatch |
 | Memory | Physical allocator/mapping with page ownership metadata, safe freeing, address-space teardown; shared core allocator with bitset chunks and small-portion ledger wired to a fixed kernel arena | `kernel/memory.cpp`, `kernel/kernel.cpp`, `core/allocator.cpp`, `kernel/kernel_allocator.cpp` | Multiboot memory-map parsing, dynamic arena backing, fault teardown, broader mapping tests; long-term EFER.NXE and per-page execute permissions |
 | Processes | Ring-3 user processes and the EROFS ABI smoke module use separate address spaces and startup-info version 2; exited processes are destroyed; ring-0 creation is kernel-only; bootstrap services still use transitional ring-0 loops | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `tests/unit/kernel/` | Move services to ring 3; process/thread creation by processes and user identity authorization |
-| Objects | Policy helpers and process-scoped handle tables with rights have host tests | `kernel/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
+| Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-11; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy and optional sender identity; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
-| Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
+| Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `core/serialization.cpp`, `core/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Discovery runs as a ring-3 EROFS module; folder and file services remain transitional ring-0 bootstrap loops; current kernel owns VFS namespace and mount state pending migration; mount records now model unique instances and opaque parameters; requester capabilities and per-filesystem-type wire protocols are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Move VFS namespace and mount state into one ring-3 VFS process; use one process per filesystem type with mount parameters |
 | Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs`; boot starts ring-3 discovery and the ELF ABI smoke module through the shared EROFS image launcher | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `kernel/discovery_*.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md`, `docs/protocols/service_discovery.md` | General module service lifecycle and process supervision |
 | Drivers/windowing | Not started | Ring-3 EROFS module smoke service registers, echoes one bounded request, and exits; no loaded drivers or window manager | General module service lifecycle and userspace window manager |
@@ -58,6 +60,12 @@ boundaries.
    delays the initial kernel skeleton.
 
 ## Milestone 0: Establish testable project boundaries (incremental)
+
+Recent boundary increment: moved generic serialization, wire helpers, and the
+abstract object policy model from `kernel/` into `core/`. Both host unit tests
+and the bootable kernel build use the shared sources. General ELF64 and EROFS
+parsing remain in the kernel for now and are planned for later extraction into
+core; ring-3 service implementation sources belong under `module/`.
 
 ### Implementation path
 
