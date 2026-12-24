@@ -361,3 +361,14 @@ full are still open boundaries.
   chain and malformed DMAR data; QEMU q35 with Intel VT-d confirms that the
   firmware table is found. Translation is still disabled, so this review makes
   no claim about DMA isolation yet.
+
+## VT-d register mapping review (2026-12-25)
+
+- Finding 29: the first VT-d probe widened `MapPageInAddressSpace` to accept
+  physical addresses beyond allocator-managed RAM so it could map the VT-d
+  register BAR. That also widened the general RAM mapping API and could let a
+  future caller map unmanaged physical memory accidentally. The fix is to
+  restore the RAM limit and add a separate device-page mapping entry point for
+  explicitly authorized MMIO mappings. The QEMU probe currently succeeds, but
+  this review finding must be fixed before treating the mapping boundary as
+  complete.
