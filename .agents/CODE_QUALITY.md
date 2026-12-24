@@ -19,8 +19,8 @@ This file tracks concrete readability and maintenance work. It complements
 - `kernel/Makefile` and `tests/Makefile` repeat source dependency rules. Keep
   them explicit while their target sets differ; consider shared build
   fragments only if duplication starts causing stale or inconsistent builds.
-- Older completed-increment detail makes `.agents/PLAN.md` long. Preserve
-  current milestones and open work when compacting historical entries.
+- Older core/process increments in `.agents/PLAN.md` have been summarized;
+  recent EROFS/module increments retain their completion evidence and limits.
 - `ModuleMemoryTarget` now isolates page operations behind callbacks and has
   host coverage. It is not wired to process startup yet; keep the loader,
   process lifecycle, and EROFS byte source as separate testable boundaries.

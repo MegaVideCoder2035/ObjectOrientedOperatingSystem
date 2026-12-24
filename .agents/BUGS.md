@@ -204,3 +204,10 @@ mounts, read-only create/write, and the test-only dictionary driver.
   permissions for those ranges. Fixed by rejecting page-sharing segments
   during image validation before the target begins. A host test covers adjacent
   byte ranges that collide at page granularity.
+
+## EROFS module-load review (2026-12-24)
+
+- No new correctness bugs found in the module packaging, EROFS read, temporary
+  address-space mapping, or teardown path. A clean `make clean && make test &&
+  make check` rebuild passed and asserted the module-load smoke marker. Findings
+  14 and 15 were also exercised by the rebuilt host suite.
