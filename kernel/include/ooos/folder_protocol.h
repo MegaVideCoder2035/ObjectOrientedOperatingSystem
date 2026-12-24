@@ -10,7 +10,9 @@ namespace ooos {
 // Wire format and prototype limits are documented in
 // docs/protocols/folder_protocol.md.
 constexpr uint32_t kMaximumFolderMountParameterBytes = 48;
-constexpr uint32_t kMaximumFolderMessageSize = 20 + kMaximumFolderPath +
+constexpr uint32_t kFolderRequestHeaderBytes = 20;
+constexpr uint32_t kMaximumFolderMessageSize = kFolderRequestHeaderBytes +
+                                               kMaximumFolderPath +
                                                kMaximumFolderMountParameterBytes;
 constexpr uint8_t kFolderProtocolVersion = 3;
 

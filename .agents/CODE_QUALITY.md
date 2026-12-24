@@ -67,3 +67,7 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-25: updated the hand-encoded QEMU folder lookup fixture for the v3
   header. Its declared send length now matches the 30-byte request; Finding 24
   records the truncated request that had stalled the integration smoke.
+- 2026-12-25: made the 20-byte folder request header size a shared protocol
+  constant and derived the QEMU lookup fixture's array and send lengths from
+  that constant and its path length. This removes the duplicated literal that
+  caused Finding 24.

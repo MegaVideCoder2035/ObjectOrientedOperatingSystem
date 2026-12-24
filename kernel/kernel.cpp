@@ -1884,6 +1884,9 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   constexpr uint32_t kDiscoveryRequestId = 0x11223344u;
   constexpr uint32_t kModuleDiscoveryRequestId = 0x22334455u;
   constexpr uint32_t kFolderRequestId = 0x55667788u;
+  constexpr uint32_t kFolderLookupPathLength = 10;
+  constexpr uint32_t kFolderLookupRequestBytes =
+      kFolderRequestHeaderBytes + kFolderLookupPathLength;
   constexpr uint32_t kFileCreateRequestId = 0x10101010u;
   constexpr uint32_t kFileWriteRequestId = 0x20202020u;
   constexpr uint32_t kFileLookupRequestId = 0x30303030u;
@@ -2223,7 +2226,7 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   third.MovRsi(kScratchFolderHandle);
   third.LoadEdiFromRsi();
   third.MovRsi(kFolderRequestBuffer);
-  third.MovEdx(30);
+  third.MovEdx(kFolderLookupRequestBytes);
   third.MovEax(2);
   third.Int80();
   third.ExpectRax(static_cast<uint32_t>(MessageStatus::kOk));
@@ -2550,7 +2553,7 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
         reinterpret_cast<uint8_t*>(send_page)[64 + index] = module_lookup[index];
       for (uint32_t index = 0; index < sizeof(echo_request); ++index)
         reinterpret_cast<uint8_t*>(send_page)[128 + index] = echo_request[index];
-      const uint8_t folder_request[30] = {
+      const uint8_t folder_request[kFolderLookupRequestBytes] = {
           kFolderProtocolVersion,
           static_cast<uint8_t>(kFolderRequestId),
           static_cast<uint8_t>(kFolderRequestId >> 8),
@@ -2560,7 +2563,8 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
           1, 0, 0, 0,  // root folder ID
           0, 0, 0, 0,  // service ID
           0, 0, 0, 0,  // reply endpoint ID (patched at runtime)
-          10, 0, '/', 'e', 'r', 'o', 'f', 's', '/', 'e', 't', 'c'};
+          kFolderLookupPathLength, 0, '/', 'e', 'r', 'o', 'f', 's', '/',
+          'e', 't', 'c'};
       for (uint32_t index = 0; index < sizeof(folder_request); ++index)
         reinterpret_cast<uint8_t*>(folder_request_page)[index] =
             folder_request[index];
