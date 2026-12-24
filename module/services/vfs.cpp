@@ -323,6 +323,9 @@ bool HandleFileRequest(const uint8_t* input, uint32_t input_length,
           ooos::module::FilesystemReply read_reply{};
           if (!FilesystemCall(mount.filesystem_service, read, &read_reply)) {
             reply.status = ooos::module::FilesystemStatus::kIoError;
+          } else if (read_reply.data_length >
+                     request.maximum_result_length) {
+            reply.status = ooos::module::FilesystemStatus::kIoError;
           } else {
             reply.status = read_reply.status;
             reply.total_length = read_reply.total_length;

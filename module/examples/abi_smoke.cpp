@@ -528,6 +528,30 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       vfs_read_reply.data[0] != 'v' || vfs_read_reply.data[9] != '\n') {
     Fail();
   }
+  vfs_read.offset = 7;
+  vfs_read.maximum_result_length = 3;
+  vfs_read.request_id++;
+  if (ooos::module::EncodeVfsFileRequest(vfs_read, vfs_read_wire,
+                                         sizeof(vfs_read_wire),
+                                         &vfs_read_length) !=
+          ooos::module::VfsFileProtocolStatus::kOk ||
+      Call(kSend, vfs_send, reinterpret_cast<uint64_t>(vfs_read_wire),
+           vfs_read_length) != 0 ||
+      Call(kReceive, reply_receive,
+           reinterpret_cast<uint64_t>(vfs_read_reply_wire),
+           sizeof(vfs_read_reply_wire),
+           reinterpret_cast<uint64_t>(&vfs_read_reply_length)) != 0 ||
+      ooos::module::DecodeVfsFileReply(vfs_read_reply_wire,
+                                       vfs_read_reply_length,
+                                       &vfs_read_reply) !=
+          ooos::module::VfsFileProtocolStatus::kOk ||
+      vfs_read_reply.request_id != vfs_read.request_id ||
+      vfs_read_reply.status != ooos::module::FilesystemStatus::kOk ||
+      vfs_read_reply.total_length != 10 || vfs_read_reply.data_length != 3 ||
+      vfs_read_reply.data[0] != ' ' || vfs_read_reply.data[1] != '1' ||
+      vfs_read_reply.data[2] != '\n') {
+    Fail();
+  }
   (void)Call(kClose, vfs_send);
 
   uint8_t echo_request[64]{};

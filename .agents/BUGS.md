@@ -338,3 +338,17 @@ full are still open boundaries.
   unchanged.
 - The QEMU smoke now mounts EROFS through VFS and resolves `/erofs/etc` from
   the VFS-owned tree. `make test` and `make check` pass.
+
+## Filesystem read boundary review (2026-12-25)
+
+- Finding 28: VFS requested a bounded chunk from a filesystem service but
+  accepted a decoded successful reply even if its data length exceeded the
+  client's requested maximum. A malformed or buggy filesystem process could
+  therefore violate the client-facing VFS file protocol's chunk limit. VFS
+  now converts an overlong service reply to `kIoError` and returns no data. The
+  QEMU smoke also reads a three-byte slice at a nonzero file offset and checks
+  its exact length and contents.
+- The block protocol codec was reviewed for operation-specific field bounds,
+  reply status consistency, and 64-bit block-number serialization. No further
+  correctness issues were found. `make test`, `make modules`, and `make check`
+  pass.

@@ -1082,3 +1082,12 @@ and geometry. Host tests cover geometry/read/write round trips, 64-bit offsets,
 malformed fields, and limits. `make test` and `make modules` pass. No device
 service consumes the protocol yet; the next step adds a ring-3 RAM block
 service and smoke client, then the QEMU `virtio-blk` driver.
+
+## Completed increment: review filesystem and block protocol boundaries
+
+Recorded Finding 28 in `.agents/BUGS.md`: VFS accepted filesystem read data
+larger than the client's requested chunk. VFS now rejects overlong service
+replies, and the QEMU client checks an exact three-byte read at a nonzero
+offset. The block codec review found no additional issues. `make test`,
+`make modules`, and `make check` pass. Proceed with the planned ring-3 RAM
+block service.

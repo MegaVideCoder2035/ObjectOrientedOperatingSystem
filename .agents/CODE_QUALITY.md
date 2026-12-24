@@ -98,3 +98,6 @@ This file tracks concrete readability and maintenance work. It complements
   offsets, bounded transfers, per-operation field checks, and reserved-field
   validation. Host tests cover geometry/read/write messages and invalid
   operation/length combinations before a device service is added.
+- 2026-12-25: VFS now checks the filesystem reply length against the client
+  request's maximum chunk before copying data. The QEMU smoke covers an exact
+  three-byte read from a nonzero offset in addition to a full small-file read.
