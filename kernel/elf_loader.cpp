@@ -29,6 +29,33 @@ bool RangeFits(uint64_t offset, uint64_t length, uint64_t limit) {
 
 bool CanonicalLow(uint64_t address) { return address < (1ULL << 47); }
 
+ElfLoadStatus ValidateSegment(const Segment& segment, uint32_t image_size) {
+  if ((segment.flags & ~(kFlagRead | kFlagWrite | kFlagExecute)) != 0 ||
+      (segment.flags & kFlagRead) == 0 ||
+      (segment.flags & (kFlagWrite | kFlagExecute)) ==
+          (kFlagWrite | kFlagExecute)) {
+    return ElfLoadStatus::kUnsupported;
+  }
+  if (segment.memory_size == 0 || segment.file_size > segment.memory_size ||
+      !RangeFits(segment.file_offset, segment.file_size, image_size)) {
+    return ElfLoadStatus::kMalformed;
+  }
+  if (segment.virtual_address < kModuleMinimumAddress ||
+      segment.virtual_address >= kModuleMaximumAddress ||
+      !CanonicalLow(segment.virtual_address) ||
+      segment.memory_size > kModuleMaximumAddress - segment.virtual_address) {
+    return ElfLoadStatus::kOutOfRange;
+  }
+  if (segment.alignment == 0 ||
+      (segment.alignment > 1 &&
+       ((segment.alignment & (segment.alignment - 1)) != 0 ||
+        segment.virtual_address % segment.alignment !=
+            segment.file_offset % segment.alignment))) {
+    return ElfLoadStatus::kMalformed;
+  }
+  return ElfLoadStatus::kOk;
+}
+
 }  // namespace
 
 ElfLoadStatus LoadElf64Module(const uint8_t* image, uint32_t image_size,
@@ -74,22 +101,8 @@ ElfLoadStatus LoadElf64Module(const uint8_t* image, uint32_t image_size,
     segment.file_size = wire::Read64(header + 32);
     segment.memory_size = wire::Read64(header + 40);
     segment.alignment = wire::Read64(header + 48);
-    if ((segment.flags & ~(kFlagRead | kFlagWrite | kFlagExecute)) != 0 ||
-        (segment.flags & kFlagRead) == 0 ||
-        (segment.flags & (kFlagWrite | kFlagExecute)) ==
-            (kFlagWrite | kFlagExecute) ||
-        segment.memory_size == 0 || segment.file_size > segment.memory_size ||
-        !RangeFits(segment.file_offset, segment.file_size, image_size) ||
-        segment.virtual_address < kModuleMinimumAddress ||
-        segment.virtual_address >= kModuleMaximumAddress ||
-        !CanonicalLow(segment.virtual_address) ||
-        segment.memory_size > kModuleMaximumAddress - segment.virtual_address ||
-        (segment.alignment > 1 &&
-         ((segment.alignment & (segment.alignment - 1)) != 0 ||
-          segment.virtual_address % segment.alignment !=
-              segment.file_offset % segment.alignment))) {
-      return ElfLoadStatus::kOutOfRange;
-    }
+    const ElfLoadStatus validation = ValidateSegment(segment, image_size);
+    if (validation != ElfLoadStatus::kOk) return validation;
     const uint64_t segment_end = segment.virtual_address + segment.memory_size;
     for (uint32_t prior = 0; prior < segment_count; ++prior) {
       const uint64_t prior_end =

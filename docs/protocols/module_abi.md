@@ -18,6 +18,15 @@ Segments cannot overlap. Alignment must be
 one or a power of two and the file and virtual addresses must be congruent.
 The entry point must lie in an executable load segment.
 
+## Loader results
+
+`LoadElf64Module` returns `kMalformed` for invalid tables, segment sizes,
+alignment, overlap, or an entry outside executable memory. It returns
+`kUnsupported` for a non-ELF64/little-endian image, a non-x86-64 executable,
+unsupported segment flags, or writable-executable segments. It returns
+`kOutOfRange` when a load segment falls outside the module address window, and
+`kTargetFailure` when the address-space target cannot complete its transaction.
+
 The loader validates every load segment before beginning target mutation. The
 target provides begin, load-segment, commit, and rollback callbacks. A target
 must zero the memory from the end of file data to the end of each segment's

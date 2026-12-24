@@ -142,7 +142,11 @@ int RejectsOverlappingAndWritableExecutableSegments() {
 
   WriteProgram(&image, 1, 7, 0x200, kDataAddress, 4, 16);
   OOOS_CHECK(ooos::LoadElf64Module(image.data(), image.size(), Target(&state),
-                                   &loaded) == ElfLoadStatus::kOutOfRange);
+                                   &loaded) == ElfLoadStatus::kUnsupported);
+
+  WriteProgram(&image, 1, 6, 0x200, kDataAddress, 4, 16, 0);
+  OOOS_CHECK(ooos::LoadElf64Module(image.data(), image.size(), Target(&state),
+                                   &loaded) == ElfLoadStatus::kMalformed);
 
   WriteProgram(&image, 0, 5, 0x200, 0x0000008040000000ULL, 4, 8);
   OOOS_CHECK(ooos::LoadElf64Module(image.data(), image.size(), Target(&state),

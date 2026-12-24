@@ -1269,3 +1269,15 @@ the future application source root; its build/runtime contract remains open.
 is an x86-64 `ET_EXEC` with an executable `PT_LOAD` segment in PML4 entry 1.
 This avoids the kernel's shared identity mapping in PML4 entry 0. The image is
 not yet packaged into EROFS or started by the kernel.
+
+## Completed increment: ELF loader readability and validation results
+
+`kernel/elf_loader.cpp` now validates each segment in a focused helper and
+returns distinct `kMalformed`, `kUnsupported`, `kOutOfRange`, and
+`kTargetFailure` statuses. It rejects `p_align == 0`, matching the documented
+rule that alignment is one or a power of two. `docs/protocols/module_abi.md`
+documents those results, and `.agents/CODE_QUALITY.md` records current
+maintenance notes and deferred cleanup.
+
+`make test` passes with 110 tests. `make modules` builds the ABI smoke image,
+and `make kernel` builds the freestanding kernel.

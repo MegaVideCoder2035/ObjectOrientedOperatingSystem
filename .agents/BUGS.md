@@ -193,3 +193,8 @@ mounts, read-only create/write, and the test-only dictionary driver.
   Fixed by moving the version 1 module window to PML4 entry 1 and updating the
   ABI smoke link address and loader tests. `make test` passes, and
   `llvm-readelf` confirms the built module segment is in PML4 entry 1.
+- Finding 14: ELF `p_align == 0` was accepted because the alignment check only
+  ran for values greater than one. Segment validation also reported invalid
+  sizes and unsupported permissions as address-range failures. Fixed by
+  rejecting zero alignment, separating validation categories, and testing the
+  malformed-alignment and W^X results.

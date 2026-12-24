@@ -1,0 +1,25 @@
+# OOOS Code Quality Notes
+
+This file tracks concrete readability and maintenance work. It complements
+`GUIDELINES.md`; it does not define new architecture or development policy.
+
+## Current review
+
+- `kernel/elf_loader.cpp` now separates segment validation from image parsing.
+  It reports malformed input, unsupported permissions, address-range errors,
+  and target failures distinctly.
+- Loader and protocol inputs remain explicitly bounded. Kernel code stays
+  freestanding and does not rely on exceptions, RTTI, or hidden allocation.
+- `kernel/kernel.cpp` is still large and mixes boot wiring, hardware adapters,
+  process switching, and smoke programs. Splitting it should follow subsystem
+  boundaries and preserve the existing testable interfaces.
+- `kernel/Makefile` and `tests/Makefile` repeat source dependency rules. Keep
+  them explicit while their target sets differ; consider shared build
+  fragments only if duplication starts causing stale or inconsistent builds.
+- Older completed-increment detail makes `.agents/PLAN.md` long. Preserve
+  current milestones and open work when compacting historical entries.
+
+## Completed quality increments
+
+- 2026-12-24: clarified ELF segment validation and error statuses; rejected
+  zero alignment, which the documented module ABI does not permit.
