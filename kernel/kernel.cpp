@@ -26,6 +26,7 @@
 #include "ooos/syscall_handler.h"
 #include "ooos/timer.h"
 #include "ooos/vfs.h"
+#include "ooos/wire.h"
 
 #include <stdint.h>
 
@@ -40,6 +41,8 @@ ProcessId g_current_process = 0;
 ServiceProcessManager g_boot_lifecycle;
 BootServiceManager g_boot_services;
 ModuleMemoryTarget g_module_memory_target;
+ModuleEntry g_module_entry = nullptr;
+uint64_t g_module_startup_info_address = 0;
 
 bool UserRangeMapped(ProcessId process_id, uint64_t address, uint64_t length);
 bool UserRangeWritable(ProcessId process_id, uint64_t address,
@@ -59,6 +62,7 @@ constexpr uintptr_t kVgaMemory = 0xB8000;
 constexpr uint32_t kModuleSmokeImageCapacity = 16U * 1024U;
 
 uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
+uint32_t g_module_smoke_image_size = 0;
 
 volatile uint16_t* const kVga =
     reinterpret_cast<volatile uint16_t*>(kVgaMemory);
@@ -91,7 +95,11 @@ bool KernelWriteUserBytes(void* context, ObjectId process, uint64_t address,
                           const uint8_t* bytes, uint32_t length) {
   (void)context;
   ProcessInfo info{};
-  if (!g_processes.Get(process, &info)) return false;
+  if (!g_processes.Get(process, &info)) {
+    (void)g_scheduler.Exit(process);
+    (void)g_processes.Destroy(process);
+    return false;
+  }
   if (!UserRangeWritable(process, address, length)) return false;
   const uint64_t previous = ReadCr3();
   ActivateAddressSpace(info.address_space_root);
@@ -974,6 +982,7 @@ bool RunErofsBootImageSmokeTest() {
       length != module_file.size) {
     return false;
   }
+  g_module_smoke_image_size = length;
 
   const uint64_t address_space = AllocateAddressSpace();
   if (address_space == 0) return false;
@@ -1391,6 +1400,16 @@ void QueueKernelStackFree(uint64_t stack_physical) {
   EnterUserFromKernel(&user_context, next_info.address_space_root);
 }
 
+[[noreturn]] void RunModuleProcess(void*) {
+  if (g_module_entry == nullptr || g_module_startup_info_address == 0)
+    Panic("module process entry missing");
+  const uint64_t exit_value = g_module_entry(
+      reinterpret_cast<const uint8_t*>(g_module_startup_info_address));
+  if (exit_value != 0) Panic("module smoke process returned an error");
+  WriteSerialLine("OOOS: module ABI smoke process returned");
+  ExitKernelThreadCurrent();
+}
+
 bool DestroyKernelServiceProcess(ProcessId process) {
   ProcessInfo info{};
   if (!g_processes.Get(process, &info) ||
@@ -1463,6 +1482,89 @@ bool EnsureKernelServiceThread(ProcessId process, void (*entry)(void*),
     (void)FreePage(stack_top - kPageSize);
   }
   return status == ProcessStatus::kOk;
+}
+
+bool LaunchErofsModuleProcess(uint32_t discovery_endpoint) {
+  if (g_module_smoke_image_size == 0 || discovery_endpoint == 0) return false;
+  ProcessId process = 0;
+  if (g_processes.Create(g_processes.RootProcess(), Privilege::kKernel,
+                         &process) != ProcessStatus::kOk) {
+    return false;
+  }
+  ProcessInfo info{};
+  if (!g_processes.Get(process, &info)) return false;
+
+  g_module_memory_target.Initialize(
+      info.address_space_root,
+      ModuleMemoryOperations{
+          nullptr,
+          [](void*) { return AllocatePage(); },
+          [](void*, uint64_t root, uint64_t virtual_address,
+             uint64_t physical_address, uint64_t flags) {
+            return MapPageInAddressSpace(root, virtual_address,
+                                         physical_address, flags) ==
+                   MemoryStatus::kOk;
+          },
+          [](void*, uint64_t root, uint64_t virtual_address) {
+            return UnmapPageInAddressSpace(root, virtual_address) ==
+                   MemoryStatus::kOk;
+          },
+          [](void*, uint64_t physical_address) {
+            return FreePage(physical_address) == MemoryStatus::kOk;
+          },
+          [](void*, uint64_t physical_address) {
+            return reinterpret_cast<uint8_t*>(physical_address);
+          }});
+  LoadedElf loaded{};
+  if (LoadElf64Module(g_module_smoke_image, g_module_smoke_image_size,
+                      g_module_memory_target.Target(), &loaded) !=
+      ElfLoadStatus::kOk) {
+    (void)g_scheduler.Exit(process);
+    (void)g_processes.Destroy(process);
+    return false;
+  }
+
+  constexpr uint64_t kModuleStartupAddress =
+      kModuleMaximumAddress - kModulePageSize;
+  const uint64_t startup_page = AllocatePage();
+  if (startup_page == 0 ||
+      MapPageInAddressSpace(info.address_space_root, kModuleStartupAddress,
+                            startup_page, kPageWritable | kPageUser) !=
+          MemoryStatus::kOk) {
+    if (startup_page != 0) (void)FreePage(startup_page);
+    (void)g_scheduler.Exit(process);
+    (void)g_processes.Destroy(process);
+    return false;
+  }
+  uint8_t* startup_info = reinterpret_cast<uint8_t*>(startup_page);
+  wire::Write32(startup_info, StartupInfoLayout::kVersion);
+  wire::Write32(startup_info + StartupInfoLayout::kHandleCountOffset, 0);
+  wire::Write32(startup_info + StartupInfoLayout::kDiscoveryEndpointOffset,
+                discovery_endpoint);
+
+  const uint64_t kernel_stack = AllocatePage();
+  if (kernel_stack == 0) {
+    (void)g_scheduler.Exit(process);
+    (void)g_processes.Destroy(process);
+    return false;
+  }
+  const uint64_t stack_top = kernel_stack + kPageSize;
+  *reinterpret_cast<uint64_t*>(stack_top - 8) =
+      reinterpret_cast<uint64_t>(&KernelThreadReturned);
+  g_module_entry = reinterpret_cast<ModuleEntry>(loaded.entry_point);
+  g_module_startup_info_address = kModuleStartupAddress;
+  KernelContext context =
+      InitialKernelContext(info, stack_top, RunModuleProcess, nullptr);
+  context.rdi = 0;
+  if (g_processes.SetKernelContext(process, context) != ProcessStatus::kOk ||
+      g_scheduler.Enqueue(process) != ProcessStatus::kOk) {
+    (void)g_processes.SetKernelContext(process, KernelContext{});
+    (void)FreePage(kernel_stack);
+    (void)g_scheduler.Exit(process);
+    (void)g_processes.Destroy(process);
+    return false;
+  }
+  return true;
 }
 
 [[noreturn]] void SwitchToProcess(ProcessId next) {
@@ -1625,6 +1727,9 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   const EndpointId discovery_endpoint = g_boot_services.DiscoveryEndpoint();
   if (discovery_endpoint == 0) {
     Panic("discovery service endpoint unavailable");
+  }
+  if (!LaunchErofsModuleProcess(discovery_endpoint)) {
+    Panic("unable to launch EROFS module smoke process");
   }
 
   ProcessId first_user = 0;

@@ -22,8 +22,11 @@ This file tracks concrete readability and maintenance work. It complements
 - Older core/process increments in `.agents/PLAN.md` have been summarized;
   recent EROFS/module increments retain their completion evidence and limits.
 - `ModuleMemoryTarget` now isolates page operations behind callbacks and has
-  host coverage. It is not wired to process startup yet; keep the loader,
-  process lifecycle, and EROFS byte source as separate testable boundaries.
+  host coverage. It is used by the smoke launcher; keep general process
+  lifecycle and EROFS byte access as separate testable boundaries.
+- The ABI smoke module now runs as ring 0 but does not call syscalls. The
+  dispatcher currently accepts ring-3 frames only; this unresolved boundary is
+  recorded in `docs/protocols/module_abi.md` and `.agents/PLAN.md`.
 
 ## Completed quality increments
 

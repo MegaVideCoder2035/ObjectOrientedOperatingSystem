@@ -1,9 +1,11 @@
 # ELF64 Module ABI (version 1)
 
 Status: initial ABI and bounded image loader. Boot reads the ABI smoke module
-from embedded EROFS and transactionally maps its ELF segments into a temporary
-address space. Creating and starting module processes and registering services
-are follow-up work.
+from embedded EROFS, transactionally maps its ELF segments, and starts this
+smoke image as a short-lived kernel process. General module service lifecycle
+and service registration are follow-up work. The smoke entry makes no syscalls;
+the current dispatcher accepts ring-3 syscall frames only, while modules run
+ring 0. The module service syscall boundary therefore remains unresolved.
 
 ## Executable format
 
@@ -55,6 +57,7 @@ discovery endpoint ID, then initial handle numbers. The module returns a u64
 exit value. Kernel services are accessed through syscalls; module images do
 not link against kernel symbols or receive kernel function pointers.
 
-This version defines the entry signature and image contract. Process creation,
-stack setup, syscall service registration, and lifetime supervision are not
-implemented by the ELF image loader yet.
+This version defines the entry signature and image contract. The boot smoke
+launcher supplies a kernel stack and startup-info block, then tears down the
+process after the entry returns. General stack policy, capability handoff for
+services, syscall service registration, and lifetime supervision remain open.

@@ -36,6 +36,7 @@ $(BUILD)/boot_info.o: $(ROOT)/kernel/boot_info.cpp \
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
 	$(ROOT)/kernel/include/ooos/module_memory_target.h \
+	$(ROOT)/kernel/include/ooos/wire.h \
 	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/kernel/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/erofs_boot_image.h \
 	$(ROOT)/kernel/include/ooos/kernel_allocator.h \
@@ -303,6 +304,7 @@ check: $(KERNEL)
 	grep -F "OOOS: EROFS VFS smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: EROFS boot image smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: EROFS module ELF load smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: module ABI smoke process returned" "$$serial_log"; \
 	grep -F "OOOS: boot service smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: service process smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: kernel service process scheduled" "$$serial_log"; \

@@ -16,8 +16,9 @@ serialization, versioned folder/file protocols, in-kernel folder and file
 service objects, a bounded reader for the OOOS EROFS boot image format, and a
 host EROFS image builder. The kernel embeds a generated boot EROFS image and
 mounts it at `/erofs`. A bounded ELF64 module image loader and initial module
-entry ABI are implemented, but loaded module process creation and execution
-are not yet wired into boot.
+entry ABI are implemented, and boot starts one short-lived ABI smoke module.
+General module service process creation and lifecycle are not yet wired into
+boot.
 
 ## Architectural boundaries
 
@@ -306,12 +307,17 @@ relocations, overlapping segments, and segments requesting both write and
 execute access. Page tables do not yet enforce NX; EFER.NXE and per-page
 execute permissions are a long-term memory-protection goal. The version 1
 entry receives startup-info version 2 in `RDI` and returns a u64 exit value.
+The current smoke module does not call services. Kernel module syscall entry is
+not implemented: the dispatcher accepts ring-3 frames, while modules are
+specified as ring-0 processes. Resolve this boundary before starting service
+modules.
 
 Loaded modules call kernel services only through syscalls. They do not link
 against kernel symbols and do not receive a kernel function pointer table.
 Service registration for a loaded module will be a syscall that registers the
 module's listening endpoint. Module process creation, EROFS loader integration,
-and the exact service registration syscall format are still open.
+general service lifecycle, and the exact service registration syscall format
+are still open.
 
 ### Drivers and devices
 
