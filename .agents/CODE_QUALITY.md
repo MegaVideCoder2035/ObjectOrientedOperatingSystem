@@ -36,3 +36,6 @@ This file tracks concrete readability and maintenance work. It complements
   mapped memory, and rollback tests.
 - 2026-12-24: moved the ABI smoke launcher onto the existing ring-3 process
   startup path and documented transitional ring-0 bootstrap services clearly.
+- 2026-12-24: discovery registration validates the sender against endpoint
+  ownership before writing registry state; protocol tests cover owner and
+  endpoint visibility checks.

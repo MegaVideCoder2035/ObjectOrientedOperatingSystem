@@ -16,7 +16,8 @@ class DiscoveryService {
   void Initialize(ServiceRegistry* registry, EndpointTable* endpoints);
   DiscoveryProtocolStatus Handle(const uint8_t* input, uint32_t input_length,
                                  uint8_t* output, uint32_t output_capacity,
-                                 uint32_t* output_length);
+                                 uint32_t* output_length,
+                                 ObjectId caller = 0);
   DiscoveryProtocolStatus Dispatch(EndpointTable* endpoints,
                                    EndpointId service_endpoint,
                                    ObjectId owner, WakeList* wakes = nullptr);

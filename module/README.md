@@ -11,4 +11,5 @@ make -C module
 The output is `build/module/abi_smoke.elf`. Kernel builds package it in the
 embedded EROFS image. Boot maps it into a user address space, then starts it as
 a short-lived ring-3 process to exercise startup info and the process exit
-syscall. Loaded modules currently have no service registration syscall.
+syscall. The smoke module registers and unregisters its public endpoint through
+the discovery message protocol before exiting.

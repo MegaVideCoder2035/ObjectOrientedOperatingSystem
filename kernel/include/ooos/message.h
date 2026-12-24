@@ -154,6 +154,8 @@ class EndpointTable {
   // Checks that the endpoint is open and reports whether it is public to
   // userspace. Used when a process opens a send handle.
   MessageStatus Access(EndpointId endpoint, bool* public_endpoint) const;
+  // Returns the process that owns an open endpoint.
+  MessageStatus Owner(EndpointId endpoint, ObjectId* owner) const;
 
   // Wait records the single reader when no message is ready.
   MessageStatus Wait(EndpointId endpoint, ObjectId receiver, bool* ready);

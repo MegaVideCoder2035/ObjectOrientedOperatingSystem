@@ -9,7 +9,9 @@ constexpr uint32_t kRequestHeaderSize = 11;
 constexpr uint32_t kReplySize = 10;
 
 bool ValidDiscoveryRequest(DiscoveryRequest request) {
-  return request == DiscoveryRequest::kLookup;
+  return request == DiscoveryRequest::kLookup ||
+         request == DiscoveryRequest::kRegister ||
+         request == DiscoveryRequest::kUnregister;
 }
 
 bool ValidServiceStatus(ServiceStatus status) {
@@ -28,7 +30,13 @@ DiscoveryProtocolStatus EncodeDiscoveryRequest(
       request.name_length > kMaximumServiceName) {
     return DiscoveryProtocolStatus::kInvalidRequest;
   }
-  const uint32_t encoded_length = kRequestHeaderSize + request.name_length;
+  const bool registering = request.request == DiscoveryRequest::kRegister;
+  if ((registering && request.service_endpoint == 0) ||
+      (!registering && request.service_endpoint != 0)) {
+    return DiscoveryProtocolStatus::kInvalidRequest;
+  }
+  const uint32_t name_offset = registering ? 15 : kRequestHeaderSize;
+  const uint32_t encoded_length = name_offset + request.name_length;
   if (capacity < encoded_length ||
       encoded_length > kMaximumDiscoveryMessageSize) {
     return DiscoveryProtocolStatus::kBufferTooSmall;
@@ -37,9 +45,14 @@ DiscoveryProtocolStatus EncodeDiscoveryRequest(
   wire::Write32(output + 1, request.request_id);
   output[5] = static_cast<uint8_t>(request.request);
   wire::Write32(output + 6, request.reply_endpoint);
-  output[10] = static_cast<uint8_t>(request.name_length);
+  if (registering) {
+    wire::Write32(output + 10, request.service_endpoint);
+    output[14] = static_cast<uint8_t>(request.name_length);
+  } else {
+    output[10] = static_cast<uint8_t>(request.name_length);
+  }
   for (uint32_t index = 0; index < request.name_length; ++index) {
-    output[kRequestHeaderSize + index] =
+    output[name_offset + index] =
         static_cast<uint8_t>(request.name[index]);
   }
   *length = encoded_length;
@@ -54,20 +67,27 @@ DiscoveryProtocolStatus DecodeDiscoveryRequest(
       !ValidDiscoveryRequest(static_cast<DiscoveryRequest>(input[5]))) {
     return DiscoveryProtocolStatus::kMalformed;
   }
-  const uint32_t name_length = input[10];
+  const DiscoveryRequest operation = static_cast<DiscoveryRequest>(input[5]);
+  const bool registering = operation == DiscoveryRequest::kRegister;
+  const uint32_t name_offset = registering ? 15 : kRequestHeaderSize;
+  if (registering && length < name_offset)
+    return DiscoveryProtocolStatus::kMalformed;
+  const uint32_t name_length = input[registering ? 14 : 10];
   if (name_length == 0 || name_length > kMaximumServiceName ||
-      length != kRequestHeaderSize + name_length) {
+      length != name_offset + name_length ||
+      (registering && wire::Read32(input + 10) == 0)) {
     return DiscoveryProtocolStatus::kMalformed;
   }
   *request = DiscoveryRequestMessage{};
   request->version = input[0];
   request->request_id = wire::Read32(input + 1);
-  request->request = static_cast<DiscoveryRequest>(input[5]);
+  request->request = operation;
   request->reply_endpoint = wire::Read32(input + 6);
+  request->service_endpoint = registering ? wire::Read32(input + 10) : 0;
   request->name_length = name_length;
   for (uint32_t index = 0; index < name_length; ++index) {
     request->name[index] =
-        static_cast<char>(input[kRequestHeaderSize + index]);
+        static_cast<char>(input[name_offset + index]);
   }
   request->name[name_length] = '\0';
   return DiscoveryProtocolStatus::kOk;

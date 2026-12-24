@@ -11,11 +11,17 @@ namespace ooos {
 constexpr uint32_t kMaximumDiscoveryMessageSize = 64;
 constexpr uint8_t kDiscoveryProtocolVersion = 1;
 
-enum class DiscoveryRequest : uint8_t { kLookup = 1 };
+enum class DiscoveryRequest : uint8_t {
+  kLookup = 1,
+  kRegister = 2,
+  kUnregister = 3,
+};
 
 struct DiscoveryRequestMessage {
   DiscoveryRequest request;
   uint32_t reply_endpoint;
+  // Required for kRegister and zero for lookup/unregister.
+  uint32_t service_endpoint;
   uint32_t name_length;
   char name[kMaximumServiceName + 1];
   uint8_t version;

@@ -61,4 +61,6 @@ against kernel symbols or receive kernel function pointers.
 This version defines the entry signature and image contract. The boot smoke
 launcher supplies a user stack and startup-info block, then tears down the
 process after the exit syscall. General stack policy, capability handoff for
-services, syscall service registration, and lifetime supervision remain open.
+services, and lifetime supervision remain open. The smoke module exercises
+service registration and unregistration through the discovery message
+protocol.

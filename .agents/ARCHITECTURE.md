@@ -17,8 +17,9 @@ service objects, a bounded reader for the OOOS EROFS boot image format, and a
 host EROFS image builder. The kernel embeds a generated boot EROFS image and
 mounts it at `/erofs`. A bounded ELF64 module image loader and initial module
 entry ABI are implemented, and boot starts one short-lived ring-3 ABI smoke
-module as a user-privilege process. It exits through syscall 7. General module
-service registration and lifecycle are not yet wired into boot.
+module as a user-privilege process. It registers and unregisters a public
+endpoint through discovery, then exits through syscall 7. General module
+service process lifecycle is not yet wired into boot.
 
 ## Architectural boundaries
 
@@ -321,12 +322,11 @@ is not a supported exit path. The smoke module exercises this syscall. Loaded
 modules request privileged operations through kernel syscalls or message
 protocols; they cannot access hardware directly.
 
-Loaded modules call kernel services only through syscalls. They do not link
+Loaded modules call kernel services through message syscalls. They do not link
 against kernel symbols and do not receive a kernel function pointer table.
-Service registration for a loaded module will be a syscall that registers the
-module's listening endpoint. General service lifecycle and the exact service
-registration syscall format are still open. Ring-3 process launch from EROFS
-is implemented for the smoke module only.
+Modules register and unregister named public endpoints through the discovery
+service protocol. General service lifecycle is still open. Ring-3 process
+launch from EROFS is implemented for the smoke module only.
 
 ### Drivers and devices
 
@@ -381,9 +381,10 @@ native message ABI is decided and recorded in
 `docs/protocols/native_message_abi.md`: handle model, rights, per-sender
 channels, blocking and close behavior, status values, and message wire rules.
 The service model and the initial boot-service discovery contract are decided
-in `docs/protocols/service_discovery.md`. The service process lifecycle and
+in `docs/protocols/service_discovery.md`, including registration and
+unregistration operations. The service process lifecycle and
 restart policy are in `docs/protocols/service_lifecycle.md`. The EROFS format
 is decided in `docs/protocols/erofs.md`: a custom minimal OOOS read-only format,
-not Linux EROFS. Loaded modules use syscalls only to call kernel services, and
-service registration will be a syscall. Record later choices in protocol
-documentation and cover them with tests.
+not Linux EROFS. Loaded modules use message syscalls to call kernel services;
+service registration and unregistration use discovery messages. Record later
+choices in protocol documentation and cover them with tests.

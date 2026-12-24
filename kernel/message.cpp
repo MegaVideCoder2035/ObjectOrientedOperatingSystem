@@ -585,6 +585,15 @@ MessageStatus EndpointTable::Access(EndpointId endpoint,
   return MessageStatus::kOk;
 }
 
+MessageStatus EndpointTable::Owner(EndpointId endpoint, ObjectId* owner) const {
+  if (owner == nullptr) return MessageStatus::kInvalidMessage;
+  const Endpoint* target = nullptr;
+  const MessageStatus status = Resolve(endpoint, &target);
+  if (status != MessageStatus::kOk) return status;
+  *owner = target->owner;
+  return MessageStatus::kOk;
+}
+
 MessageStatus EndpointTable::Wait(EndpointId endpoint, ObjectId receiver,
                                   bool* ready) {
   if (ready == nullptr || receiver == 0) return MessageStatus::kInvalidMessage;

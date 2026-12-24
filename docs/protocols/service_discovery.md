@@ -16,6 +16,10 @@ to the listening endpoint.
   or module is loaded.
 - A client asks the discovery service for a service by name. The discovery
   service is a kernel-level bootstrap service with a public endpoint.
+- A service registers and unregisters through discovery messages. Registration
+  succeeds only when the request sender owns the named public endpoint. The
+  registry records that process as the service owner; only that owner (or the
+  root kernel process) can unregister it.
 - The reply carries the public endpoint ID of the service. The client calls
   `OpenSendHandle` with that ID to get a send handle. This fails if the
   endpoint is not public or is closed.
@@ -35,7 +39,8 @@ handles and connection objects remain open work.
 - Maximum encoded message size: `kMaximumDiscoveryMessageSize` = 64 bytes.
 - Maximum service name length: `kMaximumServiceName` = 31 bytes.
 - Protocol version: `kDiscoveryProtocolVersion` = 1.
-- Request header size: 11 bytes.
+- Lookup and unregister request header size: 11 bytes.
+- Register request header size: 15 bytes.
 - Reply size: 10 bytes.
 - All multi-byte integers are unsigned little-endian values.
 
@@ -49,28 +54,34 @@ Header layout:
 | 1 | 4 | request ID |
 | 5 | 1 | opcode (`DiscoveryRequest`) |
 | 6 | 4 | reply endpoint ID |
-| 10 | 1 | name length (1 to 31) |
-| 11 | name length | name bytes (no null terminator on the wire) |
+
+Lookup and unregister place name length at offset 10 and name bytes at offset
+11. Register uses service endpoint ID at offset 10, name length at offset 14,
+and name bytes at offset 15.
+
 
 Opcodes:
 
 | Value | Name | Meaning |
 |---|---|---|
 | 1 | `kLookup` | find the public endpoint of a service by name |
+| 2 | `kRegister` | register a public endpoint owned by the request sender |
+| 3 | `kUnregister` | unregister a service owned by the request sender |
 
-Total encoded length is `11 + name_length` and must be at most 42 bytes, which
-fits in the 64-byte message limit.
+Lookup and unregister lengths are `11 + name_length`. Register length is
+`15 + name_length`. All forms fit in the 64-byte message limit.
 
 `EncodeDiscoveryRequest` rejects a null output pointer, a null length pointer,
-an unsupported version, an unknown opcode, a zero name length, or a name
-longer than 31 bytes with `kInvalidRequest`. It rejects a buffer that is too
-small or an encoded length over 64 with `kBufferTooSmall`.
+an unsupported version, an unknown opcode, a zero name length, a name longer
+than 31 bytes, or a register request with endpoint ID zero using
+`kInvalidRequest`. It rejects a buffer that is too small or an encoded length
+over 64 with `kBufferTooSmall`.
 
 `DecodeDiscoveryRequest` rejects a null input pointer, a null request pointer,
-length below 11 or above 64, an unsupported version, an unknown opcode, a zero
-name length, a name longer than 31 bytes, and a length that does not equal
-`11 + name_length` with `kMalformed`. It copies the name and adds a null
-terminator in the decoded structure.
+invalid length, unsupported version, unknown opcode, invalid name length, a
+zero register endpoint, or a length inconsistent with the selected opcode
+using `kMalformed`. It copies the name and adds a null terminator in the
+decoded structure.
 
 ## Discovery Reply
 
@@ -85,9 +96,13 @@ Reply layout:
 
 The reply is always 10 bytes. `ServiceStatus` values are defined in
 `kernel/include/ooos/service.h` and in `docs/protocols/folder_protocol.md`.
-For discovery, `kOk` means the service exists, `kNotFound` means no service has
+For lookup, `kOk` means the service exists, `kNotFound` means no service has
 that name, `kInvalidName` means the name is malformed, and
-`kPermissionDenied` means the service has no public endpoint.
+`kPermissionDenied` means the service has no public endpoint. For registration,
+`kOk` returns the registered endpoint; duplicate names return
+`kAlreadyRegistered`. A caller that does not own the endpoint gets
+`kPermissionDenied`. For unregister, `kOk` returns the former endpoint and
+removes the name; a non-owner gets `kPermissionDenied`.
 
 `EncodeDiscoveryReply` rejects a null pointer, an unsupported version, an
 unknown status, or a null endpoint when the status is `kOk` with
@@ -100,8 +115,9 @@ with `kOk` with `kMalformed`.
 
 - Discovery replies carry raw endpoint IDs. Authorization relies on the public
   endpoint flag and on `OpenSendHandle`.
-- There is no TTL, caching, registration protocol, or service version field.
-  Services are registered by kernel boot code in version 1.
+- There is no TTL, caching, lease, or service version field. A service that
+  exits without unregistering can leave a stale name until kernel-side process
+  cleanup is connected to the registry.
 - Connection objects, bulk data streams, and concurrent request handling have
   no wire format yet.
 - The long-term rule is that only the VFS and EROFS stay kernel-resident.

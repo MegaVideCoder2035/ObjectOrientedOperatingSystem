@@ -24,7 +24,7 @@ they are found. All findings in `.agents/BUGS.md` are fixed.
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-9; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian `wire.h` helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `kernel/serialization.cpp`, `kernel/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Folder, file, and discovery services currently use transitional ring-0 kernel bootstrap loops; intended services are ring-3 processes; EROFS is mounted at `/erofs`; chunked file I/O and user discovery/read checks work; requester capability tokens and per-driver namespaces are open | `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `kernel/discovery_*.cpp`, `kernel/vfs.cpp`, `kernel/vfs_namespace.cpp`, `kernel/mount_table.cpp`, `kernel/erofs/erofs_file_system.cpp`, `kernel/kernel.cpp`, `kernel/boot.S`, `kernel/timer.cpp`, `tests/unit/kernel/`, `tests/unit/protocol/`, `docs/protocols/` | Move boot services to ring 3 and add requester capability checks |
-| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs` first through the file service; create and write return `kReadOnly`; boot reads, maps, and starts one ELF ABI smoke module | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md` | General module service lifecycle, service registration, block device, and persistence |
+| Storage | OOOS-defined EROFS version 1 reader and read-only VFS driver; boot mounts the embedded image at `/erofs`; boot reads, maps, starts, and discovery-registers one ELF ABI smoke module | `kernel/erofs/`, `kernel/elf_loader.cpp`, `kernel/module_memory_target.cpp`, `kernel/kernel.cpp`, `kernel/discovery_*.cpp`, `docs/protocols/erofs.md`, `docs/protocols/module_abi.md`, `docs/protocols/service_discovery.md` | General module service lifecycle, block device, and persistence |
 | Drivers/windowing | Not started | Ring-3 EROFS module smoke process launches and exits; no loaded drivers or window manager | Module service lifecycle and userspace window manager |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 
@@ -389,8 +389,8 @@ other mounted filesystems. Application and library sources belong in
    intended to run ring 3 and request hardware access through the kernel. The
    current compiled-in bootstrap services remain transitional ring-0 loops.
    Ring-0 process creation remains kernel-only; user identity and permissions
-   will later authorize elevated launches through the object model. Service
-   registration will be a syscall.
+   will later authorize elevated launches through the object model. Loaded
+   modules register and unregister endpoints through the discovery protocol.
 2. [done] Implement minimal read-only EROFS under `kernel/erofs/`: bounded
    parsing, version and feature checks, path lookup, entry enumeration, and
    reads. Version 1 uses a custom minimal OOOS format
@@ -663,10 +663,10 @@ covers valid lookup and chunked reads, empty images, zero-length files, invalid
 paths, invalid reads, malformed superblocks, malformed entries, duplicate
 paths, and oversized images.
 
-`make test` passes with 102 tests. `make kernel` builds `kernel.elf`. EROFS is
-not yet mounted or connected to boot, `make check` was not rerun after this
-increment, and the module entry ABI and service registration syscall are still
-open.
+`make test` passes with 102 tests. `make kernel` builds `kernel.elf`. EROFS was
+not yet mounted or connected to boot at this increment. Later EROFS and module
+increments supersede that state; module service registration uses discovery
+messages.
 
 ## Completed increment: EROFS host image builder and embedded boot image
 
@@ -689,9 +689,9 @@ passed`, and `make check` asserts that marker.
 
 The builder rejects duplicate paths, invalid paths, and missing host files in
 manual checks. `make test` passes with 102 tests. `make kernel` builds
-`kernel.elf`. `make check` passes through QEMU boot. EROFS is not yet mounted
-in the VFS. The module entry ABI, ELF loader, and service registration syscall
-are still open.
+`kernel.elf`. `make check` passes through QEMU boot. EROFS was not yet mounted
+in the VFS at this increment. Later increments define the module ABI and loader
+and add registration messages to the discovery protocol.
 
 ## Completed increment: EROFS mount in VFS and read-only file service
 
@@ -788,19 +788,11 @@ destroys the address space. The module is not started as a process.
 `make test` passes with 113 tests. `make check` asserts the new
 `OOOS: EROFS module ELF load smoke test passed` marker.
 
-## Completed increment: start the EROFS ABI smoke module
+## Completed increment: initial ring-0 EROFS ABI smoke module
 
-`LaunchErofsModuleProcess` creates a kernel process with its own address space,
-loads the EROFS module through `ModuleMemoryTarget`, maps a startup-info v2
-block with the discovery endpoint ID, and supplies a kernel stack. The module
-entry runs and returns zero; the existing kernel-thread exit path destroys its
-address space and defers freeing its active stack until after the switch.
-This is a smoke launcher, not general module service lifecycle or registration.
-The sample does not issue syscalls; the ring-0 module/service syscall path is
-still an explicit open decision.
-
-`make test` passes with 113 tests. `make check` asserts the module mapping and
-`OOOS: module ABI smoke process returned` markers.
+This initial launcher created a ring-0 process and called the module entry
+directly. That implementation was superseded by the later ring-3 launch
+increment, which uses the user stack, startup block, and exit syscall.
 
 ## Completed increment: module launch failure cleanup
 
@@ -824,3 +816,18 @@ authorization, and eventual process/thread creation by processes. Bootstrap
 service loops are marked transitional. NX remains a long-term goal.
 
 `make check` asserts `OOOS: module ABI smoke process exited` in QEMU.
+
+## Completed increment: discovery service registration messages
+
+Discovery protocol version 1 now supports lookup, register, and unregister.
+Registration records the sender as owner and requires the named service
+endpoint to be public and owned by that sender. Unregistration requires the
+service owner (or root kernel process). The ABI smoke module creates a public
+endpoint, registers and unregisters `module-smoke` through discovery, checks
+both replies, and only then exits. This checks ring-3 message syscalls and the
+existing discovery server without adding a service-specific syscall.
+
+Host tests cover encoding, owner checks, public endpoint requirements, and
+register/unregister results. `make check` asserts the module process exit
+marker, which is emitted only after both discovery transactions succeed.
+Process-exit cleanup for unexpected module termination remains open.
