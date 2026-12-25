@@ -10,6 +10,8 @@ namespace ooos {
 constexpr uint64_t kPageSize = 4096;
 constexpr uint64_t kPagePresent = 1ULL;
 constexpr uint64_t kPageWritable = 1ULL << 1;
+constexpr uint64_t kPageWriteThrough = 1ULL << 3;
+constexpr uint64_t kPageCacheDisable = 1ULL << 4;
 constexpr uint64_t kPageUser = 1ULL << 2;
 
 enum class MemoryStatus { kOk, kAlreadyMapped, kNotMapped, kInvalidAddress,

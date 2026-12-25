@@ -638,6 +638,98 @@ MessageStatus ReadVirtioPciConfig(void* context, uint32_t capability_id,
   return MessageStatus::kOk;
 }
 
+bool VirtioMmioPhysicalAddress(uint32_t capability_id, uint8_t config_type,
+                               uint32_t offset, uint8_t width,
+                               uint64_t* physical_address) {
+  if (capability_id != kVirtioDeviceCapabilityId ||
+      !g_virtio_device_ready || physical_address == nullptr ||
+      config_type < 1 || config_type > 4 ||
+      (width != 1 && width != 2 && width != 4)) {
+    return false;
+  }
+  const VirtioPciRegion* region = nullptr;
+  for (uint32_t index = 0; index < g_virtio_region_count; ++index) {
+    if (g_virtio_regions[index].config_type == config_type) {
+      region = &g_virtio_regions[index];
+      break;
+    }
+  }
+  if (region == nullptr || region->bar_index >= 6 ||
+      offset > region->length || width > region->length - offset) {
+    return false;
+  }
+  const PciMemoryBar& bar = g_virtio_memory_bars[region->bar_index];
+  const uint64_t relative = static_cast<uint64_t>(region->offset) + offset;
+  if (relative > bar.size || width > bar.size - relative ||
+      bar.base > (1ULL << 52) - relative - width) {
+    return false;
+  }
+  const uint64_t address = bar.base + relative;
+  if ((address & (width - 1u)) != 0) return false;
+  *physical_address = address;
+  return true;
+}
+
+MessageStatus ReadVirtioMmio(void* context, uint32_t capability_id,
+                             uint8_t config_type, uint32_t offset,
+                             uint8_t width, uint32_t* out_value) {
+  (void)context;
+  uint64_t address = 0;
+  if (out_value == nullptr ||
+      !VirtioMmioPhysicalAddress(capability_id, config_type, offset, width,
+                                 &address)) {
+    return MessageStatus::kPermissionDenied;
+  }
+  const uint64_t page = address & ~(kPageSize - 1);
+  const MemoryStatus mapping = MapDevicePage(page, page, kPageWritable);
+  if (mapping != MemoryStatus::kOk &&
+      mapping != MemoryStatus::kAlreadyMapped) {
+    return MessageStatus::kInvalidMessage;
+  }
+  if (width == 1) {
+    *out_value = *reinterpret_cast<volatile const uint8_t*>(address);
+  } else if (width == 2) {
+    *out_value = *reinterpret_cast<volatile const uint16_t*>(address);
+  } else {
+    *out_value = *reinterpret_cast<volatile const uint32_t*>(address);
+  }
+  if (config_type == 1 && offset == 0 && width == 4) {
+    WriteSerialLine("OOOS: ring-3 virtio MMIO read passed");
+  }
+  return MessageStatus::kOk;
+}
+
+MessageStatus WriteVirtioMmio(void* context, uint32_t capability_id,
+                              uint8_t config_type, uint32_t offset,
+                              uint8_t width, uint32_t value) {
+  (void)context;
+  uint64_t address = 0;
+  if (!VirtioMmioPhysicalAddress(capability_id, config_type, offset, width,
+                                 &address)) {
+    return MessageStatus::kPermissionDenied;
+  }
+  const uint64_t page = address & ~(kPageSize - 1);
+  const MemoryStatus mapping = MapDevicePage(page, page, kPageWritable);
+  if (mapping != MemoryStatus::kOk &&
+      mapping != MemoryStatus::kAlreadyMapped) {
+    return MessageStatus::kInvalidMessage;
+  }
+  if (width == 1) {
+    *reinterpret_cast<volatile uint8_t*>(address) =
+        static_cast<uint8_t>(value);
+  } else if (width == 2) {
+    *reinterpret_cast<volatile uint16_t*>(address) =
+        static_cast<uint16_t>(value);
+  } else {
+    *reinterpret_cast<volatile uint32_t*>(address) = value;
+  }
+  __asm__ volatile("mfence" : : : "memory");
+  if (config_type == 1 && offset == 0 && width == 4) {
+    WriteSerialLine("OOOS: ring-3 virtio MMIO write passed");
+  }
+  return MessageStatus::kOk;
+}
+
 void ReleaseProcessDmaPages(ProcessId process_id) {
   for (DeviceDmaPage& allocation : g_device_dma_pages) {
     if (!allocation.occupied || allocation.process != process_id) continue;
@@ -871,7 +963,8 @@ bool RunAddressSpaceSmokeTest() {
   if (!TranslatePageInAddressSpace(root, kTestAddress + 17,
                                    &effective_address, &effective_flags) ||
       effective_address != page + 17 ||
-      (effective_flags & kPageUser) == 0) {
+      (effective_flags & kPageUser) == 0 ||
+      (effective_flags & (kPageWriteThrough | kPageCacheDisable)) != 0) {
     return false;
   }
   constexpr uint64_t kDevicePhysicalAddress = 0x100000000ULL;
@@ -889,7 +982,9 @@ bool RunAddressSpaceSmokeTest() {
       !TranslatePageInAddressSpace(root, kDeviceVirtualAddress + 23,
                                    &effective_address, &effective_flags) ||
       effective_address != kDevicePhysicalAddress + 23 ||
-      (effective_flags & kPageUser) == 0) {
+      (effective_flags & kPageUser) == 0 ||
+      (effective_flags & (kPageWriteThrough | kPageCacheDisable)) !=
+          (kPageWriteThrough | kPageCacheDisable)) {
     return false;
   }
   if (FreePage(page) != MemoryStatus::kPageInUse) return false;
@@ -3189,7 +3284,8 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
       UserRangeCheck{nullptr, KernelUserRangeMapped, KernelUserRangeWritable},
       DeviceDmaOperations{nullptr, AllocateVirtioDmaPage,
                           FreeVirtioDmaPage},
-      DevicePciOperations{nullptr, ReadVirtioPciConfig});
+      DevicePciOperations{nullptr, ReadVirtioPciConfig},
+      DeviceMmioOperations{nullptr, ReadVirtioMmio, WriteVirtioMmio});
   for (uint32_t process_index = 0; process_index < 3; ++process_index) {
     ProcessInfo info{};
     if (!g_processes.Get(processes[process_index], &info))

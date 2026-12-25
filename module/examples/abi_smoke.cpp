@@ -23,6 +23,10 @@ constexpr uint64_t kDeviceDmaFree =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceDmaFree);
 constexpr uint64_t kDevicePciConfigRead = static_cast<uint64_t>(
     ooos::module::NativeSyscall::kDevicePciConfigRead);
+constexpr uint64_t kDeviceMmioRead =
+    static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceMmioRead);
+constexpr uint64_t kDeviceMmioWrite =
+    static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceMmioWrite);
 constexpr uint8_t kDiscoveryVersion = 1;
 constexpr uint8_t kDiscoveryRegister = 2;
 constexpr uint32_t kDiscoveryRequestId = 0x534d4f4bu;
@@ -35,11 +39,14 @@ ooos::module::BlockRequest g_block_request{};
 ooos::module::BlockReply g_block_reply{};
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
-              uint64_t third = 0, uint64_t fourth = 0) {
+              uint64_t third = 0, uint64_t fourth = 0,
+              uint64_t fifth = 0) {
   register uint64_t r10 __asm__("r10") = fourth;
+  register uint64_t r8 __asm__("r8") = fifth;
   __asm__ volatile("int $0x80"
                    : "+a"(number)
-                   : "D"(first), "S"(second), "d"(third), "r"(r10)
+                   : "D"(first), "S"(second), "d"(third), "r"(r10),
+                     "r"(r8)
                    : "memory");
   return number;
 }
@@ -102,6 +109,13 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
         (pci_identity & 0xFFFFu) != 0x1AF4u ||
         ((pci_identity >> 16) != 0x1001u &&
          (pci_identity >> 16) != 0x1042u)) {
+      Fail();
+    }
+    uint32_t feature_selector = 0;
+    if (Call(kDeviceMmioRead, device_handle, 1, 0, 4,
+             reinterpret_cast<uint64_t>(&feature_selector)) != 0 ||
+        Call(kDeviceMmioWrite, device_handle, 1, 0, 4,
+             feature_selector) != 0) {
       Fail();
     }
     uint64_t dma_iova = 0;

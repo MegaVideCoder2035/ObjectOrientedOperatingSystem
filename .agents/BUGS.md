@@ -372,6 +372,16 @@ full are still open boundaries.
   authorized MMIO mappings. The QEMU smoke verifies the generic mapping rejects
   a 4 GiB physical address while the device mapping accepts and translates it.
 
+## Bounded MMIO review (2026-12-25)
+
+- Reviewed syscalls 15/16, capability dispatch, virtio region offset
+  calculation, user read-output validation, and device-page mapping. The
+  handler rejects non-device handles, unsupported region types and widths,
+  oversized offsets, and invalid output ranges. The callback checks alignment,
+  region length, BAR extent, and the physical-address limit before access.
+  PWT/PCD are applied only to device leaves. `make test` and `make check`
+  passed; no additional finding was identified.
+
 ## PCI discovery and deny-all review (2026-12-25)
 
 - Reviewed conventional config-space address construction, multifunction

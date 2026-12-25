@@ -166,3 +166,7 @@ This file tracks concrete readability and maintenance work. It complements
   alignment, cycle, length, duplicate-type, and capacity checks. Every standard
   MMIO region must fit inside a successfully probed memory BAR before it is
   retained for a device capability.
+- 2026-12-25: MMIO register reads and writes share the validated region table,
+  recheck access width/alignment and BAR bounds at dispatch, and use explicit
+  uncached leaf flags for device pages. Translation reporting preserves leaf
+  PWT/PCD bits without treating cache controls as access permissions.

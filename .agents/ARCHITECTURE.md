@@ -54,14 +54,17 @@ ordered startup handle list; endpoint operations reject a device handle. The
 The ABI smoke process receives the QEMU capability and exercises one
 kernel-owned DMA page through syscalls 12 and 13. The kernel maps the page into
 the process and its device domain, then unmaps and releases it. Bus mastering
-stays disabled; the virtio module and bounded PCI/MMIO callbacks remain future
-work. Syscall 14 reads aligned values only from the assigned function's PCI
-configuration space; the ABI smoke checks its vendor and device identifiers.
+stays disabled. Syscall 14 reads aligned values only from the assigned
+function's PCI configuration space; syscalls 15 and 16 read and write aligned
+1, 2, or 4-byte values in the validated virtio capability regions. The ABI
+smoke checks the PCI identifiers and reads/writes the common feature selector.
 At boot, the kernel probes the target's memory BAR sizes with decode disabled,
 restores each BAR and the command register, and forces bus mastering off. QEMU
 reports valid 4 KiB and 16 KiB memory BARs. The kernel parses the virtio common,
 notify, ISR, and device capability windows and checks each against those BAR
-bounds. MMIO read/write operations over only those windows remain to be added.
+bounds. MMIO callbacks recheck the region-relative range, width, alignment, and
+BAR extent before touching the register. Device register pages use uncached
+page-table flags. Queue policy remains in the ring-3 module.
 The kernel can now parse ACPI DMAR through the firmware RSDP and RSDT/XSDT
 tables and map/read the remapping-unit version and capabilities. VT-d
 translation starts with empty root tables (deny-all). Boot scans conventional

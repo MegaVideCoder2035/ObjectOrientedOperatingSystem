@@ -3,9 +3,8 @@
 Status: version 1 is implemented for endpoint creation, send handles, send,
 receive, receive-with-sender, poll, wait, close, blocking send, blocking
 receive, process teardown, kernel-only process launch, and device capability
-syscalls. QEMU virtio-blk PCI config reads and DMA allocation/release are
-connected to the ring-3 ABI smoke process; PCI writes and MMIO remain future
-work.
+syscalls. QEMU PCI config reads, bounded virtio MMIO reads/writes, and DMA
+allocation/release are connected to the ring-3 ABI smoke process.
 
 ## Syscall entry
 
@@ -38,6 +37,8 @@ memory. The kernel validates every user pointer and length before it writes.
 | 12 | `DeviceDmaAllocate` | `rdi` = device handle, `rsi` = page-aligned user virtual address, `rdx` = output IOVA address (u64) |
 | 13 | `DeviceDmaFree` | `rdi` = device handle, `rsi` = user virtual address used for allocation |
 | 14 | `DevicePciConfigRead` | `rdi` = device handle, `rsi` = byte offset, `rdx` = width (1, 2, or 4), `r10` = output value address (u32) |
+| 15 | `DeviceMmioRead` | `rdi` = device handle, `rsi` = virtio region type (1-4), `rdx` = region-relative offset, `r10` = width (1, 2, or 4), `r8` = output value address (u32) |
+| 16 | `DeviceMmioWrite` | `rdi` = device handle, `rsi` = virtio region type (1-4), `rdx` = region-relative offset, `r10` = width (1, 2, or 4), `r8` = value (u32) |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -67,6 +68,13 @@ and releases the kernel-owned page. Physical addresses are never returned.
 `DevicePciConfigRead` reads only the assigned function's 256-byte configuration
 space. Width must be 1, 2, or 4 bytes, naturally aligned, and contained in
 that space. Configuration writes are not exposed by this operation.
+`DeviceMmioRead` and `DeviceMmioWrite` accept only the common, notify, ISR, or
+device region type parsed for the assigned virtio function. Their offset and
+width must be naturally aligned and fit within the validated region and BAR.
+The read output address must point to writable user memory. The kernel maps
+device register pages with write-through and cache-disable flags. The smoke
+process reads and writes the common feature selector; queue policy remains in
+the driver.
 
 `Yield`, `Close`, and `Exit` stay as syscalls. Device operations use syscalls
 because they require kernel mediation and are scoped by a device capability.

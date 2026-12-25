@@ -24,6 +24,7 @@ using ooos::SyscallOutcome;
 using ooos::UserRangeCheck;
 using ooos::DeviceDmaOperations;
 using ooos::DevicePciOperations;
+using ooos::DeviceMmioOperations;
 using ooos::WakeList;
 
 struct TestAllocator {
@@ -91,6 +92,16 @@ struct TestDevicePci {
   uint32_t calls;
 };
 
+struct TestDeviceMmio {
+  uint32_t capability_id;
+  uint8_t config_type;
+  uint32_t offset;
+  uint8_t width;
+  uint32_t value;
+  uint32_t reads;
+  uint32_t writes;
+};
+
 MessageStatus ReadDeviceConfig(void* context, uint32_t capability_id,
                                uint16_t offset, uint8_t width,
                                uint32_t* out_value) {
@@ -100,6 +111,33 @@ MessageStatus ReadDeviceConfig(void* context, uint32_t capability_id,
   pci->width = width;
   ++pci->calls;
   *out_value = 0x10421AF4u;
+  return MessageStatus::kOk;
+}
+
+MessageStatus ReadDeviceMmio(void* context, uint32_t capability_id,
+                             uint8_t config_type, uint32_t offset,
+                             uint8_t width, uint32_t* out_value) {
+  TestDeviceMmio* mmio = static_cast<TestDeviceMmio*>(context);
+  mmio->capability_id = capability_id;
+  mmio->config_type = config_type;
+  mmio->offset = offset;
+  mmio->width = width;
+  mmio->value = 0x1234;
+  ++mmio->reads;
+  *out_value = mmio->value;
+  return MessageStatus::kOk;
+}
+
+MessageStatus WriteDeviceMmio(void* context, uint32_t capability_id,
+                              uint8_t config_type, uint32_t offset,
+                              uint8_t width, uint32_t value) {
+  TestDeviceMmio* mmio = static_cast<TestDeviceMmio*>(context);
+  mmio->capability_id = capability_id;
+  mmio->config_type = config_type;
+  mmio->offset = offset;
+  mmio->width = width;
+  mmio->value = value;
+  ++mmio->writes;
   return MessageStatus::kOk;
 }
 
@@ -153,6 +191,7 @@ struct Fixture {
   TestRange range;
   TestDeviceDma dma;
   TestDevicePci pci;
+  TestDeviceMmio mmio;
   ProcessId owner;
   ProcessId sender;
 };
@@ -170,7 +209,9 @@ int Initialize(Fixture* fixture) {
       &fixture->processes, &fixture->messages,
       UserRangeCheck{&fixture->range, RangeMapped, RangeWritable},
       DeviceDmaOperations{&fixture->dma, AllocateDmaPage, FreeDmaPage},
-      DevicePciOperations{&fixture->pci, ReadDeviceConfig});
+      DevicePciOperations{&fixture->pci, ReadDeviceConfig},
+      DeviceMmioOperations{&fixture->mmio, ReadDeviceMmio,
+                           WriteDeviceMmio});
   if (fixture->processes.Create(fixture->processes.RootProcess(),
                                 Privilege::kUser, &fixture->owner) !=
       ProcessStatus::kOk) {
@@ -689,6 +730,57 @@ int DevicePciConfigReadIsBoundedAndTyped() {
   return 0;
 }
 
+int DeviceMmioDispatchRequiresDeviceAndRegion() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  auto* handles = fixture.messages.Handles().GetOrCreate(fixture.owner);
+  OOOS_CHECK(handles != nullptr);
+  Handle device_handle = 0;
+  OOOS_CHECK(handles->AddDevice(0x41, &device_handle) == MessageStatus::kOk);
+  Handle endpoint_handle = 0;
+  EndpointId endpoint = 0;
+  OOOS_CHECK(fixture.messages.CreateEndpoint(fixture.owner, true,
+                                             &endpoint_handle, &endpoint) ==
+             MessageStatus::kOk);
+
+  uint32_t value = 0;
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.owner, NativeSyscall::kDeviceMmioRead, device_handle,
+      1, 0x20, 4, reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(value == 0x1234 && fixture.mmio.reads == 1);
+  OOOS_CHECK(fixture.mmio.capability_id == 0x41 &&
+             fixture.mmio.config_type == 1 && fixture.mmio.offset == 0x20 &&
+             fixture.mmio.width == 4);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDeviceMmioWrite,
+                   device_handle, 2, 0x10, 2, 0xABCD);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(fixture.mmio.writes == 1 && fixture.mmio.value == 0xABCD &&
+             fixture.mmio.config_type == 2 && fixture.mmio.width == 2);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDeviceMmioRead,
+                   endpoint_handle, 1, 0, 4,
+                   reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidHandle);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDeviceMmioRead,
+                   device_handle, 0, 0, 4,
+                   reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDeviceMmioRead,
+                   device_handle, 5, 0, 4,
+                   reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDeviceMmioRead,
+                   device_handle, 1, 0, 4, kBadAddress);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDeviceMmioWrite,
+                   device_handle, 1, 0, 4, 0x100000000ULL);
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  OOOS_CHECK(fixture.mmio.reads == 1 && fixture.mmio.writes == 1);
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -704,6 +796,8 @@ int main() {
        DeviceDmaSyscallsRequireAssignedDeviceHandle},
       {"syscall_handler.device_pci_config_is_bounded",
        DevicePciConfigReadIsBoundedAndTyped},
+      {"syscall_handler.device_mmio_dispatch_is_scoped",
+       DeviceMmioDispatchRequiresDeviceAndRegion},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

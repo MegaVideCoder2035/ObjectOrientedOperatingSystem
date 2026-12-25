@@ -18,12 +18,14 @@ void SyscallHandler::Initialize(ProcessTable* processes,
                                 NativeMessages* messages,
                                 const UserRangeCheck& range_check,
                                 const DeviceDmaOperations& device_dma,
-                                const DevicePciOperations& device_pci) {
+                                const DevicePciOperations& device_pci,
+                                const DeviceMmioOperations& device_mmio) {
   processes_ = processes;
   messages_ = messages;
   range_check_ = range_check;
   device_dma_ = device_dma;
   device_pci_ = device_pci;
+  device_mmio_ = device_mmio;
 }
 
 bool SyscallHandler::Mapped(ObjectId process, uint64_t address,
@@ -239,6 +241,62 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
                                          &value);
         if (status == MessageStatus::kOk) {
           *reinterpret_cast<uint32_t*>(out_value) = value;
+        }
+      }
+      outcome.status = status;
+      return outcome;
+    }
+    case NativeSyscall::kDeviceMmioRead:
+    case NativeSyscall::kDeviceMmioWrite: {
+      const Handle handle = static_cast<Handle>(registers[kRdiIndex]);
+      const uint64_t raw_region = registers[kRsiIndex];
+      const uint64_t raw_offset = registers[kRdxIndex];
+      const uint64_t raw_width = registers[kR10Index];
+      const uint64_t value_or_output = registers[kR8Index];
+      HandleTable* table = messages_->Handles().Find(caller);
+      uint32_t capability_id = 0;
+      MessageStatus status =
+          table == nullptr ? MessageStatus::kInvalidHandle
+                           : table->ResolveDevice(handle, &capability_id);
+      if (status == MessageStatus::kOk &&
+          (raw_region < 1 || raw_region > 4 ||
+           raw_offset > UINT32_MAX ||
+           (raw_width != 1 && raw_width != 2 && raw_width != 4) ||
+           (call == NativeSyscall::kDeviceMmioWrite &&
+            value_or_output > UINT32_MAX))) {
+        status = MessageStatus::kInvalidMessage;
+      }
+      const bool is_read = call == NativeSyscall::kDeviceMmioRead;
+      if (status == MessageStatus::kOk && is_read &&
+          !Writable(caller, value_or_output, sizeof(uint32_t))) {
+        status = MessageStatus::kPermissionDenied;
+      }
+      if (status == MessageStatus::kOk && is_read &&
+          device_mmio_.read == nullptr) {
+        status = MessageStatus::kPermissionDenied;
+      }
+      if (status == MessageStatus::kOk && !is_read &&
+          device_mmio_.write == nullptr) {
+        status = MessageStatus::kPermissionDenied;
+      }
+      if (status == MessageStatus::kOk) {
+        if (is_read) {
+          uint32_t value = 0;
+          status = device_mmio_.read(
+              device_mmio_.context, capability_id,
+              static_cast<uint8_t>(raw_region),
+              static_cast<uint32_t>(raw_offset),
+              static_cast<uint8_t>(raw_width), &value);
+          if (status == MessageStatus::kOk) {
+            *reinterpret_cast<uint32_t*>(value_or_output) = value;
+          }
+        } else {
+          status = device_mmio_.write(
+              device_mmio_.context, capability_id,
+              static_cast<uint8_t>(raw_region),
+              static_cast<uint32_t>(raw_offset),
+              static_cast<uint8_t>(raw_width),
+              static_cast<uint32_t>(value_or_output));
         }
       }
       outcome.status = status;

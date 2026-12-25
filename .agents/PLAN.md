@@ -25,10 +25,10 @@ bugs before adding dependent features.
 | Memory | Physical allocator/mapping with page ownership metadata, safe freeing, address-space teardown; shared core allocator with bitset chunks and small-portion ledger wired to a fixed kernel arena | `kernel/memory.cpp`, `kernel/kernel.cpp`, `core/allocator.cpp`, `kernel/kernel_allocator.cpp` | Multiboot memory-map parsing, dynamic arena backing, fault teardown, broader mapping tests; long-term EFER.NXE and per-page execute permissions |
 | Processes | Ring-3 discovery, VFS namespace, and ABI smoke modules launch from embedded EROFS in separate address spaces; exited processes are destroyed; ring-0 creation is kernel-only; legacy folder/file services remain transitional kernel processes | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `module/services/`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Complete service lifecycle/supervision; process/thread creation by processes and user identity authorization |
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
-| Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-11; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send with sender waitlist, blocking receive with kernel copy and optional sender identity; host tests for handles, endpoints, blocking, access rights, and syscall validation; QEMU smoke checks for rejected syscall arguments and discovery/folder routing | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
+| Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-16; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, and scoped device DMA/PCI/MMIO operations; host tests and QEMU smoke checks | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `core/serialization.cpp`, `core/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Ring-3 VFS owns the global folder tree and mount table, calls selected filesystem processes for mount/enumeration, and provides path-based chunked reads through EROFS; create/write/flush client routing and transitional kernel folder/file retirement remain | `module/services/vfs.cpp`, `module/services/erofs.cpp`, `module/services/vfs_namespace.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_protocol.cpp`, `module/protocols/vfs_file_protocol.cpp`, `kernel/folder_service.cpp`, `kernel/file_service.cpp`, `docs/protocols/filesystem_service.md`, `docs/protocols/vfs_file_service.md`, `tests/unit/protocol/` | Add VFS create/write/flush paths and retire transitional kernel file paths |
-| Storage | EROFS parser is in core and mounted/read through ring-3 VFS; a ring-3 RAM block service exercises protocol v1; QEMU `00:03.0` has a scoped VT-d context; DMA and config reads work through the ABI smoke process; boot probes/restores BARs and validates virtio regions against their bounds; bus mastering stays off and no hardware block driver exists | `core/erofs_image.cpp`, `module/services/erofs.cpp`, `module/services/ram_block.cpp`, `module/examples/abi_smoke.cpp`, `kernel/pci.cpp`, `kernel/iommu.cpp`, `kernel/kernel.cpp`, `docs/protocols/device_capability.md` | Add capability-bounded MMIO reads/writes and the safe bus-master transition |
+| Storage | EROFS parser is in core and mounted/read through ring-3 VFS; a ring-3 RAM block service exercises protocol v1; QEMU `00:03.0` has a scoped VT-d context; DMA, config reads, and validated-region MMIO reads/writes work through the ABI smoke process; boot probes/restores BARs; bus mastering stays off and no hardware block driver exists | `core/erofs_image.cpp`, `module/services/erofs.cpp`, `module/services/ram_block.cpp`, `module/examples/abi_smoke.cpp`, `kernel/pci.cpp`, `kernel/iommu.cpp`, `kernel/kernel.cpp`, `docs/protocols/device_capability.md` | Define the safe bus-master transition, then begin ring-3 virtio-blk queue setup |
 | Drivers/windowing | No hardware driver modules; ring-3 ABI, discovery, native messages, and service endpoints are available; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add block-device service protocol and QEMU `virtio-blk`; display/input are later Milestone 8 work |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 
@@ -580,12 +580,14 @@ Recent storage and driver progress:
   Boot probes memory BAR sizes with decode disabled, restores BARs and command
   bits, and verifies bus mastering remains off. The kernel parses common,
   notify, ISR, and device virtio capability windows and checks each against its
-  probed BAR. No MMIO operation uses the capability yet.
-- Findings 29 (generic RAM mapping accepted unmanaged device addresses) and
-  30 (startup block address overflow) are fixed. Finding 31 (missing fence
-  before VT-d invalidation) is fixed. Continue with validated virtio PCI
-  capability windows, bounded MMIO operations, and then the ring-3 virtio block
-  protocol client.
+  probed BAR. Syscalls 15 and 16 provide aligned 1/2/4-byte operations scoped
+  to those regions; the ring-3 smoke reads and writes the common feature
+  selector. Device mappings use write-through and cache-disable leaf flags.
+- Findings 29 (generic RAM mapping accepted unmanaged device addresses), 30
+  (startup block address overflow), and 31 (missing fence before VT-d
+  invalidation) are fixed. Bug search on the bounded MMIO path found no
+  additional issue. Next define the safe bus-master transition and begin
+  ring-3 virtio-blk queue setup.
 
 ## Active design constraints
 

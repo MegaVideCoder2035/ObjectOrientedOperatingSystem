@@ -29,14 +29,21 @@ output pointer. The QEMU ABI smoke exercises the real kernel callbacks,
 including process and device mapping plus release. PCI config reads are also
 available through the handle, bounded to aligned 1, 2, or 4-byte reads within
 that assigned function's 256-byte config space. The smoke reads its vendor and
-device IDs. PCI writes and MMIO operations are not connected yet.
+device IDs. Syscalls 15 and 16 read or write a 1, 2, or 4-byte value in one of
+the capability's common, notify, ISR, or device regions. The kernel accepts
+only validated region types, checks the offset plus width against the parsed
+capability length and probed BAR, and rejects misaligned accesses. Reads write
+a u32 result to a validated writable user address. Device register pages are
+mapped with write-through and cache-disable flags. The ring-3 ABI smoke reads
+and writes the common feature selector; virtqueue setup and bus mastering are
+still disabled.
 
 Before granting MMIO access, boot disables I/O/memory decode and bus mastering,
 probes the target's memory BAR sizes, restores the BARs, and restores the
 command register with bus mastering off. The QEMU check verifies two BAR sizes
 and restored configuration. The kernel now parses virtio's common, notify,
 ISR, and device capability windows and requires each to fit inside a probed
-memory BAR. MMIO access through those validated windows is the next step.
+memory BAR. MMIO operations use only those validated windows.
 
 ## First implementation target
 
@@ -52,8 +59,9 @@ protocol v1 and is launched as a ring-3 process. The QEMU test image includes an
 explicit block backend and VT-d. No PCI bus-mastering capability is issued
 until IOMMU translation and per-device isolation have passed boot checks.
 
-The exact syscall numbers and wire layouts will be added with the first
-capability implementation. Host tests cover table parsing, direct endpoint
-scopes, range checks, and DMA mapping. QEMU currently confirms context setup
-and one kernel-approved mapping; testing driver-visible approved and denied
-buffers remains future work.
+The syscall numbers and register layouts are defined in
+`native_message_abi.md`. Host tests cover table parsing, direct endpoint
+scopes, range checks, and syscall dispatch. QEMU confirms context setup,
+driver-visible approved DMA allocation/release, PCI config reads, and bounded
+MMIO access. Bus mastering, queue setup, and actual block requests remain
+future work.

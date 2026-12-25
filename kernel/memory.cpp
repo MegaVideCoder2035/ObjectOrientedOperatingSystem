@@ -101,7 +101,8 @@ MemoryStatus MapPageInAddressSpaceBounded(uint64_t root,
                                           uint64_t virtual_address,
                                           uint64_t physical_address,
                                           uint64_t flags,
-                                          uint64_t physical_limit) {
+                                          uint64_t physical_limit,
+                                          bool device_mapping) {
   if (!ValidAddressSpaceRoot(root) || !Canonical(virtual_address) ||
       !Aligned(virtual_address) || !Aligned(physical_address) ||
       physical_address >= physical_limit) {
@@ -124,8 +125,11 @@ MemoryStatus MapPageInAddressSpaceBounded(uint64_t root,
   if (pt == nullptr) return status;
   const uint32_t index = (virtual_address >> 12) & 0x1FF;
   if ((pt[index] & kPagePresent) != 0) return MemoryStatus::kAlreadyMapped;
-  pt[index] = physical_address | kPagePresent |
-              (flags & (kPageWritable | kPageUser));
+  uint64_t page_flags = flags & (kPageWritable | kPageUser);
+  if (device_mapping) {
+    page_flags |= kPageWriteThrough | kPageCacheDisable;
+  }
+  pt[index] = physical_address | kPagePresent | page_flags;
   const uint64_t physical_page = physical_address / kPageSize;
   if (physical_page < kMaxPages &&
       page_map_count[static_cast<uint32_t>(physical_page)] != UINT16_MAX) {
@@ -210,7 +214,7 @@ MemoryStatus MapPage(uint64_t virtual_address, uint64_t physical_address,
                      uint64_t flags) {
   return MapPageInAddressSpaceBounded(
       reinterpret_cast<uint64_t>(kernel_pml4), virtual_address,
-      physical_address, flags, kMaxPhysicalAddress);
+      physical_address, flags, kMaxPhysicalAddress, false);
 }
 
 MemoryStatus MapDevicePage(uint64_t virtual_address, uint64_t physical_address,
@@ -222,7 +226,7 @@ MemoryStatus MapDevicePage(uint64_t virtual_address, uint64_t physical_address,
 MemoryStatus MapPageInAddressSpace(uint64_t root, uint64_t virtual_address,
                                    uint64_t physical_address, uint64_t flags) {
   return MapPageInAddressSpaceBounded(root, virtual_address, physical_address,
-                                      flags, kMaxPhysicalAddress);
+                                      flags, kMaxPhysicalAddress, false);
 }
 
 MemoryStatus MapDevicePageInAddressSpace(uint64_t root,
@@ -230,7 +234,7 @@ MemoryStatus MapDevicePageInAddressSpace(uint64_t root,
                                          uint64_t physical_address,
                                          uint64_t flags) {
   return MapPageInAddressSpaceBounded(root, virtual_address, physical_address,
-                                      flags, kMaxDevicePhysicalAddress);
+                                      flags, kMaxDevicePhysicalAddress, true);
 }
 
 MemoryStatus UnmapPage(uint64_t virtual_address) {
@@ -344,9 +348,10 @@ bool TranslatePageInAddressSpace(uint64_t root, uint64_t virtual_address,
   if ((pdpt_entry & kPagePresent) == 0) return false;
   const uint64_t pd_entry = Table(pdpt_entry)[(virtual_address >> 21) & 0x1FF];
   if ((pd_entry & kPagePresent) == 0) return false;
-  uint64_t computed_flags = pml4_entry & (kPagePresent | kPageWritable | kPageUser);
-  computed_flags &= pdpt_entry & (kPagePresent | kPageWritable | kPageUser);
-  computed_flags &= pd_entry & (kPagePresent | kPageWritable | kPageUser);
+  constexpr uint64_t kReportedFlags = kPagePresent | kPageWritable | kPageUser;
+  uint64_t computed_flags = pml4_entry & kReportedFlags;
+  computed_flags &= pdpt_entry & kReportedFlags;
+  computed_flags &= pd_entry & kReportedFlags;
   if ((pd_entry & kLargePageBit) != 0) {
     *physical_address = (pd_entry & 0x000FFFFFFFE00000ULL) |
                         (virtual_address & 0x1FFFFF);
@@ -355,7 +360,8 @@ bool TranslatePageInAddressSpace(uint64_t root, uint64_t virtual_address,
   }
   const uint64_t pt_entry = Table(pd_entry)[(virtual_address >> 12) & 0x1FF];
   if ((pt_entry & kPagePresent) == 0) return false;
-  computed_flags &= pt_entry & (kPagePresent | kPageWritable | kPageUser);
+  computed_flags &= pt_entry & kReportedFlags;
+  computed_flags |= pt_entry & (kPageWriteThrough | kPageCacheDisable);
   *physical_address = (pt_entry & kEntryAddressMask) |
                       (virtual_address & (kPageSize - 1));
   *flags = computed_flags;

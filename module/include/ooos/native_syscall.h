@@ -22,6 +22,8 @@ enum class NativeSyscall : uint64_t {
   kDeviceDmaAllocate = 12,
   kDeviceDmaFree = 13,
   kDevicePciConfigRead = 14,
+  kDeviceMmioRead = 15,
+  kDeviceMmioWrite = 16,
 };
 
 }  // namespace ooos::module
