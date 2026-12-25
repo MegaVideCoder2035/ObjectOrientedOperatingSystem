@@ -60,6 +60,7 @@ enum class VtdMapStatus : uint8_t {
   kOutOfRange,
   kOutOfMemory,
   kAlreadyMapped,
+  kNotMapped,
 };
 
 enum class DmarParseStatus : uint8_t {
@@ -103,6 +104,8 @@ VtdMapStatus MapVtdSecondLevelPage(const VtdPageMemory& memory,
                                    uint64_t root_physical, uint64_t iova,
                                    uint64_t physical_page,
                                    uint8_t permissions);
+VtdMapStatus UnmapVtdSecondLevelPage(const VtdPageMemory& memory,
+                                     uint64_t root_physical, uint64_t iova);
 
 }  // namespace ooos
 

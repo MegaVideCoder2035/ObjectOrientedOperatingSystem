@@ -343,4 +343,38 @@ VtdMapStatus MapVtdSecondLevelPage(const VtdPageMemory& memory,
   return VtdMapStatus::kOk;
 }
 
+VtdMapStatus UnmapVtdSecondLevelPage(const VtdPageMemory& memory,
+                                     uint64_t root_physical, uint64_t iova) {
+  if (memory.page_entries == nullptr || root_physical == 0 ||
+      (root_physical & kPageMask) != 0 ||
+      root_physical >= kVtdMaximumPhysicalAddress || (iova & kPageMask) != 0) {
+    return VtdMapStatus::kInvalidArgument;
+  }
+  if (iova >= kVtdIovaLimit) return VtdMapStatus::kOutOfRange;
+
+  uint64_t* table = memory.page_entries(memory.context, root_physical);
+  if (table == nullptr) return VtdMapStatus::kInvalidArgument;
+  constexpr uint32_t kParentShifts[] = {30, 21};
+  for (uint32_t shift : kParentShifts) {
+    const uint32_t index = static_cast<uint32_t>((iova >> shift) & 0x1FF);
+    const uint64_t entry = table[index];
+    if ((entry & kVtdPresentPermissions) == 0) {
+      return VtdMapStatus::kNotMapped;
+    }
+    if ((entry & kVtdPresentPermissions) != kVtdPresentPermissions ||
+        (entry & (1ULL << 7)) != 0) {
+      return VtdMapStatus::kInvalidArgument;
+    }
+    table = memory.page_entries(memory.context, entry & kVtdPhysicalMask);
+    if (table == nullptr) return VtdMapStatus::kInvalidArgument;
+  }
+  const uint32_t leaf_index = static_cast<uint32_t>((iova >> 12) & 0x1FF);
+  if ((table[leaf_index] & kVtdPresentPermissions) == 0) {
+    return VtdMapStatus::kNotMapped;
+  }
+  table[leaf_index] = 0;
+  __asm__ volatile("mfence" : : : "memory");
+  return VtdMapStatus::kOk;
+}
+
 }  // namespace ooos

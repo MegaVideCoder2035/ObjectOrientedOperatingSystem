@@ -242,6 +242,15 @@ int MapApprovedVtdPages() {
              ooos::VtdMapStatus::kInvalidArgument);
   OOOS_CHECK(ooos::MapVtdSecondLevelPage(memory, root, kIova, kPhysical, 0) ==
              ooos::VtdMapStatus::kInvalidArgument);
+  OOOS_CHECK(ooos::UnmapVtdSecondLevelPage(memory, root, kIova) ==
+             ooos::VtdMapStatus::kOk);
+  OOOS_CHECK(pd[(kIova >> 12) & 0x1FF] == 0);
+  OOOS_CHECK(ooos::UnmapVtdSecondLevelPage(memory, root, kIova) ==
+             ooos::VtdMapStatus::kNotMapped);
+  OOOS_CHECK(ooos::UnmapVtdSecondLevelPage(memory, root, kIova + 1) ==
+             ooos::VtdMapStatus::kInvalidArgument);
+  OOOS_CHECK(ooos::UnmapVtdSecondLevelPage(memory, root, 1ULL << 39) ==
+             ooos::VtdMapStatus::kOutOfRange);
   return 0;
 }
 

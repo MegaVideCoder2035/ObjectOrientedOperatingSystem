@@ -568,13 +568,15 @@ Recent storage and driver progress:
   with empty deny-all root tables, and discovers virtio-blk at `00:03.0`.
 - A bounded DMAR parser retains device scopes. The kernel matches the direct
   `00:03.0` endpoint scope, installs its VT-d context, and maps one
-  kernel-allocated page at IOVA `0x100000`. Context and IOTLB caches are
-  invalidated; bus mastering remains disabled.
+  kernel-allocated page at IOVA `0x100000`. Pure helpers now map and unmap
+  4 KiB leaves; context and IOTLB caches are invalidated; bus mastering remains
+  disabled.
 - Process handle tables distinguish endpoint handles from opaque,
   kernel-assigned device capabilities. The module launcher can pass a device
   handle in the existing ordered startup handle list. Endpoint syscalls reject
-  device handles. No ring-3 driver receives one yet, and device operations or
-  driver-visible DMA buffers are not implemented.
+  device handles. Syscalls 12 and 13 define page allocation/release dispatch,
+  but real callbacks and driver-visible DMA buffers are not connected. No
+  ring-3 driver receives a device handle yet.
 - Finding 29 (generic RAM mapping accepted unmanaged device addresses) and
   Finding 30 (startup block address overflow) are fixed. `.agents/BUGS.md`
   records both fixes and the latest review.

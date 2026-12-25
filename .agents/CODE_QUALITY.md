@@ -146,3 +146,6 @@ This file tracks concrete readability and maintenance work. It complements
   before invoking kernel callbacks. Allocation validates page alignment and
   the IOVA output pointer; tests verify endpoint handles, malformed addresses,
   and callback arguments are handled without granting endpoint access.
+- 2026-12-25: VT-d second-level page teardown clears only an existing aligned
+  4 KiB leaf and reports absent mappings. It does not free page-table or data
+  pages, leaving reclamation to the owner after IOTLB invalidation.

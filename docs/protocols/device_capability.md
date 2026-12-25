@@ -26,7 +26,9 @@ handoff is implemented. Syscalls 12 and 13 define one-page allocation and
 release: the driver supplies an aligned user virtual address, and the kernel
 returns only an IOVA. Dispatch validates the device handle, alignment, and
 output pointer. The callbacks that install and tear down real user and IOMMU
-mappings are not connected yet.
+mappings are not connected yet. The VT-d page-table helper can clear an
+existing 4 KiB IOVA leaf; the kernel must still invalidate IOTLB state before
+reclaiming its page.
 
 ## First implementation target
 
