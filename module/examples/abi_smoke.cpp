@@ -510,6 +510,18 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   }
   g_block_request = ooos::module::BlockRequest{};
   g_block_request.version = ooos::module::kBlockProtocolVersion;
+  g_block_request.request_id = 0x56424c23u;
+  g_block_request.operation = ooos::module::BlockOperation::kFlush;
+  g_block_request.reply_endpoint = reply_endpoint;
+  if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
+                 &g_block_reply) ||
+      (g_block_reply.status != ooos::module::BlockStatus::kOk &&
+       g_block_reply.status != ooos::module::BlockStatus::kUnsupported) ||
+      g_block_reply.transferred_bytes != 0) {
+    Fail();
+  }
+  g_block_request = ooos::module::BlockRequest{};
+  g_block_request.version = ooos::module::kBlockProtocolVersion;
   g_block_request.request_id = 0x56424c22u;
   g_block_request.operation = ooos::module::BlockOperation::kRead;
   g_block_request.reply_endpoint = reply_endpoint;

@@ -63,7 +63,8 @@ reply geometry, malformed lengths, invalid operations, and request limits. A
 ring-3 RAM service consumes the protocol and the QEMU smoke checks discovery,
 geometry, a write, and a full-block readback. The ring-3 QEMU `virtio-blk`
 service also reports geometry and completes bounded one-at-a-time read/write
-requests through descriptor chains. The smoke writes a deterministic sector
-pattern and verifies a full readback. Used-ring ID and length plus device
-status are checked. Flush, timeout recovery, and VFS block-backed integration
-remain future work.
+and flush requests through descriptor chains. The smoke writes a deterministic
+sector pattern, issues flush (accepting an explicit unsupported response when
+the device lacks the feature), and verifies a full readback. Used-ring ID and
+length plus device status are checked. Timeout recovery and VFS block-backed
+integration remain future work.

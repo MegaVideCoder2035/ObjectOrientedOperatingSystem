@@ -190,3 +190,6 @@ This file tracks concrete readability and maintenance work. It complements
   user processes. This keeps callers from mistaking the syscall number for an
   error result after they resume, and lets long-running ring-3 services yield
   while polling hardware completion.
+- 2026-12-25: added a protocol-level flush smoke between write and readback.
+  Devices without the optional virtio flush feature return `kUnsupported`; the
+  client checks that result without treating it as a service failure.
