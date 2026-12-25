@@ -139,3 +139,6 @@ This file tracks concrete readability and maintenance work. It complements
   kernel-assigned device capabilities. Endpoint resolution rejects a device
   handle, while launch startup preserves the existing ordered handle list and
   tests the handoff without exposing the kernel capability identifier.
+- 2026-12-25: process startup validates the full initial-handle block extent
+  against 64-bit overflow before the first user-memory write. The regression
+  test checks that an overflowing address is rejected with no partial writes.

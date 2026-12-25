@@ -389,7 +389,8 @@ full are still open boundaries.
 - Finding 30: `ProcessLauncher::Launch` adds the variable initial-handle list
   size to `startup_info_address` without checking 64-bit overflow. A wrapped
   address could direct the kernel memory writer into an unrelated low user
-  mapping. The next fix will reject an overflowing startup block before the
-  first write.
+  mapping. Fixed by checking the complete startup block extent before writing
+  any field. A host regression test confirms a near-`UINT64_MAX` address is
+  rejected with zero memory-writer calls.
 - Device capability operations and buffer teardown are not implemented yet;
   no ring-3 process currently receives this capability.

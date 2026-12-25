@@ -51,6 +51,12 @@ ProcessStatus ProcessLauncher::Launch(ProcessId process, uint64_t entry_point,
       return ProcessStatus::kInvalidState;
     }
   }
+  const uint64_t startup_bytes =
+      StartupInfoLayout::kHandlesOffset +
+      static_cast<uint64_t>(handle_count) * sizeof(uint32_t);
+  if (startup_info_address > UINT64_MAX - startup_bytes) {
+    return ProcessStatus::kInvalidStartupInfo;
+  }
 
   if (!WriteU32(writer, process, startup_info_address,
                 StartupInfoLayout::kVersion) ||

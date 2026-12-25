@@ -231,6 +231,11 @@ int RejectsInvalidLaunch() {
                                      kStartupAddress,
                                      ProcessMemoryWriter{nullptr, nullptr}) ==
              ProcessStatus::kInvalidStartupInfo);
+  OOOS_CHECK(fixture.launcher.Launch(child, kUserEntry, kStackTop,
+                                     ~uint64_t{0} - 8,
+                                     MakeWriter(&writer)) ==
+             ProcessStatus::kInvalidStartupInfo);
+  OOOS_CHECK(writer.calls == 0);
 
   // A failed write leaves the process without context and not enqueued.
   writer.fail = true;
