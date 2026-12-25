@@ -152,5 +152,5 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-25: QEMU ring-3 smoke allocates a kernel-owned page, writes it through
   the process mapping, and frees it through the scoped device handle. Allocation
   records bind process, capability, user VA, IOVA, and physical page; exit also
-  attempts teardown. Review Finding 31 tracks a missing fence before register
-  invalidation.
+  attempts teardown. A full fence orders page-table updates before context and
+  IOTLB invalidation commands on both allocation and release.

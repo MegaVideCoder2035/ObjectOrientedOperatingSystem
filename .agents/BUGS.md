@@ -400,6 +400,6 @@ full are still open boundaries.
 - Reviewed device-handle resolution, page ownership records, process-exit
   cleanup, user-address bounds, IOVA uniqueness, and QEMU allocation/release.
 - Finding 31: second-level PTE updates were followed by MMIO invalidation
-  commands without an explicit memory fence. The device could observe the
-  invalidation before the page-table stores. Add a full fence before the
-  context-cache invalidation command so DMA map/unmap writes are visible first.
+  commands without an explicit memory fence. Fixed by issuing `mfence` before
+  context-cache invalidation; both map and teardown use this path. QEMU
+  allocation/write/free smoke and host tests pass.

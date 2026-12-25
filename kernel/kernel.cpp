@@ -221,6 +221,9 @@ bool InvalidateVtdCaches(uint32_t unit_index) {
     return false;
   }
 
+  // Publish context, page-table, and unmap stores before requesting hardware
+  // cache invalidation. The same path is used for both map and teardown.
+  __asm__ volatile("mfence" : : : "memory");
   volatile uint64_t* context_command =
       reinterpret_cast<volatile uint64_t*>(base + 0x28);
   *context_command = (1ULL << 63) | (1ULL << 61);

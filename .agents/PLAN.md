@@ -578,8 +578,9 @@ Recent storage and driver progress:
   domain, then release it after unmapping and IOTLB invalidation. The ABI smoke
   verifies one ring-3 allocation/write/free cycle; no block driver uses it yet.
 - Findings 29 (generic RAM mapping accepted unmanaged device addresses) and
-  30 (startup block address overflow) are fixed. Finding 31 requires a memory
-  fence before VT-d invalidation commands; fix it before proceeding.
+  30 (startup block address overflow) are fixed. Finding 31 (missing fence
+  before VT-d invalidation) is fixed. Continue with bounded PCI config/MMIO
+  operations and then the ring-3 virtio block protocol client.
 
 ## Active design constraints
 
