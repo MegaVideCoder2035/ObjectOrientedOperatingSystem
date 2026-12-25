@@ -23,6 +23,7 @@ SHARED_OBJECTS += $(BUILD)/block_protocol.o
 
 SHARED_OBJECTS += $(BUILD)/elf_loader.o $(BUILD)/module_memory_target.o
 SHARED_OBJECTS += $(BUILD)/iommu.o
+SHARED_OBJECTS += $(BUILD)/pci.o
 
 TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/serialization/*_test.cpp) \
@@ -185,6 +186,10 @@ $(BUILD)/module_memory_target.o: $(ROOT)/kernel/module_memory_target.cpp \
 $(BUILD)/iommu.o: $(ROOT)/kernel/iommu.cpp \
 	$(ROOT)/kernel/include/ooos/iommu.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/pci.o: $(ROOT)/kernel/pci.cpp \
+	$(ROOT)/kernel/include/ooos/pci.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/erofs_file_system.o: $(ROOT)/kernel/erofs/erofs_file_system.cpp \

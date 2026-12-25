@@ -19,6 +19,7 @@
 #include "ooos/module_memory_target.h"
 #include "ooos/native_messages.h"
 #include "ooos/object.h"
+#include "ooos/pci.h"
 #include "ooos/process.h"
 #include "ooos/process_launch.h"
 #include "ooos/serialization.h"
@@ -64,6 +65,8 @@ extern "C" [[noreturn]] void EnterUserFromKernel(
 
 namespace {
 
+void WriteSerialHex(uint64_t value);
+
 constexpr uint32_t kVgaWidth = 80;
 constexpr uint32_t kVgaHeight = 25;
 constexpr uintptr_t kVgaMemory = 0xB8000;
@@ -75,12 +78,17 @@ constexpr uint32_t kRamBlockModuleImageCapacity = 128U * 1024U;
 constexpr uint64_t kPhysicalReadLimit = 1ULL << 30;
 constexpr uint32_t kDmarScratchBytes = 64U * 1024U;
 constexpr uint32_t kVtdCommandWaitSpins = 1000000;
+constexpr uint32_t kMaximumPciDevices = 128;
 
 uint8_t g_dmar_scratch[kDmarScratchBytes]{};
 DmarInfo g_dmar_info{};
 VtdCapabilities g_vtd_capabilities[kMaximumDmarUnits]{};
 uint64_t g_vtd_root_tables[kMaximumDmarUnits]{};
 bool g_dmar_available = false;
+PciDeviceInfo g_pci_devices[kMaximumPciDevices]{};
+uint32_t g_pci_device_count = 0;
+PciDeviceInfo g_virtio_block_device{};
+bool g_virtio_block_found = false;
 
 uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
 uint32_t g_module_smoke_image_size = 0;
@@ -104,6 +112,47 @@ bool ReadPhysical(void* context, uint64_t address, uint8_t* output,
     return false;
   }
   memcpy(output, reinterpret_cast<const void*>(address), length);
+  return true;
+}
+
+bool ReadPciConfig(void* context, uint8_t bus, uint8_t device,
+                   uint8_t function, uint8_t offset, uint32_t* value) {
+  (void)context;
+  if (value == nullptr || device >= 32 || function >= 8 || offset > 252 ||
+      (offset & 3) != 0) {
+    return false;
+  }
+  const uint32_t config_address = 0x80000000u |
+                                  (static_cast<uint32_t>(bus) << 16) |
+                                  (static_cast<uint32_t>(device) << 11) |
+                                  (static_cast<uint32_t>(function) << 8) |
+                                  offset;
+  __asm__ volatile("outl %0, %w1" : : "a"(config_address), "Nd"(0xCF8));
+  __asm__ volatile("inl %w1, %0" : "=a"(*value) : "Nd"(0xCFC));
+  return true;
+}
+
+bool DiscoverPciDevices() {
+  const PciScanStatus status = ScanPciDevices(
+      ReadPciConfig, nullptr, g_pci_devices, kMaximumPciDevices,
+      &g_pci_device_count);
+  if (status != PciScanStatus::kOk) return false;
+  for (uint32_t index = 0; index < g_pci_device_count; ++index) {
+    const PciDeviceInfo& device = g_pci_devices[index];
+    if (device.vendor_id == 0x1AF4 &&
+        (device.device_id == 0x1001 || device.device_id == 0x1042)) {
+      g_virtio_block_device = device;
+      g_virtio_block_found = true;
+      WriteSerialLine("OOOS: PCI virtio block device discovered");
+      WriteSerialHex((static_cast<uint64_t>(device.bus) << 16) |
+                     (static_cast<uint64_t>(device.device) << 8) |
+                     device.function);
+      break;
+    }
+  }
+  if (!g_virtio_block_found) {
+    WriteSerialLine("OOOS: PCI virtio block device not present");
+  }
   return true;
 }
 
@@ -3110,6 +3159,9 @@ extern "C" void kmain(uint32_t multiboot_magic,
     if (InitializeVtdUnits()) {
       WriteSerialLine("OOOS: VT-d register unit probed");
       WriteSerialLine("OOOS: VT-d deny-all translation enabled");
+      if (!DiscoverPciDevices()) {
+        WriteSerialLine("OOOS: PCI scan failed");
+      }
     } else {
       WriteSerialLine("OOOS: VT-d register probe failed; device DMA disabled");
     }

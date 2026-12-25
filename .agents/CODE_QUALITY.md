@@ -122,3 +122,7 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-25: VT-d startup allocates zeroed root tables and waits for RTPS and
   TES status after the corresponding commands. Empty root tables intentionally
   deny all device DMA until a device context is installed.
+- 2026-12-25: PCI scanning is split into a callback-driven bounded scanner and
+  a boot-only config-mechanism-1 adapter. The QEMU image attaches the modern
+  IOMMU-aware virtio-blk device, and the boot check confirms its exact BDF
+  without granting it a translation context.

@@ -1142,5 +1142,15 @@ RTADDR, requests root-table activation, and enables translation only after the
 hardware reports both RTPS and TES. The empty root has no present bus or device
 contexts, so it grants no DMA mappings. QEMU q35 with Intel VT-d reports the
 unit probed and deny-all translation enabled while the existing boot smoke
-continues to pass. Next, add PCI function discovery and install one translated
-context with an explicitly mapped DMA page.
+continues to pass. The following increment adds PCI function discovery and a
+QEMU virtio-blk endpoint while keeping the device context absent.
+
+## Completed increment: discover PCI functions and the QEMU virtio block device
+
+Added a bounded conventional PCI config-space scanner with host tests for
+single- and multifunction devices, absent functions, and output capacity. The
+kernel uses config mechanism 1 at boot. QEMU `check` attaches a modern
+virtio-blk device with `iommu_platform=on` and a generated 64 KiB disk image;
+the kernel discovers bus 0, device 3, function 0. No per-device context is
+present yet, so the device remains DMA-blocked. Next, install its context and
+map a kernel-approved DMA page into its domain.

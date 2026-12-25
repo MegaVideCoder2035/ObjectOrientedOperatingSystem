@@ -24,7 +24,9 @@ capability.
 The first IOMMU target is QEMU Intel VT-d. The kernel now discovers and parses
 the ACPI DMAR table through the firmware RSDP/RSDT/XSDT chain; translation is
 enabled at boot with empty root tables, so all devices are denied DMA until a
-per-device translated context and approved buffer mappings are installed.
+per-device translated context and approved buffer mappings are installed. The
+kernel scans PCI config space and finds QEMU's virtio-blk function at 00:03.0;
+it has no context yet and bus mastering remains disabled.
 The first device module is PCI `virtio-blk`; it consumes the existing block
 protocol v1 and is launched as a ring-3 process. The QEMU test image includes an
 explicit block backend and VT-d. No PCI bus-mastering capability is issued

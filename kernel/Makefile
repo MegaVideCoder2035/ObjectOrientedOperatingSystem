@@ -11,6 +11,7 @@ BUILD := $(ROOT)/build/kernel
 ISO_ROOT := $(BUILD)/iso-root
 KERNEL := $(BUILD)/kernel.elf
 ISO := $(BUILD)/kernel.iso
+VIRTIO_TEST_IMAGE := $(BUILD)/virtio-test.img
 
 CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding -fno-builtin \
 	-fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-mmx \
@@ -27,6 +28,9 @@ all: $(KERNEL)
 $(BUILD):
 	mkdir -p $@
 
+$(VIRTIO_TEST_IMAGE): | $(BUILD)
+	truncate -s 64K $@
+
 $(BUILD)/boot.o: $(ROOT)/kernel/boot.S | $(BUILD)
 	$(CC) $(ASFLAGS) $< -o $@
 
@@ -36,7 +40,12 @@ $(BUILD)/boot_info.o: $(ROOT)/kernel/boot_info.cpp \
 
 $(BUILD)/iommu.o: $(ROOT)/kernel/iommu.cpp \
 	$(ROOT)/kernel/include/ooos/iommu.h \
+	$(ROOT)/kernel/include/ooos/pci.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/pci.o: $(ROOT)/kernel/pci.cpp \
+	$(ROOT)/kernel/include/ooos/pci.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
@@ -262,7 +271,7 @@ $(BUILD)/file_service.o: $(ROOT)/kernel/file_service.cpp \
 	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/kernel.o $(BUILD)/serial.o $(BUILD)/cpu.o \
+$(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o $(BUILD)/kernel.o $(BUILD)/serial.o $(BUILD)/cpu.o \
 	$(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o $(BUILD)/process_launch.o \
 	$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o \
 	$(BUILD)/native_messages.o $(BUILD)/syscall_handler.o \
@@ -277,7 +286,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/kernel
 	$(BUILD)/file_protocol.o $(BUILD)/file_service.o $(BUILD)/runtime.o \
 	$(BUILD)/allocator.o $(BUILD)/kernel_allocator.o \
 	$(BUILD)/mkerois $(BUILD)/boot.erofs $(ROOT)/kernel/linker.ld
-	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/kernel.o $(BUILD)/serial.o \
+	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o $(BUILD)/kernel.o $(BUILD)/serial.o \
 		$(BUILD)/cpu.o $(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o \
 		$(BUILD)/process_launch.o \
 		$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o $(BUILD)/native_messages.o \
@@ -315,13 +324,15 @@ $(ISO): $(KERNEL) $(ROOT)/kernel/grub.cfg
 
 iso: $(ISO)
 
-check: $(KERNEL)
+check: $(KERNEL) $(VIRTIO_TEST_IMAGE)
 	grub-file --is-x86-multiboot $<
 	@$(MAKE) --no-print-directory iso
 	@set -e; serial_log="$(BUILD)/qemu-serial.log"; \
 	rm -f "$$serial_log"; \
 	timeout 5s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
+		-drive if=none,id=blk0,file="$(VIRTIO_TEST_IMAGE)",format=raw \
+		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
 		-cdrom "$(ISO)" -display none \
 		-serial "file:$$serial_log" -no-reboot -no-shutdown >/dev/null 2>&1 || true; \
 	grep -F "OOOS: GDT and IDT installed" "$$serial_log"; \
@@ -329,6 +340,8 @@ check: $(KERNEL)
 	grep -F "OOOS: ACPI DMAR table parsed" "$$serial_log"; \
 	grep -F "OOOS: VT-d register unit probed" "$$serial_log"; \
 	grep -F "OOOS: VT-d deny-all translation enabled" "$$serial_log"; \
+	grep -F "OOOS: PCI virtio block device discovered" "$$serial_log"; \
+	grep -F "0x0000000000000300" "$$serial_log"; \
 	grep -F "OOOS: boot information smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: memory mapping smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: address space teardown smoke test passed" "$$serial_log"; \
