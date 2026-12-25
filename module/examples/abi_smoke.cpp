@@ -33,6 +33,9 @@ constexpr uint8_t kDiscoveryVersion = 1;
 constexpr uint8_t kDiscoveryRegister = 2;
 constexpr uint32_t kDiscoveryRequestId = 0x534d4f4bu;
 constexpr uint64_t kDmaSmokeAddress = 0x803FFF9000ULL;
+constexpr uint64_t kQueueDescriptorAddress = 0x803FFF6000ULL;
+constexpr uint64_t kQueueAvailableAddress = 0x803FFF7000ULL;
+constexpr uint64_t kQueueUsedAddress = 0x803FFF8000ULL;
 constexpr uint64_t kDmaSmokePattern = 0x4F4F4F53444D4131ULL;
 
 uint8_t g_block_request_wire[ooos::module::kBlockMaximumMessageBytes]{};
@@ -51,6 +54,32 @@ uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
                      "r"(r8)
                    : "memory");
   return number;
+}
+
+bool MmioRead(uint32_t device_handle, uint32_t offset, uint32_t width,
+              uint32_t* value) {
+  return Call(kDeviceMmioRead, device_handle, 1, offset, width,
+              reinterpret_cast<uint64_t>(value)) == 0;
+}
+
+bool MmioWrite(uint32_t device_handle, uint32_t offset, uint32_t width,
+               uint32_t value) {
+  return Call(kDeviceMmioWrite, device_handle, 1, offset, width, value) == 0;
+}
+
+bool AllocateDma(uint32_t device_handle, uint64_t user_address,
+                 uint64_t* iova) {
+  return Call(kDeviceDmaAllocate, device_handle, user_address,
+              reinterpret_cast<uint64_t>(iova)) == 0;
+}
+
+bool FreeDma(uint32_t device_handle, uint64_t user_address) {
+  return Call(kDeviceDmaFree, device_handle, user_address) == 0;
+}
+
+void ClearDmaPage(uint64_t user_address) {
+  volatile uint64_t* words = reinterpret_cast<volatile uint64_t*>(user_address);
+  for (uint32_t index = 0; index < 512; ++index) words[index] = 0;
 }
 
 void Write32(uint8_t* bytes, uint32_t value) {
@@ -148,6 +177,70 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     if (Call(kDevicePciConfigRead, device_handle, 4, 2,
              reinterpret_cast<uint64_t>(&pci_command)) != 0 ||
         (pci_command & 4u) != 0) {
+      Fail();
+    }
+    if (queue_size < 8 || MmioWrite(device_handle, 20, 1, 1) == false ||
+        !MmioWrite(device_handle, 20, 1, 3) ||
+        !MmioWrite(device_handle, 0, 4, 1)) {
+      Fail();
+    }
+    uint32_t high_device_features = 0;
+    if (!MmioRead(device_handle, 4, 4, &high_device_features) ||
+        (high_device_features & 3u) != 3u ||
+        !MmioWrite(device_handle, 8, 4, 0) ||
+        !MmioWrite(device_handle, 12, 4, 0) ||
+        !MmioWrite(device_handle, 8, 4, 1) ||
+        !MmioWrite(device_handle, 12, 4, 3) ||
+        !MmioWrite(device_handle, 20, 1, 11)) {
+      Fail();
+    }
+    uint32_t device_status = 0;
+    if (!MmioRead(device_handle, 20, 1, &device_status) ||
+        (device_status & 8u) == 0) {
+      Fail();
+    }
+
+    uint64_t descriptor_iova = 0;
+    uint64_t available_iova = 0;
+    uint64_t used_iova = 0;
+    if (!AllocateDma(device_handle, kQueueDescriptorAddress,
+                     &descriptor_iova) ||
+        !AllocateDma(device_handle, kQueueAvailableAddress, &available_iova) ||
+        !AllocateDma(device_handle, kQueueUsedAddress, &used_iova)) {
+      Fail();
+    }
+    ClearDmaPage(kQueueDescriptorAddress);
+    ClearDmaPage(kQueueAvailableAddress);
+    ClearDmaPage(kQueueUsedAddress);
+    if (!MmioWrite(device_handle, 22, 2, 0) ||
+        !MmioWrite(device_handle, 24, 2, 8) ||
+        !MmioWrite(device_handle, 32, 4,
+                   static_cast<uint32_t>(descriptor_iova)) ||
+        !MmioWrite(device_handle, 36, 4,
+                   static_cast<uint32_t>(descriptor_iova >> 32)) ||
+        !MmioWrite(device_handle, 40, 4,
+                   static_cast<uint32_t>(available_iova)) ||
+        !MmioWrite(device_handle, 44, 4,
+                   static_cast<uint32_t>(available_iova >> 32)) ||
+        !MmioWrite(device_handle, 48, 4,
+                   static_cast<uint32_t>(used_iova)) ||
+        !MmioWrite(device_handle, 52, 4,
+                   static_cast<uint32_t>(used_iova >> 32)) ||
+        !MmioWrite(device_handle, 28, 2, 1) ||
+        !MmioWrite(device_handle, 20, 1, 15) ||
+        Call(kDevicePciSetBusMaster, device_handle, 1) != 0) {
+      Fail();
+    }
+    if (Call(kDevicePciConfigRead, device_handle, 4, 2,
+             reinterpret_cast<uint64_t>(&pci_command)) != 0 ||
+        (pci_command & 4u) == 0 || !MmioWrite(device_handle, 28, 2, 0) ||
+        Call(kDevicePciSetBusMaster, device_handle, 0) != 0 ||
+        Call(kDevicePciConfigRead, device_handle, 4, 2,
+             reinterpret_cast<uint64_t>(&pci_command)) != 0 ||
+        (pci_command & 4u) != 0 || !MmioWrite(device_handle, 20, 1, 0) ||
+        !FreeDma(device_handle, kQueueDescriptorAddress) ||
+        !FreeDma(device_handle, kQueueAvailableAddress) ||
+        !FreeDma(device_handle, kQueueUsedAddress)) {
       Fail();
     }
     uint64_t dma_iova = 0;

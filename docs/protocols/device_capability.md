@@ -34,9 +34,8 @@ the capability's common, notify, ISR, or device regions. The kernel accepts
 only validated region types, checks the offset plus width against the parsed
 capability length and probed BAR, and rejects misaligned accesses. Reads write
 a u32 result to a validated writable user address. Device register pages are
-mapped with write-through and cache-disable flags. The ring-3 ABI smoke reads
-and writes the common feature selector and confirms that invalid queue setup is
-rejected; bus mastering remains disabled. The kernel verifies that each
+mapped with write-through and cache-disable flags. The ring-3 ABI smoke first
+confirms that invalid queue setup is rejected. The kernel verifies that each
 descriptor, available, and used ring fits within the driver's approved DMA
 allocations when it intercepts a write of 1 to the virtio
 common-config `queue_enable` field. It validates a nonzero power-of-two queue
@@ -45,7 +44,9 @@ the full byte range for the descriptor, available, and used rings. A range
 must be covered by active DMA mappings owned by the calling process and device
 capability, and the three ranges must not overlap. Invalid queue-enable writes
 are not forwarded to the device. The smoke confirms that bus-master enable is
-denied before queue validation and that the PCI command bit remains clear.
+denied before queue validation and that the PCI command bit remains clear. It
+then configures an empty queue from three approved pages, enables bus mastering,
+disables the queue and bus mastering, and frees the ring pages.
 
 Syscall 17 changes only bit 2 (bus master) in the assigned PCI function's
 command register. Enable requires a validated queue owned by the calling
@@ -79,6 +80,7 @@ until IOMMU translation and per-device isolation have passed boot checks.
 The syscall numbers and register layouts are defined in
 `native_message_abi.md`. Host tests cover table parsing, direct endpoint
 scopes, range checks, and syscall dispatch. QEMU confirms context setup,
-driver-visible approved DMA allocation/release, PCI config reads, and bounded
-MMIO access. Bus mastering, queue setup, and actual block requests remain
-future work.
+driver-visible approved DMA allocation/release, PCI config reads, bounded MMIO,
+and setup/teardown of an empty split queue with bus mastering gated by its DMA
+ranges. Queue notification and block request completion are not yet
+implemented.
