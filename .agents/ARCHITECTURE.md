@@ -352,10 +352,12 @@ answer VFS messages; the kernel contains no per-format logic.
 For OOFS, all application operations target one VFS public endpoint. Folder
 and file records are passive dictionaries; creating one does not create a
 process, thread, endpoint, mailbox, discovery entry, or permanent IPC handle.
-The proposed object protocol v4 shares the VFS listener with the current
-folder v3 and VFS file v1 codecs without changing their wire formats. The
-current fixed namespace and eager mount enumeration are prototype behavior;
-native mounts are planned to load the root and page children on demand.
+The object protocol v4 envelope and dispatcher share the VFS listener with
+the current folder v3 and VFS file v1 codecs without changing their wire
+formats. V4 operations currently return `kUnsupported`; payload handlers and
+storage are future increments. The current fixed namespace and eager mount
+enumeration are prototype behavior; native mounts are planned to load the root
+and page children on demand.
 
 The VFS separates the folder namespace (`vfs_namespace.h`), mount table
 (`mount_table.h`), and filesystem driver interface (`filesystem_driver.h`).

@@ -10,11 +10,11 @@ This file tracks concrete readability and maintenance work. It complements
   while OOFS work adds a dynamic index, lazy native enumeration, mount epochs,
   and bounded cache policy. OOFS records remain passive data; never add
   per-folder processes, endpoints, or permanent handles.
-- The proposed object protocol v4 must preserve folder v3 and VFS-file v1
-  codecs. Keep its envelope decoder, operation payload codecs, sender/reply
-  ownership checks, downstream request correlation, and storage interface
-  separately testable instead of adding every new policy directly to
-  `module/services/vfs.cpp`.
+- The object protocol v4 envelope and mockable dispatcher preserve folder v3
+  and VFS-file v1 codecs. Operation payloads remain unimplemented. Keep their
+  codecs, sender/reply ownership checks, downstream request correlation, and
+  storage interface separately testable instead of adding every new policy
+  directly to `module/services/vfs.cpp`.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,
@@ -208,3 +208,8 @@ This file tracks concrete readability and maintenance work. It complements
   corruption. Valid failed completions advance the used cursor; timeout,
   notification failure, and malformed completion metadata quarantine further
   I/O instead of reusing potentially live descriptors.
+- 2026-12-25: added the OOFS v4 envelope codec and mockable VFS dispatcher
+  without changing folder v3 or VFS-file v1. Payloads are frame views instead
+  of large copied structs; service buffers use static storage so the 16 KiB
+  frame bound does not consume the ring-3 stack. Host protocol tests and QEMU
+  boot smoke cover this boundary.

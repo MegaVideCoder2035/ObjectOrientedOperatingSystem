@@ -448,3 +448,12 @@ full are still open boundaries.
   after timeout, notification failure, or malformed completion metadata. Host
   and QEMU checks pass for the normal path; QEMU does not currently inject
   device completion errors.
+
+## OOFS object-envelope stack review (2026-12-25)
+
+- Finding 35 (fixed): the initial v4 request/reply structs embedded 16 KiB
+  payload arrays. The ring-3 VFS placed those structs and receive/reply buffers
+  on a small user stack, causing a page fault during boot. Protocol messages
+  now use bounded views into the received frame, and the VFS's large message
+  buffers live in static storage. Host tests and `make check` pass; the existing
+  EROFS and virtio-blk smoke paths still run.

@@ -5,6 +5,8 @@
 #include "ooos/folder_protocol.h"
 #include "ooos/mount_table.h"
 #include "ooos/vfs_file_protocol.h"
+#include "ooos/vfs_object_dispatcher.h"
+#include "ooos/vfs_object_protocol.h"
 #include "ooos/vfs_namespace.h"
 
 namespace {
@@ -49,6 +51,8 @@ struct VfsState {
 };
 
 VfsState g_vfs;
+uint8_t g_request_buffer[ooos::module::kVfsObjectMaximumMessageBytes];
+uint8_t g_reply_buffer[ooos::module::kVfsObjectMaximumMessageBytes];
 
 ooos::ServiceStatus FolderService(ooos::FolderId folder,
                                    ooos::ServiceId* service) {
@@ -351,6 +355,48 @@ bool HandleFileRequest(const uint8_t* input, uint32_t input_length,
   return encoded;
 }
 
+ooos::module::VfsObjectStatus UnimplementedObjectOperation(
+    uint64_t, const ooos::module::VfsObjectRequest&,
+    ooos::module::VfsObjectReply*, void*) {
+  return ooos::module::VfsObjectStatus::kUnsupported;
+}
+
+bool HandleObjectRequest(const uint8_t* input, uint32_t input_length,
+                         uint8_t* output, uint32_t output_capacity,
+                         uint32_t* output_length, uint64_t sender) {
+  ooos::module::VfsObjectRequest request{};
+  if (ooos::module::DecodeVfsObjectRequest(input, input_length, &request) !=
+      ooos::module::VfsObjectProtocolStatus::kOk) {
+    return false;
+  }
+
+  uint32_t reply_send = kInvalidHandle;
+  uint64_t reply_owner = 0;
+  if (Call(kOpenSendHandleWithOwner, request.reply_endpoint,
+           reinterpret_cast<uint64_t>(&reply_send),
+           reinterpret_cast<uint64_t>(&reply_owner)) != 0 ||
+      reply_owner != sender) {
+    if (reply_send != kInvalidHandle) (void)Call(kClose, reply_send);
+    return false;
+  }
+
+  ooos::module::VfsObjectReply reply{};
+  const ooos::module::VfsObjectDispatchStatus dispatch =
+      ooos::module::DispatchVfsObjectRequest(
+          input, input_length, sender, reply_owner,
+          UnimplementedObjectOperation, nullptr, &reply);
+  const bool encoded =
+      dispatch == ooos::module::VfsObjectDispatchStatus::kOk &&
+      ooos::module::EncodeVfsObjectReply(reply, output, output_capacity,
+                                         output_length) ==
+          ooos::module::VfsObjectProtocolStatus::kOk;
+  if (encoded)
+    (void)Call(kSend, reply_send, reinterpret_cast<uint64_t>(output),
+               *output_length);
+  (void)Call(kClose, reply_send);
+  return encoded;
+}
+
 bool FilesystemCall(ooos::ServiceId service_endpoint,
                     const ooos::module::FilesystemRequest& request,
                     ooos::module::FilesystemReply* reply) {
@@ -506,18 +552,12 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     Fail();
   }
 
-  constexpr uint32_t kRequestCapacity =
-      ooos::kMaximumFolderMessageSize >
-              ooos::module::kVfsFileMaximumMessageBytes
-          ? ooos::kMaximumFolderMessageSize
-          : ooos::module::kVfsFileMaximumMessageBytes;
-  uint8_t request[kRequestCapacity]{};
-  uint8_t reply[ooos::kMaximumFolderMessageSize]{};
   for (;;) {
     uint32_t length = 0;
     uint64_t sender = 0;
     if (Call(kReceiveWithSender, receive_handle,
-             reinterpret_cast<uint64_t>(request), sizeof(request),
+             reinterpret_cast<uint64_t>(g_request_buffer),
+             sizeof(g_request_buffer),
              reinterpret_cast<uint64_t>(&length),
              reinterpret_cast<uint64_t>(&sender)) != 0) {
       Fail();
@@ -525,11 +565,17 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     // Malformed requests and inaccessible reply endpoints are client errors.
     // Drop them and keep the long-lived VFS service available.
     if (length != 0 &&
-        request[0] == ooos::module::kVfsFileProtocolVersion) {
-      (void)HandleFileRequest(request, length, reply, sizeof(reply), &length,
-                              sender);
+        g_request_buffer[0] == ooos::module::kVfsObjectProtocolVersion) {
+      (void)HandleObjectRequest(g_request_buffer, length, g_reply_buffer,
+                                sizeof(g_reply_buffer), &length, sender);
+    } else if (length != 0 &&
+               g_request_buffer[0] ==
+                   ooos::module::kVfsFileProtocolVersion) {
+      (void)HandleFileRequest(g_request_buffer, length, g_reply_buffer,
+                              sizeof(g_reply_buffer), &length, sender);
     } else {
-      (void)HandleRequest(request, length, reply, sizeof(reply), &length, sender);
+      (void)HandleRequest(g_request_buffer, length, g_reply_buffer,
+                          sizeof(g_reply_buffer), &length, sender);
     }
   }
 }

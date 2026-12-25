@@ -19,6 +19,8 @@ SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 
 SHARED_OBJECTS += $(BUILD)/filesystem_protocol.o
 SHARED_OBJECTS += $(BUILD)/vfs_file_protocol.o
+SHARED_OBJECTS += $(BUILD)/vfs_object_protocol.o
+SHARED_OBJECTS += $(BUILD)/vfs_object_dispatcher.o
 SHARED_OBJECTS += $(BUILD)/block_protocol.o
 
 SHARED_OBJECTS += $(BUILD)/elf_loader.o $(BUILD)/module_memory_target.o
@@ -71,6 +73,18 @@ $(BUILD)/vfs_file_protocol.o: $(ROOT)/module/protocols/vfs_file_protocol.cpp \
 	$(ROOT)/module/include/ooos/vfs_file_protocol.h \
 	$(ROOT)/module/include/ooos/filesystem_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vfs_object_protocol.o: \
+	$(ROOT)/module/protocols/vfs_object_protocol.cpp \
+	$(ROOT)/module/include/ooos/vfs_object_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vfs_object_dispatcher.o: \
+	$(ROOT)/module/services/vfs_object_dispatcher.cpp \
+	$(ROOT)/module/include/ooos/vfs_object_dispatcher.h \
+	$(ROOT)/module/include/ooos/vfs_object_protocol.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/block_protocol.o: $(ROOT)/module/protocols/block_protocol.cpp \

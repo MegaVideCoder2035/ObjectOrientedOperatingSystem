@@ -1,7 +1,9 @@
 # OOFS: Object Oriented File System (v1 design proposal)
 
-**Status:** proposed; no OOFS formatter, driver, client object protocol, or
-transaction implementation exists. The design direction is approved: one
+**Status:** proposed; no OOFS formatter, driver, object operation payload, or
+transaction implementation exists. The v4 envelope codec and mockable
+dispatcher boundary are implemented, but the VFS currently answers
+`kUnsupported` for every v4 operation. The design direction is approved: one
 ring-3 VFS process receives every application filesystem request, and one
 ring-3 OOFS driver process serves all OOFS volumes. OOFS records are passive
 dictionary data. A directory does not create a process, thread, endpoint,
@@ -111,8 +113,27 @@ u8, reply endpoint ID u32, payload length u16, then bounded payload. Replies
 are version u8, request ID u32, status u8, payload length u16, then payload.
 All integers are little-endian. Reject mismatched lengths, unknown operations,
 and invalid field combinations. Existing codecs retain their current limits.
-Operation payloads and status assignments must be specified alongside each
-increment; semantic operation names in this proposal are not yet wire ABI.
+The envelope operation tags and common status values are specified below;
+operation payload layouts and operation-specific field rules are not yet wire
+ABI.
+
+The envelope codec assigns operation byte values in the order shown below.
+These tags are recognized by the codec, but their payloads are not yet
+implemented:
+
+| Value | Operation |
+|---:|---|
+| 1–8 | Lookup, List, CreateDirectory, CreateFile, Open, Describe, Get, ReadRange |
+| 9–14 | Set, Patch, WriteRange, Resize, Move, Remove |
+| 15–19 | Begin, Commit, Abort, QuerySave, Sync |
+| 20–21 | Mount, Unmount |
+
+The initial envelope status byte assignments are: 0 `kOk`, 1
+`kInvalidRequest`, 2 `kNotFound`, 3 `kAlreadyExists`, 4 `kPermissionDenied`,
+5 `kNoSpace`, 6 `kStaleToken`, 7 `kConflict`, 8 `kInvalidMount`, 9
+`kTransactionTooLarge`, 10 `kOutcomeUnknown`, 11 `kUnsupported`, and 12
+`kIoError`. Operation-level use of these values is still part of each
+operation's payload/API specification.
 
 VFS uses `ReceiveWithSender` and `OpenSendHandleWithOwner`, binds sessions and
 staged work to verified sender identity, and never trusts a payload PID. It
@@ -299,9 +320,12 @@ the journal.
 
 ## Implementation sequence and review checks
 
-1. VFS front end: retain folder/file codecs; add shared object dispatcher and
-   mock storage interface. Test two senders reusing request IDs, reply-owner
-   mismatch, stale tokens, root traversal, and nested mounts.
+1. [partial] VFS front end: retain folder/file codecs; add the v4 envelope,
+   shared object dispatcher, and mockable backend callback. Unit coverage
+   checks two senders reusing request IDs, reply-owner mismatch, malformed
+   frames, stale-token status propagation, and existing root/mount routing.
+   Next, specify operation payloads and replace the unsupported VFS handler
+   with namespace and storage operations.
 2. Namespace: add lazy native entries, pending mutations, revision
    invalidation, and mount epochs. Check stable IDs on rename and bounded cache
    behavior while preserving EROFS boot/read smoke.
