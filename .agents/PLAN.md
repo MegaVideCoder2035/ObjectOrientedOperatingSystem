@@ -1191,3 +1191,10 @@ startup handle list. Host tests check that a device handle is delivered in
 order and resolves only as a device capability. No driver currently receives
 one because `virtio-blk` is not implemented; device operations and DMA buffer
 mapping remain the next increment.
+
+## Bug review checkpoint: startup handoff bounds
+
+Reviewed scoped DMA context setup and typed device-handle handoff. Finding 30
+is an unchecked 64-bit addition when sizing the initial-handle startup block;
+fix that before adding DMA syscalls so the new driver handoff inherits a
+bounded process-launch path.

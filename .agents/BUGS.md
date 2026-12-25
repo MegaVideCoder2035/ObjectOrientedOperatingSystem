@@ -379,3 +379,17 @@ full are still open boundaries.
   startup order. No new defects were found. QEMU confirms `00:03.0` is the
   IOMMU-aware virtio-blk device and the kernel has not installed a context or
   enabled its bus-master command bit.
+
+## Scoped DMA context and device-handle handoff review (2026-12-25)
+
+- Reviewed DMAR scope bounds and exact direct-BDF matching, context-table
+  indexing and present-bit publication, invalidation order, and separation of
+  endpoint and device handles. No DMA mapping escaped the selected device
+  domain in the reviewed path; QEMU still leaves bus mastering disabled.
+- Finding 30: `ProcessLauncher::Launch` adds the variable initial-handle list
+  size to `startup_info_address` without checking 64-bit overflow. A wrapped
+  address could direct the kernel memory writer into an unrelated low user
+  mapping. The next fix will reject an overflowing startup block before the
+  first write.
+- Device capability operations and buffer teardown are not implemented yet;
+  no ring-3 process currently receives this capability.
