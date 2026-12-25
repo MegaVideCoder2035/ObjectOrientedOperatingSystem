@@ -8,8 +8,8 @@ the work required to make it a real, isolated operating system.
 Each milestone has a concrete implementation path, an explicit boundary for
 what is not yet complete, and a reviewable completion condition.
 
-Current priority: finish kernel-mediated VT-d device operations and approved
-DMA buffers, then reach the first QEMU `virtio-blk` driver.
+Current priority: finish the ring-3 QEMU `virtio-blk` driver by adding real
+descriptor submission and block I/O to the now-launched geometry service.
 Generic serialization, wire helpers, object policy, and reusable EROFS image
 parsing live in `core/`; reusable ELF64 parsing is still a core extraction
 goal. The kernel passes selected ring-3 processes a private endpoint
@@ -25,11 +25,11 @@ bugs before adding dependent features.
 | Memory | Physical allocator/mapping with page ownership metadata, safe freeing, address-space teardown; shared core allocator with bitset chunks and small-portion ledger wired to a fixed kernel arena | `kernel/memory.cpp`, `kernel/kernel.cpp`, `core/allocator.cpp`, `kernel/kernel_allocator.cpp` | Multiboot memory-map parsing, dynamic arena backing, fault teardown, broader mapping tests; long-term EFER.NXE and per-page execute permissions |
 | Processes | Ring-3 discovery, VFS namespace, and ABI smoke modules launch from embedded EROFS in separate address spaces; exited processes are destroyed; ring-0 creation is kernel-only; legacy folder/file services remain transitional kernel processes | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `module/services/`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Complete service lifecycle/supervision; process/thread creation by processes and user identity authorization |
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
-| Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-16; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, and scoped device DMA/PCI/MMIO operations; host tests and QEMU smoke checks | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
+| Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-17; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, and scoped device DMA/PCI/MMIO operations; host tests and QEMU smoke checks | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
 | Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `core/serialization.cpp`, `core/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
 | Services/VFS | Ring-3 VFS owns the global folder tree and mount table, calls selected filesystem processes for mount/enumeration, and provides path-based chunked reads through EROFS; create/write/flush client routing and transitional kernel folder/file retirement remain | `module/services/vfs.cpp`, `module/services/erofs.cpp`, `module/services/vfs_namespace.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_protocol.cpp`, `module/protocols/vfs_file_protocol.cpp`, `kernel/folder_service.cpp`, `kernel/file_service.cpp`, `docs/protocols/filesystem_service.md`, `docs/protocols/vfs_file_service.md`, `tests/unit/protocol/` | Add VFS create/write/flush paths and retire transitional kernel file paths |
-| Storage | EROFS parser is in core and mounted/read through ring-3 VFS; a ring-3 RAM block service exercises protocol v1; QEMU `00:03.0` has a scoped VT-d context; DMA, config reads, validated-region MMIO, and queue DMA validation work; QEMU configures an empty split queue from approved pages, enables/disables bus mastering, and releases the pages; no block request driver exists | `core/erofs_image.cpp`, `module/services/erofs.cpp`, `module/services/ram_block.cpp`, `module/examples/abi_smoke.cpp`, `kernel/pci.cpp`, `kernel/iommu.cpp`, `kernel/virtio_queue.cpp`, `kernel/kernel.cpp`, `docs/protocols/device_capability.md` | Add ring-3 virtio-blk descriptor submission, completion handling, and block-protocol requests |
-| Drivers/windowing | No hardware driver modules; ring-3 ABI, discovery, native messages, and service endpoints are available; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add block-device service protocol and QEMU `virtio-blk`; display/input are later Milestone 8 work |
+| Storage | EROFS parser is in core and mounted/read through ring-3 VFS; ring-3 RAM block service exercises protocol v1; ring-3 `virtio-blk` service owns QEMU `00:03.0`, configures an approved split queue, gates bus mastering, publishes geometry, and answers geometry requests; block data requests are not implemented | `core/erofs_image.cpp`, `module/services/erofs.cpp`, `module/services/ram_block.cpp`, `module/services/virtio_blk.cpp`, `module/examples/abi_smoke.cpp`, `kernel/pci.cpp`, `kernel/iommu.cpp`, `kernel/virtio_queue.cpp`, `kernel/kernel.cpp`, `docs/protocols/device_capability.md` | Add descriptor submission, used-ring completion, and block read/write/flush handling |
+| Drivers/windowing | First ring-3 hardware service is launched and discovered; it currently handles geometry only; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/virtio_blk.cpp`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Complete virtio-blk I/O; display/input are later Milestone 8 work |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 
 Comprehensive test coverage, led by integration tests of real kernel behavior,
@@ -60,6 +60,17 @@ boundaries.
    behavior; keep tests deterministic and document prerequisites.
 5. Treat comprehensive coverage as a long-term completion goal, not a gate that
    delays the initial kernel skeleton.
+
+## Deferred shared core algorithms
+
+Keep reusable, freestanding checksum/hash and pseudo-random utilities visible
+as a future `core/` task. Candidate algorithms include a small polynomial hash
+for non-cryptographic checks and SHA-256 where a cryptographic digest is
+needed, plus a Mersenne Twister generator for deterministic pseudo-random
+sequences. Before implementation, identify consumers and specify the security
+properties and seed source; a deterministic PRNG is not an entropy source.
+Whether the EROFS image format should carry a checksum or digest remains
+undecided.
 
 ## Milestone 0: Establish testable project boundaries (incremental)
 
@@ -423,10 +434,11 @@ other mounted filesystems. Application and library sources belong in
 4. [partial] Add QEMU Intel VT-d per-device capability and ring-3 driver. DMAR
    discovery, deny-all translation, scoped `00:03.0` context, driver DMA
    allocation, config reads, bounded MMIO, and queue-enable DMA checks are
-   implemented. QEMU smoke configures an empty queue and verifies the
-   bus-master transition. Still needed: a ring-3 device service, descriptor
-   submission/completion, and block protocol integration. Keep virtqueue
-   policy in a ring-3 `virtio-blk` module.
+   implemented. `module/services/virtio_blk.cpp` receives the device capability,
+   configures an approved split queue, enables bus mastering, reads capacity,
+   and publishes block-protocol geometry. The ABI smoke discovers the service
+   and checks its geometry. Still needed: descriptor submission/completion and
+   block read/write/flush handling. Keep virtqueue policy in the ring-3 module.
    Then add SATA support through ATA PIO or
    AHCI, NVMe over PCIe, and a floppy controller with geometry and media-change
    behavior. Define the exact handle operations and transport with the first
@@ -545,11 +557,12 @@ These are required before calling the corresponding subsystem complete:
 1. Finish QEMU Intel VT-d device operations and kernel-owned DMA buffer
    allocation, mapping, and teardown. Deliver capabilities only to
    kernel-launched ring-3 drivers.
-2. Implement ring-3 `virtio-blk` using the existing block protocol. Enable PCI
-   bus mastering only after the kernel validates the configured virtqueue
-   rings against that process's approved DMA pages. Keep queue policy in the
-   module.
-3. Integrate the driver with VFS/block clients, then continue Milestone 7.
+2. Complete ring-3 `virtio-blk` using the existing block protocol. The module
+   now owns the device and queue and serves geometry; add descriptor chains,
+   notify/completion handling, and bounded block requests. Enable PCI bus
+   mastering only after the kernel validates the configured rings against that
+   process's approved DMA pages.
+3. Integrate driver reads with VFS/block clients, then continue Milestone 7.
    SATA/AHCI, NVMe, and compatibility filesystems follow later.
 4. Run bug searches after every 3–5 implementation increments, record findings
    in `.agents/BUGS.md`, fix findings before dependent work, and keep code
@@ -595,10 +608,13 @@ Recent storage and driver progress:
   invalidation) are fixed. Bug search on the bounded MMIO path found no
   additional issue. Syscall 17 changes only the assigned function's bus-master
   bit. Enable requires queue-ready ownership; disable requires queue disable.
-  QEMU validates the denied path and configures an empty valid queue, enables
-  bus mastering, disables the queue and device, then frees all ring pages.
-  Exit cleanup disables bus mastering after queue disable, and active-queue
-  exit keeps DMA pages reserved. Next add actual block descriptors and notify.
+  QEMU validates the denied path and configures the driver's queue from
+  approved pages before enabling bus mastering. The ring-3 `virtio-blk` service
+  reads device capacity, registers `virtio-blk` with discovery, and answers a
+  geometry request through block protocol v1. It keeps the queue active for
+  later descriptor work; read/write/flush remain unsupported. Exit cleanup
+  disables bus mastering after queue disable, and active-queue exit keeps DMA
+  pages reserved. Next add block descriptors, notify, and completion handling.
 
 ## Active design constraints
 

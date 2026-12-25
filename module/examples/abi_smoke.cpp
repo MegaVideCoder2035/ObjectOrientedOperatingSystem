@@ -6,7 +6,6 @@
 #include "ooos/folder_protocol.h"
 #include "ooos/filesystem_protocol.h"
 #include "ooos/module_smoke_protocol.h"
-#include "ooos/native_syscall.h"
 #include "ooos/vfs_file_protocol.h"
 
 namespace {
@@ -15,28 +14,12 @@ constexpr uint64_t kSend = 2;
 constexpr uint64_t kReceive = 3;
 constexpr uint64_t kClose = 6;
 constexpr uint64_t kExit = 7;
+constexpr uint64_t kYield = 1;
 constexpr uint64_t kCreateEndpoint = 8;
 constexpr uint64_t kOpenSendHandle = 9;
-constexpr uint64_t kDeviceDmaAllocate =
-    static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceDmaAllocate);
-constexpr uint64_t kDeviceDmaFree =
-    static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceDmaFree);
-constexpr uint64_t kDevicePciConfigRead = static_cast<uint64_t>(
-    ooos::module::NativeSyscall::kDevicePciConfigRead);
-constexpr uint64_t kDevicePciSetBusMaster = static_cast<uint64_t>(
-    ooos::module::NativeSyscall::kDevicePciSetBusMaster);
-constexpr uint64_t kDeviceMmioRead =
-    static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceMmioRead);
-constexpr uint64_t kDeviceMmioWrite =
-    static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceMmioWrite);
 constexpr uint8_t kDiscoveryVersion = 1;
 constexpr uint8_t kDiscoveryRegister = 2;
 constexpr uint32_t kDiscoveryRequestId = 0x534d4f4bu;
-constexpr uint64_t kDmaSmokeAddress = 0x803FFF9000ULL;
-constexpr uint64_t kQueueDescriptorAddress = 0x803FFF6000ULL;
-constexpr uint64_t kQueueAvailableAddress = 0x803FFF7000ULL;
-constexpr uint64_t kQueueUsedAddress = 0x803FFF8000ULL;
-constexpr uint64_t kDmaSmokePattern = 0x4F4F4F53444D4131ULL;
 
 uint8_t g_block_request_wire[ooos::module::kBlockMaximumMessageBytes]{};
 uint8_t g_block_reply_wire[ooos::module::kBlockMaximumMessageBytes]{};
@@ -54,32 +37,6 @@ uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
                      "r"(r8)
                    : "memory");
   return number;
-}
-
-bool MmioRead(uint32_t device_handle, uint32_t offset, uint32_t width,
-              uint32_t* value) {
-  return Call(kDeviceMmioRead, device_handle, 1, offset, width,
-              reinterpret_cast<uint64_t>(value)) == 0;
-}
-
-bool MmioWrite(uint32_t device_handle, uint32_t offset, uint32_t width,
-               uint32_t value) {
-  return Call(kDeviceMmioWrite, device_handle, 1, offset, width, value) == 0;
-}
-
-bool AllocateDma(uint32_t device_handle, uint64_t user_address,
-                 uint64_t* iova) {
-  return Call(kDeviceDmaAllocate, device_handle, user_address,
-              reinterpret_cast<uint64_t>(iova)) == 0;
-}
-
-bool FreeDma(uint32_t device_handle, uint64_t user_address) {
-  return Call(kDeviceDmaFree, device_handle, user_address) == 0;
-}
-
-void ClearDmaPage(uint64_t user_address) {
-  volatile uint64_t* words = reinterpret_cast<volatile uint64_t*>(user_address);
-  for (uint32_t index = 0; index < 512; ++index) words[index] = 0;
 }
 
 void Write32(uint8_t* bytes, uint32_t value) {
@@ -131,132 +88,6 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   const uint32_t boot_image_handle = Read32(startup_info + 12);
   const uint32_t discovery_endpoint = Read32(startup_info + 8);
   if (discovery_endpoint == 0) Fail();
-
-  if (startup_handle_count >= 2) {
-    const uint32_t device_handle = Read32(startup_info + 16);
-    uint32_t pci_identity = 0;
-    if (Call(kDevicePciConfigRead, device_handle, 0, 4,
-             reinterpret_cast<uint64_t>(&pci_identity)) != 0 ||
-        (pci_identity & 0xFFFFu) != 0x1AF4u ||
-        ((pci_identity >> 16) != 0x1001u &&
-         (pci_identity >> 16) != 0x1042u)) {
-      Fail();
-    }
-    uint32_t feature_selector = 0;
-    if (Call(kDeviceMmioRead, device_handle, 1, 0, 4,
-             reinterpret_cast<uint64_t>(&feature_selector)) != 0 ||
-        Call(kDeviceMmioWrite, device_handle, 1, 0, 4,
-             feature_selector) != 0 ||
-        Call(kDeviceMmioWrite, device_handle, 1, 20, 1, 0) != 0) {
-      Fail();
-    }
-    uint32_t queue_count = 0;
-    uint32_t queue_size = 0;
-    if (Call(kDeviceMmioRead, device_handle, 1, 18, 2,
-             reinterpret_cast<uint64_t>(&queue_count)) != 0 ||
-        Call(kDeviceMmioRead, device_handle, 1, 24, 2,
-             reinterpret_cast<uint64_t>(&queue_size)) != 0 ||
-        queue_count == 0 || queue_size == 0 || queue_size > 256 ||
-        (queue_size & (queue_size - 1)) != 0 ||
-        Call(kDeviceMmioWrite, device_handle, 1, 22, 2, 0) != 0) {
-      Fail();
-    }
-    // Distinct ring bases are not backed by this process's approved DMA pages.
-    // The kernel must reject queue_enable before the value reaches hardware.
-    const uint32_t unowned_ring_bases[] = {0x400000, 0, 0x401000, 0,
-                                           0x402000, 0};
-    for (uint32_t index = 0; index < 6; ++index) {
-      if (Call(kDeviceMmioWrite, device_handle, 1, 32 + index * 4, 4,
-               unowned_ring_bases[index]) != 0) {
-        Fail();
-      }
-    }
-    if (Call(kDeviceMmioWrite, device_handle, 1, 28, 2, 1) == 0) Fail();
-    if (Call(kDevicePciSetBusMaster, device_handle, 1) == 0) Fail();
-    uint32_t pci_command = 0;
-    if (Call(kDevicePciConfigRead, device_handle, 4, 2,
-             reinterpret_cast<uint64_t>(&pci_command)) != 0 ||
-        (pci_command & 4u) != 0) {
-      Fail();
-    }
-    if (queue_size < 8 || MmioWrite(device_handle, 20, 1, 1) == false ||
-        !MmioWrite(device_handle, 20, 1, 3) ||
-        !MmioWrite(device_handle, 0, 4, 1)) {
-      Fail();
-    }
-    uint32_t high_device_features = 0;
-    if (!MmioRead(device_handle, 4, 4, &high_device_features) ||
-        (high_device_features & 3u) != 3u ||
-        !MmioWrite(device_handle, 8, 4, 0) ||
-        !MmioWrite(device_handle, 12, 4, 0) ||
-        !MmioWrite(device_handle, 8, 4, 1) ||
-        !MmioWrite(device_handle, 12, 4, 3) ||
-        !MmioWrite(device_handle, 20, 1, 11)) {
-      Fail();
-    }
-    uint32_t device_status = 0;
-    if (!MmioRead(device_handle, 20, 1, &device_status) ||
-        (device_status & 8u) == 0) {
-      Fail();
-    }
-
-    uint64_t descriptor_iova = 0;
-    uint64_t available_iova = 0;
-    uint64_t used_iova = 0;
-    if (!AllocateDma(device_handle, kQueueDescriptorAddress,
-                     &descriptor_iova) ||
-        !AllocateDma(device_handle, kQueueAvailableAddress, &available_iova) ||
-        !AllocateDma(device_handle, kQueueUsedAddress, &used_iova)) {
-      Fail();
-    }
-    ClearDmaPage(kQueueDescriptorAddress);
-    ClearDmaPage(kQueueAvailableAddress);
-    ClearDmaPage(kQueueUsedAddress);
-    if (!MmioWrite(device_handle, 22, 2, 0) ||
-        !MmioWrite(device_handle, 24, 2, 8) ||
-        !MmioWrite(device_handle, 32, 4,
-                   static_cast<uint32_t>(descriptor_iova)) ||
-        !MmioWrite(device_handle, 36, 4,
-                   static_cast<uint32_t>(descriptor_iova >> 32)) ||
-        !MmioWrite(device_handle, 40, 4,
-                   static_cast<uint32_t>(available_iova)) ||
-        !MmioWrite(device_handle, 44, 4,
-                   static_cast<uint32_t>(available_iova >> 32)) ||
-        !MmioWrite(device_handle, 48, 4,
-                   static_cast<uint32_t>(used_iova)) ||
-        !MmioWrite(device_handle, 52, 4,
-                   static_cast<uint32_t>(used_iova >> 32)) ||
-        !MmioWrite(device_handle, 28, 2, 1) ||
-        !MmioWrite(device_handle, 20, 1, 15) ||
-        Call(kDevicePciSetBusMaster, device_handle, 1) != 0) {
-      Fail();
-    }
-    if (Call(kDevicePciConfigRead, device_handle, 4, 2,
-             reinterpret_cast<uint64_t>(&pci_command)) != 0 ||
-        (pci_command & 4u) == 0 || !MmioWrite(device_handle, 28, 2, 0) ||
-        Call(kDevicePciSetBusMaster, device_handle, 0) != 0 ||
-        Call(kDevicePciConfigRead, device_handle, 4, 2,
-             reinterpret_cast<uint64_t>(&pci_command)) != 0 ||
-        (pci_command & 4u) != 0 || !MmioWrite(device_handle, 20, 1, 0) ||
-        !FreeDma(device_handle, kQueueDescriptorAddress) ||
-        !FreeDma(device_handle, kQueueAvailableAddress) ||
-        !FreeDma(device_handle, kQueueUsedAddress)) {
-      Fail();
-    }
-    uint64_t dma_iova = 0;
-    if (Call(kDeviceDmaAllocate, device_handle, kDmaSmokeAddress,
-             reinterpret_cast<uint64_t>(&dma_iova)) != 0 ||
-        dma_iova < 0x200000) {
-      Fail();
-    }
-    volatile uint64_t* dma_page =
-        reinterpret_cast<volatile uint64_t*>(kDmaSmokeAddress);
-    *dma_page = kDmaSmokePattern;
-    if (*dma_page != kDmaSmokePattern ||
-        Call(kDeviceDmaFree, device_handle, kDmaSmokeAddress) != 0) {
-      Fail();
-    }
-  }
 
   uint32_t discovery_send = 0;
   uint32_t service_receive = 0;
@@ -599,6 +430,69 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       Fail();
   }
   (void)Call(kClose, ram_block_send);
+
+  uint32_t virtio_block_endpoint = 0;
+  for (uint32_t attempt = 0;
+       attempt < 128 && virtio_block_endpoint == 0; ++attempt) {
+    ooos::DiscoveryRequestMessage lookup{};
+    lookup.version = ooos::kDiscoveryProtocolVersion;
+    lookup.request_id = 0x56424c10u + attempt;
+    lookup.request = ooos::DiscoveryRequest::kLookup;
+    lookup.reply_endpoint = reply_endpoint;
+    constexpr char kVirtioBlockName[] = "virtio-blk";
+    lookup.name_length = sizeof(kVirtioBlockName) - 1;
+    for (uint32_t index = 0; index < lookup.name_length; ++index)
+      lookup.name[index] = kVirtioBlockName[index];
+    uint8_t lookup_wire[ooos::kMaximumDiscoveryMessageSize]{};
+    uint32_t lookup_length = 0;
+    if (ooos::EncodeDiscoveryRequest(lookup, lookup_wire, sizeof(lookup_wire),
+                                     &lookup_length) !=
+            ooos::DiscoveryProtocolStatus::kOk ||
+        Call(kSend, discovery_send, reinterpret_cast<uint64_t>(lookup_wire),
+             lookup_length) != 0) {
+      Fail();
+    }
+    uint8_t lookup_reply_wire[10]{};
+    uint32_t lookup_reply_length = 0;
+    if (Call(kReceive, reply_receive,
+             reinterpret_cast<uint64_t>(lookup_reply_wire),
+             sizeof(lookup_reply_wire),
+             reinterpret_cast<uint64_t>(&lookup_reply_length)) != 0) {
+      Fail();
+    }
+    ooos::DiscoveryReplyMessage decoded{};
+    if (ooos::DecodeDiscoveryReply(lookup_reply_wire, lookup_reply_length,
+                                   &decoded) !=
+            ooos::DiscoveryProtocolStatus::kOk ||
+        decoded.request_id != lookup.request_id) {
+      Fail();
+    }
+    if (decoded.status == ooos::ServiceStatus::kOk)
+      virtio_block_endpoint = decoded.endpoint;
+    else if (decoded.status == ooos::ServiceStatus::kNotFound) {
+      if (Call(kYield) != 0) Fail();
+    } else {
+      Fail();
+    }
+  }
+  uint32_t virtio_block_send = 0;
+  if (virtio_block_endpoint == 0 ||
+      Call(kOpenSendHandle, virtio_block_endpoint,
+           reinterpret_cast<uint64_t>(&virtio_block_send)) != 0) {
+    Fail();
+  }
+  g_block_request = ooos::module::BlockRequest{};
+  g_block_request.version = ooos::module::kBlockProtocolVersion;
+  g_block_request.request_id = 0x56424c20u;
+  g_block_request.operation = ooos::module::BlockOperation::kGeometry;
+  g_block_request.reply_endpoint = reply_endpoint;
+  if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
+                 &g_block_reply) ||
+      g_block_reply.status != ooos::module::BlockStatus::kOk ||
+      g_block_reply.block_size != 512 || g_block_reply.total_blocks != 128) {
+    Fail();
+  }
+  (void)Call(kClose, virtio_block_send);
 
   // Bad client input must not take down the long-lived VFS process.
   uint8_t malformed_folder_request[ooos::kFolderRequestHeaderBytes]{};

@@ -182,3 +182,8 @@ This file tracks concrete readability and maintenance work. It complements
   space destruction when device teardown is deferred. The physical page stays
   allocator-owned until its IOMMU mapping is removed; failed CPU unmaps retain
   the whole address space.
+- 2026-12-25: moved virtio queue ownership out of the general ABI smoke process
+  into `module/services/virtio_blk.cpp`. The module receives the device handle,
+  validates queue ownership through the kernel, reads capacity, and publishes
+  geometry over the existing block protocol. The QEMU smoke checks discovery
+  and geometry; descriptor I/O remains the next step.

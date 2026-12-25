@@ -15,7 +15,7 @@ LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/module/module.ld
 .PHONY: all clean
 
 all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
-	$(BUILD)/erofs.elf $(BUILD)/ram_block.elf \
+	$(BUILD)/erofs.elf $(BUILD)/ram_block.elf $(BUILD)/virtio_blk.elf \
 	$(BUILD)/filesystem_protocol.o $(BUILD)/vfs_file_protocol.o \
 	$(BUILD)/block_protocol.o
 
@@ -140,6 +140,20 @@ $(BUILD)/ram_block.elf: $(BUILD)/ram_block.o $(BUILD)/block_protocol.o \
 	$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/ram_block.o $(BUILD)/block_protocol.o \
+		$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o -o $@
+	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
+
+$(BUILD)/virtio_blk.o: $(ROOT)/module/Makefile \
+	$(ROOT)/module/services/virtio_blk.cpp \
+	$(ROOT)/module/include/ooos/block_protocol.h \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $(ROOT)/module/services/virtio_blk.cpp -o $@
+
+$(BUILD)/virtio_blk.elf: $(BUILD)/virtio_blk.o $(BUILD)/block_protocol.o \
+	$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o \
+	$(ROOT)/module/module.ld
+	$(LD) $(LDFLAGS) $(BUILD)/virtio_blk.o $(BUILD)/block_protocol.o \
 		$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 

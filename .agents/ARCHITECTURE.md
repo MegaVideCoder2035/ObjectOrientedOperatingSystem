@@ -51,20 +51,23 @@ device capability may be granted.
 The process handle table can carry opaque kernel-assigned device capabilities
 alongside endpoint handles. The launcher writes both kinds into the existing
 ordered startup handle list; endpoint operations reject a device handle. The
-The ABI smoke process receives the QEMU capability and exercises one
-kernel-owned DMA page through syscalls 12 and 13. The kernel maps the page into
-the process and its device domain, then unmaps and releases it. Bus mastering
-stays disabled. Syscall 14 reads aligned values only from the assigned
-function's PCI configuration space; syscalls 15 and 16 read and write aligned
-1, 2, or 4-byte values in the validated virtio capability regions. The ABI
-smoke checks the PCI identifiers and reads/writes the common feature selector.
-The kernel keeps PCI bus mastering disabled until the ring-3 driver has
-configured a virtqueue and the kernel has verified that its descriptor,
-available, and used rings lie in DMA pages allocated to that process and
-device capability. Syscall 17 changes only the PCI bus-master command bit, and
-enable is gated on that validation. Disable is permitted after the driver has
-disabled its queue; DMA page release is rejected while bus mastering remains
-enabled. The kernel intercepts writes to the
+The kernel passes the QEMU capability to the dedicated ring-3
+`module/services/virtio_blk.cpp` process. The driver allocates three
+kernel-owned DMA pages for its split queue, selects required virtio features,
+configures an eight-entry queue, reads device capacity, and registers a
+`virtio-blk` endpoint through discovery. Its initial block-protocol handler
+answers geometry requests; read, write, and flush are not implemented yet.
+The ABI smoke discovers the service and checks the reported geometry. Syscall
+14 reads aligned values only from the assigned function's PCI configuration
+space; syscalls 15 and 16 read and write aligned 1, 2, or 4-byte values in the
+validated virtio capability regions. The kernel keeps PCI bus mastering
+disabled until the ring-3 driver has configured a virtqueue and the kernel has
+verified that its descriptor, available, and used rings lie in DMA pages
+allocated to that process and device capability. Syscall 17 changes only the
+PCI bus-master command bit, and enable is gated on that validation. Disable is
+permitted after the driver has disabled its queue; DMA page release is
+rejected while bus mastering remains enabled. The kernel intercepts writes to
+the
 virtio common-config `queue_enable` field, checks queue index and size,
 alignment, non-overlap, and all three split-ring ranges, then permits the write
 only when the ranges are backed by active approved DMA mappings.

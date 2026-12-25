@@ -210,17 +210,23 @@ $(ROOT)/build/module/ram_block.elf: $(ROOT)/module/Makefile \
 	$(ROOT)/module/protocols/block_protocol.cpp
 	$(MAKE) -C $(ROOT)/module all
 
+$(ROOT)/build/module/virtio_blk.elf: $(ROOT)/module/Makefile \
+	$(ROOT)/module/module.ld $(ROOT)/module/services/virtio_blk.cpp \
+	$(ROOT)/module/protocols/block_protocol.cpp
+	$(MAKE) -C $(ROOT)/module all
+
 $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 	$(ROOT)/build/module/abi_smoke.elf $(ROOT)/build/module/discovery.elf \
 	$(ROOT)/build/module/vfs.elf $(ROOT)/build/module/erofs.elf \
-	$(ROOT)/build/module/ram_block.elf
+	$(ROOT)/build/module/ram_block.elf $(ROOT)/build/module/virtio_blk.elf
 	$(BUILD)/mkerois --output $@ --file \
 		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
 		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf --file \
 		boot/discovery.elf=$(ROOT)/build/module/discovery.elf --file \
 		boot/vfs.elf=$(ROOT)/build/module/vfs.elf --file \
 		boot/erofs.elf=$(ROOT)/build/module/erofs.elf --file \
-		boot/ram_block.elf=$(ROOT)/build/module/ram_block.elf
+		boot/ram_block.elf=$(ROOT)/build/module/ram_block.elf --file \
+		boot/virtio_blk.elf=$(ROOT)/build/module/virtio_blk.elf
 
 $(BUILD)/boot_erofs_image.o: $(BUILD)/boot.erofs | $(BUILD)
 	@printf '.section .rodata\n.balign 64\n.global kBootErofsImageStart\nkBootErofsImageStart:\n.incbin "%s"\n.global kBootErofsImageEnd\nkBootErofsImageEnd:\n' \
@@ -356,7 +362,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE)
 	grep -F "OOOS: bus mastering denied before queue validation" "$$serial_log"; \
 	grep -F "OOOS: virtio queue DMA ranges validated" "$$serial_log"; \
 	grep -F "OOOS: virtio bus mastering enabled after queue validation" "$$serial_log"; \
-	grep -F "OOOS: virtio bus mastering disabled" "$$serial_log"; \
+	grep -F "OOOS: ring-3 virtio-blk service launched" "$$serial_log"; \
 	grep -F "OOOS: virtio block DMA context installed" "$$serial_log"; \
 	grep -F "0x0000000000100000" "$$serial_log"; \
 	grep -F "OOOS: ring-3 PCI config read passed" "$$serial_log"; \

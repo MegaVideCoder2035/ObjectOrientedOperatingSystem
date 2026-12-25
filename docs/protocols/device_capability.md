@@ -34,19 +34,22 @@ the capability's common, notify, ISR, or device regions. The kernel accepts
 only validated region types, checks the offset plus width against the parsed
 capability length and probed BAR, and rejects misaligned accesses. Reads write
 a u32 result to a validated writable user address. Device register pages are
-mapped with write-through and cache-disable flags. The ring-3 ABI smoke first
-confirms that invalid queue setup is rejected. The kernel verifies that each
-descriptor, available, and used ring fits within the driver's approved DMA
-allocations when it intercepts a write of 1 to the virtio
-common-config `queue_enable` field. It validates a nonzero power-of-two queue
-size up to 256 entries, queue index, required ring alignment, overflow, and
-the full byte range for the descriptor, available, and used rings. A range
+mapped with write-through and cache-disable flags. The ring-3 `virtio-blk`
+service first confirms that invalid queue setup is rejected. The kernel
+verifies that each descriptor, available, and used ring fits within the
+driver's approved DMA allocations when it intercepts a write of 1 to the
+virtio common-config `queue_enable` field. It validates a nonzero power-of-two
+queue size up to 256 entries, queue index, required ring alignment, overflow,
+and the full byte range for the descriptor, available, and used rings. A range
 must be covered by active DMA mappings owned by the calling process and device
 capability, and the three ranges must not overlap. Invalid queue-enable writes
 are not forwarded to the device. The smoke confirms that bus-master enable is
 denied before queue validation and that the PCI command bit remains clear. It
-then configures an empty queue from three approved pages, enables bus mastering,
-disables the queue and bus mastering, and frees the ring pages.
+then configures an eight-entry split queue from three approved pages and
+enables bus mastering. The driver reads capacity from the virtio device config,
+registers its block endpoint, and answers geometry requests. The queue remains
+active for the next increment, which will add descriptor submission and
+completion.
 
 Syscall 17 changes only bit 2 (bus master) in the assigned PCI function's
 command register. Enable requires a validated queue owned by the calling
@@ -70,17 +73,16 @@ ACPI DMAR table through the firmware RSDP/RSDT/XSDT chain, including bounded
 device scopes. Translation starts with empty root tables. Boot finds QEMU's
 virtio-blk function at 00:03.0, matches its direct endpoint scope, installs a
 per-device context, and maps one kernel-allocated page at IOVA 0x100000. The
-page is not exposed to a driver process and bus mastering remains disabled;
-this is a hardware setup check, not yet a usable driver capability.
-The first device module is PCI `virtio-blk`; it consumes the existing block
-protocol v1 and is launched as a ring-3 process. The QEMU test image includes an
-explicit block backend and VT-d. No PCI bus-mastering capability is issued
-until IOMMU translation and per-device isolation have passed boot checks.
+per-device context is the basis for a driver capability. At boot the kernel
+launches the ring-3 PCI `virtio-blk` module with its process-scoped handle only
+after IOMMU translation and per-device isolation pass. The QEMU test image
+includes an explicit block backend and VT-d.
 
 The syscall numbers and register layouts are defined in
 `native_message_abi.md`. Host tests cover table parsing, direct endpoint
 scopes, range checks, and syscall dispatch. QEMU confirms context setup,
 driver-visible approved DMA allocation/release, PCI config reads, bounded MMIO,
-and setup/teardown of an empty split queue with bus mastering gated by its DMA
-ranges. Queue notification and block request completion are not yet
+rejection of unowned queue rings, and an active split queue with bus mastering
+gated by its DMA ranges. The QEMU smoke discovers the service and checks block
+geometry. Queue notification and block request completion are not yet
 implemented.

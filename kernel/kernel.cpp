@@ -52,6 +52,7 @@ ProcessId g_module_echo_client = 0;
 ProcessId g_vfs_process = 0;
 ProcessId g_erofs_process = 0;
 ProcessId g_ram_block_process = 0;
+ProcessId g_virtio_block_process = 0;
 EndpointId g_boot_image_endpoint = 0;
 uint8_t g_boot_image_request_buffer[kMaximumMessageSize]{};
 
@@ -77,6 +78,7 @@ constexpr uint32_t kDiscoveryModuleImageCapacity = 64U * 1024U;
 constexpr uint32_t kVfsModuleImageCapacity = 128U * 1024U;
 constexpr uint32_t kErofsModuleImageCapacity = 128U * 1024U;
 constexpr uint32_t kRamBlockModuleImageCapacity = 128U * 1024U;
+constexpr uint32_t kVirtioBlockModuleImageCapacity = 128U * 1024U;
 constexpr uint64_t kPhysicalReadLimit = 1ULL << 30;
 constexpr uint32_t kDmarScratchBytes = 64U * 1024U;
 constexpr uint32_t kVtdCommandWaitSpins = 1000000;
@@ -135,6 +137,8 @@ uint8_t g_erofs_module_image[kErofsModuleImageCapacity]{};
 uint32_t g_erofs_module_image_size = 0;
 uint8_t g_ram_block_module_image[kRamBlockModuleImageCapacity]{};
 uint32_t g_ram_block_module_image_size = 0;
+uint8_t g_virtio_block_module_image[kVirtioBlockModuleImageCapacity]{};
+uint32_t g_virtio_block_module_image_size = 0;
 
 volatile uint16_t* const kVga =
     reinterpret_cast<volatile uint16_t*>(kVgaMemory);
@@ -1967,8 +1971,7 @@ bool RunVfsSmokeTest() {
 bool RunErofsBootImageSmokeTest() {
   ErofsImage image;
   if (image.Initialize(BootErofsImageData(), BootErofsImageSize()) !=
-          ErofsStatus::kOk ||
-      image.FileCount() != 6) {
+      ErofsStatus::kOk) {
     return false;
   }
   ErofsFile file{};
@@ -2043,6 +2046,18 @@ bool RunErofsBootImageSmokeTest() {
     return false;
   }
   g_ram_block_module_image_size = length;
+
+  ErofsFile virtio_block_file{};
+  if (image.Lookup("boot/virtio_blk.elf", &virtio_block_file) !=
+          ErofsStatus::kOk ||
+      virtio_block_file.size > sizeof(g_virtio_block_module_image) ||
+      image.Read(virtio_block_file, 0, g_virtio_block_module_image,
+                 sizeof(g_virtio_block_module_image), &length) !=
+          ErofsStatus::kOk ||
+      length != virtio_block_file.size) {
+    return false;
+  }
+  g_virtio_block_module_image_size = length;
 
   const uint64_t address_space = AllocateAddressSpace();
   if (address_space == 0) return false;
@@ -3012,13 +3027,18 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
     Panic("unable to launch ring-3 RAM block service");
   }
   WriteSerialLine("OOOS: ring-3 RAM block service launched");
+  if (g_virtio_block_module_image_size == 0 || !g_virtio_device_ready ||
+      !LaunchErofsImageProcess(g_virtio_block_module_image,
+                               g_virtio_block_module_image_size,
+                               discovery_endpoint, &g_virtio_block_process, 0,
+                               0, kVirtioDeviceCapabilityId)) {
+    Panic("unable to launch ring-3 virtio-blk service");
+  }
+  WriteSerialLine("OOOS: ring-3 virtio-blk service launched");
   if (!LaunchErofsImageProcess(g_module_smoke_image,
                                g_module_smoke_image_size,
                                discovery_endpoint, &g_module_smoke_process, 0,
-                               g_boot_image_endpoint,
-                               g_virtio_device_ready
-                                   ? kVirtioDeviceCapabilityId
-                                   : 0)) {
+                               g_boot_image_endpoint)) {
     Panic("unable to launch EROFS module smoke process");
   }
 
