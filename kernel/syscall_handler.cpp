@@ -17,11 +17,13 @@ constexpr uint32_t kR8Index = 7;
 void SyscallHandler::Initialize(ProcessTable* processes,
                                 NativeMessages* messages,
                                 const UserRangeCheck& range_check,
-                                const DeviceDmaOperations& device_dma) {
+                                const DeviceDmaOperations& device_dma,
+                                const DevicePciOperations& device_pci) {
   processes_ = processes;
   messages_ = messages;
   range_check_ = range_check;
   device_dma_ = device_dma;
+  device_pci_ = device_pci;
 }
 
 bool SyscallHandler::Mapped(ObjectId process, uint64_t address,
@@ -202,6 +204,42 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
       } else {
         status = device_dma_.free_page(device_dma_.context, caller,
                                        capability_id, user_address);
+      }
+      outcome.status = status;
+      return outcome;
+    }
+    case NativeSyscall::kDevicePciConfigRead: {
+      const Handle handle = static_cast<Handle>(registers[kRdiIndex]);
+      const uint64_t raw_offset = registers[kRsiIndex];
+      const uint64_t raw_width = registers[kRdxIndex];
+      const uint64_t out_value = registers[kR10Index];
+      HandleTable* table = messages_->Handles().Find(caller);
+      uint32_t capability_id = 0;
+      MessageStatus status =
+          table == nullptr ? MessageStatus::kInvalidHandle
+                           : table->ResolveDevice(handle, &capability_id);
+      if (status == MessageStatus::kOk &&
+          (raw_offset >= 256 ||
+           (raw_width != 1 && raw_width != 2 && raw_width != 4) ||
+           (raw_offset % raw_width) != 0 || raw_width > 256 - raw_offset)) {
+        status = MessageStatus::kInvalidMessage;
+      }
+      if (status == MessageStatus::kOk &&
+          !Writable(caller, out_value, sizeof(uint32_t))) {
+        status = MessageStatus::kPermissionDenied;
+      }
+      if (status == MessageStatus::kOk && device_pci_.read_config == nullptr) {
+        status = MessageStatus::kPermissionDenied;
+      }
+      if (status == MessageStatus::kOk) {
+        uint32_t value = 0;
+        status = device_pci_.read_config(device_pci_.context, capability_id,
+                                         static_cast<uint16_t>(raw_offset),
+                                         static_cast<uint8_t>(raw_width),
+                                         &value);
+        if (status == MessageStatus::kOk) {
+          *reinterpret_cast<uint32_t*>(out_value) = value;
+        }
       }
       outcome.status = status;
       return outcome;

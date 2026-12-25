@@ -25,6 +25,7 @@ enum class NativeSyscall : uint64_t {
   // Allocate/release one kernel-owned DMA page through a device capability.
   kDeviceDmaAllocate = 12,
   kDeviceDmaFree = 13,
+  kDevicePciConfigRead = 14,
 };
 
 }  // namespace ooos

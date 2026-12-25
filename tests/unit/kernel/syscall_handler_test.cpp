@@ -23,6 +23,7 @@ using ooos::SyscallHandler;
 using ooos::SyscallOutcome;
 using ooos::UserRangeCheck;
 using ooos::DeviceDmaOperations;
+using ooos::DevicePciOperations;
 using ooos::WakeList;
 
 struct TestAllocator {
@@ -83,6 +84,25 @@ struct TestDeviceDma {
   uint32_t frees;
 };
 
+struct TestDevicePci {
+  uint32_t capability_id;
+  uint16_t offset;
+  uint8_t width;
+  uint32_t calls;
+};
+
+MessageStatus ReadDeviceConfig(void* context, uint32_t capability_id,
+                               uint16_t offset, uint8_t width,
+                               uint32_t* out_value) {
+  TestDevicePci* pci = static_cast<TestDevicePci*>(context);
+  pci->capability_id = capability_id;
+  pci->offset = offset;
+  pci->width = width;
+  ++pci->calls;
+  *out_value = 0x10421AF4u;
+  return MessageStatus::kOk;
+}
+
 MessageStatus AllocateDmaPage(void* context, ObjectId process,
                               uint32_t capability_id, uint64_t user_address,
                               uint64_t* out_iova) {
@@ -132,6 +152,7 @@ struct Fixture {
   TestAllocator allocator;
   TestRange range;
   TestDeviceDma dma;
+  TestDevicePci pci;
   ProcessId owner;
   ProcessId sender;
 };
@@ -148,7 +169,8 @@ int Initialize(Fixture* fixture) {
   fixture->handler.Initialize(
       &fixture->processes, &fixture->messages,
       UserRangeCheck{&fixture->range, RangeMapped, RangeWritable},
-      DeviceDmaOperations{&fixture->dma, AllocateDmaPage, FreeDmaPage});
+      DeviceDmaOperations{&fixture->dma, AllocateDmaPage, FreeDmaPage},
+      DevicePciOperations{&fixture->pci, ReadDeviceConfig});
   if (fixture->processes.Create(fixture->processes.RootProcess(),
                                 Privilege::kUser, &fixture->owner) !=
       ProcessStatus::kOk) {
@@ -619,6 +641,54 @@ int DeviceDmaSyscallsRequireAssignedDeviceHandle() {
   return 0;
 }
 
+int DevicePciConfigReadIsBoundedAndTyped() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  auto* handles = fixture.messages.Handles().GetOrCreate(fixture.owner);
+  OOOS_CHECK(handles != nullptr);
+  Handle device_handle = 0;
+  OOOS_CHECK(handles->AddDevice(0x41, &device_handle) == MessageStatus::kOk);
+  Handle endpoint_handle = 0;
+  EndpointId endpoint = 0;
+  OOOS_CHECK(fixture.messages.CreateEndpoint(fixture.owner, true,
+                                             &endpoint_handle, &endpoint) ==
+             MessageStatus::kOk);
+
+  uint32_t value = 0;
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.owner, NativeSyscall::kDevicePciConfigRead,
+      device_handle, 0, 4, reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(value == 0x10421AF4u);
+  OOOS_CHECK(fixture.pci.calls == 1);
+  OOOS_CHECK(fixture.pci.capability_id == 0x41);
+  OOOS_CHECK(fixture.pci.offset == 0 && fixture.pci.width == 4);
+
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDevicePciConfigRead,
+                   endpoint_handle, 0, 4,
+                   reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidHandle);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDevicePciConfigRead,
+                   device_handle, 0x10000, 4,
+                   reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDevicePciConfigRead,
+                   device_handle, 2, 4,
+                   reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDevicePciConfigRead,
+                   device_handle, 254, 4,
+                   reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDevicePciConfigRead,
+                   device_handle, 0, 4, kBadAddress);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  OOOS_CHECK(fixture.pci.calls == 1);
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -632,6 +702,8 @@ int main() {
       {"syscall_handler.receive_with_sender", ReceiveWithSenderReportsIdentity},
       {"syscall_handler.device_dma_requires_assigned_handle",
        DeviceDmaSyscallsRequireAssignedDeviceHandle},
+      {"syscall_handler.device_pci_config_is_bounded",
+       DevicePciConfigReadIsBoundedAndTyped},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

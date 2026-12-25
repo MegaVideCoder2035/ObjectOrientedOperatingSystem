@@ -21,6 +21,7 @@ enum class NativeSyscall : uint64_t {
   kOpenSendHandleWithOwner = 11,
   kDeviceDmaAllocate = 12,
   kDeviceDmaFree = 13,
+  kDevicePciConfigRead = 14,
 };
 
 }  // namespace ooos::module

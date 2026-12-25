@@ -477,6 +477,36 @@ MessageStatus FreeVirtioDmaPage(void* context, ObjectId process_id,
   return MessageStatus::kInvalidHandle;
 }
 
+MessageStatus ReadVirtioPciConfig(void* context, uint32_t capability_id,
+                                  uint16_t offset, uint8_t width,
+                                  uint32_t* out_value) {
+  (void)context;
+  if (capability_id != kVirtioDeviceCapabilityId ||
+      !g_virtio_context_installed || out_value == nullptr) {
+    return MessageStatus::kPermissionDenied;
+  }
+  if ((width != 1 && width != 2 && width != 4) || offset >= 256 ||
+      width > 256 - offset || (offset % width) != 0) {
+    return MessageStatus::kInvalidMessage;
+  }
+  const uint8_t dword_offset = static_cast<uint8_t>(offset & ~3u);
+  uint32_t dword = 0;
+  if (!ReadPciConfig(nullptr, g_virtio_block_device.bus,
+                     g_virtio_block_device.device,
+                     g_virtio_block_device.function, dword_offset, &dword)) {
+    return MessageStatus::kInvalidMessage;
+  }
+  const uint32_t shift = static_cast<uint32_t>(offset & 3u) * 8;
+  const uint32_t mask = width == 4 ? 0xFFFFFFFFu
+                                   : (1u << (static_cast<uint32_t>(width) * 8)) -
+                                         1u;
+  *out_value = (dword >> shift) & mask;
+  if (offset == 0 && width == 4) {
+    WriteSerialLine("OOOS: ring-3 PCI config read passed");
+  }
+  return MessageStatus::kOk;
+}
+
 void ReleaseProcessDmaPages(ProcessId process_id) {
   for (DeviceDmaPage& allocation : g_device_dma_pages) {
     if (!allocation.occupied || allocation.process != process_id) continue;
@@ -3027,7 +3057,8 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
       &g_processes, &g_messages,
       UserRangeCheck{nullptr, KernelUserRangeMapped, KernelUserRangeWritable},
       DeviceDmaOperations{nullptr, AllocateVirtioDmaPage,
-                          FreeVirtioDmaPage});
+                          FreeVirtioDmaPage},
+      DevicePciOperations{nullptr, ReadVirtioPciConfig});
   for (uint32_t process_index = 0; process_index < 3; ++process_index) {
     ProcessInfo info{};
     if (!g_processes.Get(processes[process_index], &info))

@@ -55,7 +55,8 @@ The ABI smoke process receives the QEMU capability and exercises one
 kernel-owned DMA page through syscalls 12 and 13. The kernel maps the page into
 the process and its device domain, then unmaps and releases it. Bus mastering
 stays disabled; the virtio module and bounded PCI/MMIO callbacks remain future
-work.
+work. Syscall 14 reads aligned values only from the assigned function's PCI
+configuration space; the ABI smoke checks its vendor and device identifiers.
 The kernel can now parse ACPI DMAR through the firmware RSDP and RSDT/XSDT
 tables and map/read the remapping-unit version and capabilities. VT-d
 translation starts with empty root tables (deny-all). Boot scans conventional

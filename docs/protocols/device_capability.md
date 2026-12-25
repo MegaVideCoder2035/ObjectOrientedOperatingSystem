@@ -26,9 +26,10 @@ handoff is implemented. Syscalls 12 and 13 define one-page allocation and
 release: the driver supplies an aligned user virtual address, and the kernel
 returns only an IOVA. Dispatch validates the device handle, alignment, and
 output pointer. The QEMU ABI smoke exercises the real kernel callbacks,
-including process and device mapping plus release. The kernel invalidates
-IOTLB state before reclaiming a page. The current review still tracks a
-missing memory fence before invalidation commands.
+including process and device mapping plus release. PCI config reads are also
+available through the handle, bounded to aligned 1, 2, or 4-byte reads within
+that assigned function's 256-byte config space. The smoke reads its vendor and
+device IDs. PCI writes and MMIO operations are not connected yet.
 
 ## First implementation target
 

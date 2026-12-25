@@ -36,6 +36,13 @@ struct DeviceDmaOperations {
                              uint64_t user_virtual_address);
 };
 
+struct DevicePciOperations {
+  void* context;
+  MessageStatus (*read_config)(void* context, uint32_t capability_id,
+                               uint16_t offset, uint8_t width,
+                               uint32_t* out_value);
+};
+
 // Result of one native message syscall. The kernel applies the wakes, then
 // blocks the caller when `blocked` is true. `status` is the value for rax.
 struct SyscallOutcome {
@@ -54,7 +61,9 @@ class SyscallHandler {
   void Initialize(ProcessTable* processes, NativeMessages* messages,
                   const UserRangeCheck& range_check,
                   const DeviceDmaOperations& device_dma =
-                      DeviceDmaOperations{nullptr, nullptr, nullptr});
+                      DeviceDmaOperations{nullptr, nullptr, nullptr},
+                  const DevicePciOperations& device_pci =
+                      DevicePciOperations{nullptr, nullptr});
 
   // `registers` is the saved user frame in stub order: rax at index 14, rdi
   // at index 8, rsi at index 9, rdx at index 12, r10 at index 5.
@@ -68,6 +77,7 @@ class SyscallHandler {
   NativeMessages* messages_ = nullptr;
   UserRangeCheck range_check_{nullptr, nullptr, nullptr};
   DeviceDmaOperations device_dma_{nullptr, nullptr, nullptr};
+  DevicePciOperations device_pci_{nullptr, nullptr};
 };
 
 }  // namespace ooos

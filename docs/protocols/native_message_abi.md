@@ -2,8 +2,10 @@
 
 Status: version 1 is implemented for endpoint creation, send handles, send,
 receive, receive-with-sender, poll, wait, close, blocking send, blocking
-receive, process teardown, kernel-only process launch, and device-DMA syscall
-dispatch. The kernel DMA operation callbacks are not connected yet.
+receive, process teardown, kernel-only process launch, and device capability
+syscalls. QEMU virtio-blk PCI config reads and DMA allocation/release are
+connected to the ring-3 ABI smoke process; PCI writes and MMIO remain future
+work.
 
 ## Syscall entry
 
@@ -35,6 +37,7 @@ memory. The kernel validates every user pointer and length before it writes.
 | 11 | `OpenSendHandleWithOwner` | Same arguments as `OpenSendHandle`, plus `rdx` = output endpoint owner process ID address (u32) |
 | 12 | `DeviceDmaAllocate` | `rdi` = device handle, `rsi` = page-aligned user virtual address, `rdx` = output IOVA address (u64) |
 | 13 | `DeviceDmaFree` | `rdi` = device handle, `rsi` = user virtual address used for allocation |
+| 14 | `DevicePciConfigRead` | `rdi` = device handle, `rsi` = byte offset, `rdx` = width (1, 2, or 4), `r10` = output value address (u32) |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -61,8 +64,9 @@ caller's address space at the requested aligned address, and map it into the
 assigned device's IOMMU domain. On success the kernel writes the IOVA to the
 validated output address. `DeviceDmaFree` removes the user and device mappings
 and releases the kernel-owned page. Physical addresses are never returned.
-Dispatch and pointer validation are implemented; callbacks that perform the
-real mappings remain future work.
+`DevicePciConfigRead` reads only the assigned function's 256-byte configuration
+space. Width must be 1, 2, or 4 bytes, naturally aligned, and contained in
+that space. Configuration writes are not exposed by this operation.
 
 `Yield`, `Close`, and `Exit` stay as syscalls. Device operations use syscalls
 because they require kernel mediation and are scoped by a device capability.

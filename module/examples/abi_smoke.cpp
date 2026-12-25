@@ -21,6 +21,8 @@ constexpr uint64_t kDeviceDmaAllocate =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceDmaAllocate);
 constexpr uint64_t kDeviceDmaFree =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceDmaFree);
+constexpr uint64_t kDevicePciConfigRead = static_cast<uint64_t>(
+    ooos::module::NativeSyscall::kDevicePciConfigRead);
 constexpr uint8_t kDiscoveryVersion = 1;
 constexpr uint8_t kDiscoveryRegister = 2;
 constexpr uint32_t kDiscoveryRequestId = 0x534d4f4bu;
@@ -94,6 +96,14 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
 
   if (startup_handle_count >= 2) {
     const uint32_t device_handle = Read32(startup_info + 16);
+    uint32_t pci_identity = 0;
+    if (Call(kDevicePciConfigRead, device_handle, 0, 4,
+             reinterpret_cast<uint64_t>(&pci_identity)) != 0 ||
+        (pci_identity & 0xFFFFu) != 0x1AF4u ||
+        ((pci_identity >> 16) != 0x1001u &&
+         (pci_identity >> 16) != 0x1042u)) {
+      Fail();
+    }
     uint64_t dma_iova = 0;
     if (Call(kDeviceDmaAllocate, device_handle, kDmaSmokeAddress,
              reinterpret_cast<uint64_t>(&dma_iova)) != 0 ||

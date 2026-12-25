@@ -154,3 +154,7 @@ This file tracks concrete readability and maintenance work. It complements
   records bind process, capability, user VA, IOVA, and physical page; exit also
   attempts teardown. A full fence orders page-table updates before context and
   IOTLB invalidation commands on both allocation and release.
+- 2026-12-25: PCI config reads reject oversized offsets before narrowing,
+  unsupported widths, misalignment, and reads crossing byte 255. The callback
+  addresses only the function bound to the device capability; QEMU ring-3 smoke
+  confirms the virtio vendor/device IDs.
