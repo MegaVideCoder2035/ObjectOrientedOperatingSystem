@@ -77,4 +77,29 @@ PciScanStatus ScanPciDevices(PciConfigRead read_config, void* context,
   return PciScanStatus::kOk;
 }
 
+bool DecodePciMemoryBar(uint32_t original_low, uint32_t original_high,
+                        uint32_t mask_low, uint32_t mask_high,
+                        PciMemoryBar* bar) {
+  if (bar == nullptr || (original_low & 1u) != 0) return false;
+  const uint32_t type = (original_low >> 1) & 3u;
+  if (type != 0 && type != 2) return false;
+  const bool address_64_bit = type == 2;
+  const uint64_t base = address_64_bit
+                            ? (static_cast<uint64_t>(original_high) << 32) |
+                                  (original_low & 0xFFFFFFF0u)
+                            : original_low & 0xFFFFFFF0u;
+  const uint64_t mask = address_64_bit
+                            ? (static_cast<uint64_t>(mask_high) << 32) |
+                                  (mask_low & 0xFFFFFFF0u)
+                            : mask_low & 0xFFFFFFF0u;
+  const uint64_t size = address_64_bit ? (~mask + 1)
+                                       : ((~mask + 1) & 0xFFFFFFFFULL);
+  if (size == 0 || (size & (size - 1)) != 0 || (base & (size - 1)) != 0 ||
+      base > UINT64_MAX - size) {
+    return false;
+  }
+  *bar = PciMemoryBar{base, size, address_64_bit};
+  return true;
+}
+
 }  // namespace ooos

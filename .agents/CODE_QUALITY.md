@@ -158,3 +158,7 @@ This file tracks concrete readability and maintenance work. It complements
   unsupported widths, misalignment, and reads crossing byte 255. The callback
   addresses only the function bound to the device capability; QEMU ring-3 smoke
   confirms the virtio vendor/device IDs.
+- 2026-12-25: PCI memory BAR sizing disables I/O, memory, and bus-master
+  command bits, probes 32-bit/64-bit BARs, restores BAR values, then restores
+  the command register with bus mastering clear. The decoder rejects invalid
+  sizes/alignment and QEMU verifies restoration and reported ranges.

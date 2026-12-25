@@ -90,12 +90,14 @@ PciDeviceInfo g_pci_devices[kMaximumPciDevices]{};
 uint32_t g_pci_device_count = 0;
 PciDeviceInfo g_virtio_block_device{};
 bool g_virtio_block_found = false;
+PciMemoryBar g_virtio_memory_bars[6]{};
+bool g_virtio_bars_ready = false;
+bool g_virtio_device_ready = false;
 uint64_t g_virtio_dma_page = 0;
 uint64_t g_virtio_dma_iova = 0;
 uint16_t g_virtio_domain_id = 0;
 uint64_t g_virtio_second_level_root = 0;
 uint32_t g_virtio_vtd_unit = kMaximumDmarUnits;
-bool g_virtio_context_installed = false;
 uint64_t g_next_virtio_iova = 0x200000;
 
 constexpr uint32_t kVirtioDeviceCapabilityId = 1;
@@ -153,6 +155,133 @@ bool ReadPciConfig(void* context, uint8_t bus, uint8_t device,
   __asm__ volatile("outl %0, %w1" : : "a"(config_address), "Nd"(0xCF8));
   __asm__ volatile("inl %w1, %0" : "=a"(*value) : "Nd"(0xCFC));
   return true;
+}
+
+bool WritePciConfig(uint8_t bus, uint8_t device, uint8_t function,
+                    uint8_t offset, uint32_t value) {
+  if (device >= 32 || function >= 8 || offset > 252 || (offset & 3) != 0) {
+    return false;
+  }
+  const uint32_t config_address = 0x80000000u |
+                                  (static_cast<uint32_t>(bus) << 16) |
+                                  (static_cast<uint32_t>(device) << 11) |
+                                  (static_cast<uint32_t>(function) << 8) |
+                                  offset;
+  __asm__ volatile("outl %0, %w1" : : "a"(config_address), "Nd"(0xCF8));
+  __asm__ volatile("outl %0, %w1" : : "a"(value), "Nd"(0xCFC));
+  return true;
+}
+
+bool ProbeVirtioPciBars() {
+  if (!g_virtio_block_found) return false;
+  const PciDeviceInfo& device = g_virtio_block_device;
+  uint32_t command_status = 0;
+  if (!ReadPciConfig(nullptr, device.bus, device.device, device.function, 4,
+                     &command_status)) {
+    return false;
+  }
+  const uint16_t original_command = static_cast<uint16_t>(command_status);
+  const uint16_t probe_command = original_command & ~0x7u;
+  if (!WritePciConfig(device.bus, device.device, device.function, 4,
+                      probe_command)) {
+    return false;
+  }
+
+  bool valid = true;
+  for (uint8_t index = 0; index < 6; ++index) {
+    const uint8_t offset = static_cast<uint8_t>(0x10 + index * 4);
+    uint32_t original_low = 0;
+    if (!ReadPciConfig(nullptr, device.bus, device.device, device.function,
+                       offset, &original_low)) {
+      valid = false;
+      break;
+    }
+    if ((original_low & 1u) != 0) continue;
+    const uint32_t type = (original_low >> 1) & 3u;
+    if (type != 0 && type != 2) continue;
+    const bool is_64_bit = type == 2;
+    if (is_64_bit && index == 5) {
+      valid = false;
+      break;
+    }
+    uint32_t original_high = 0;
+    const uint8_t high_offset = static_cast<uint8_t>(offset + 4);
+    if (is_64_bit &&
+        !ReadPciConfig(nullptr, device.bus, device.device, device.function,
+                       high_offset, &original_high)) {
+      valid = false;
+      break;
+    }
+
+    bool probe_ok = true;
+    if (is_64_bit) {
+      probe_ok = WritePciConfig(device.bus, device.device, device.function,
+                                high_offset, 0xFFFFFFFFu);
+    }
+    probe_ok = probe_ok &&
+               WritePciConfig(device.bus, device.device, device.function,
+                              offset, 0xFFFFFFFFu);
+    uint32_t mask_low = 0;
+    uint32_t mask_high = 0;
+    probe_ok = probe_ok &&
+               ReadPciConfig(nullptr, device.bus, device.device,
+                             device.function, offset, &mask_low);
+    if (is_64_bit) {
+      probe_ok = probe_ok &&
+                 ReadPciConfig(nullptr, device.bus, device.device,
+                               device.function, high_offset, &mask_high);
+    }
+
+    const bool restored_low = WritePciConfig(
+        device.bus, device.device, device.function, offset, original_low);
+    const bool restored_high =
+        !is_64_bit || WritePciConfig(device.bus, device.device,
+                                    device.function, high_offset, original_high);
+    if (!probe_ok || !restored_low || !restored_high) {
+      valid = false;
+      break;
+    }
+    uint32_t restored_low_value = 0;
+    uint32_t restored_high_value = 0;
+    if (!ReadPciConfig(nullptr, device.bus, device.device, device.function,
+                       offset, &restored_low_value) ||
+        restored_low_value != original_low ||
+        (is_64_bit &&
+         (!ReadPciConfig(nullptr, device.bus, device.device, device.function,
+                         high_offset, &restored_high_value) ||
+          restored_high_value != original_high))) {
+      valid = false;
+      break;
+    }
+    PciMemoryBar bar{};
+    if (DecodePciMemoryBar(original_low, original_high, mask_low, mask_high,
+                           &bar)) {
+      if (bar.base >= (1ULL << 52) ||
+          bar.size > (1ULL << 52) - bar.base) {
+        valid = false;
+        break;
+      }
+      g_virtio_memory_bars[index] = bar;
+    }
+    if (is_64_bit) ++index;
+  }
+  const bool command_restored = WritePciConfig(
+      device.bus, device.device, device.function, 4,
+      static_cast<uint16_t>(original_command & ~0x4u));
+  if (!command_restored) return false;
+  uint32_t restored_command_status = 0;
+  if (!ReadPciConfig(nullptr, device.bus, device.device, device.function, 4,
+                     &restored_command_status) ||
+      static_cast<uint16_t>(restored_command_status) !=
+          static_cast<uint16_t>(original_command & ~0x4u)) {
+    return false;
+  }
+  bool found_memory_bar = false;
+  for (const PciMemoryBar& bar : g_virtio_memory_bars) {
+    found_memory_bar = found_memory_bar || bar.size != 0;
+  }
+  g_virtio_bars_ready = valid && found_memory_bar;
+  return g_virtio_bars_ready;
 }
 
 bool DiscoverPciDevices() {
@@ -343,7 +472,6 @@ bool InstallVirtioDmaContext() {
   g_virtio_domain_id = kVirtioDomainId;
   g_virtio_second_level_root = second_level_root;
   g_virtio_vtd_unit = unit_index;
-  g_virtio_context_installed = true;
   return true;
 }
 
@@ -394,7 +522,7 @@ MessageStatus AllocateVirtioDmaPage(void* context, ObjectId process_id,
                                     uint64_t* out_iova) {
   (void)context;
   if (capability_id != kVirtioDeviceCapabilityId ||
-      !g_virtio_context_installed || out_iova == nullptr) {
+      !g_virtio_device_ready || out_iova == nullptr) {
     return MessageStatus::kPermissionDenied;
   }
   if ((user_virtual_address & (kPageSize - 1)) != 0 ||
@@ -482,7 +610,7 @@ MessageStatus ReadVirtioPciConfig(void* context, uint32_t capability_id,
                                   uint32_t* out_value) {
   (void)context;
   if (capability_id != kVirtioDeviceCapabilityId ||
-      !g_virtio_context_installed || out_value == nullptr) {
+      !g_virtio_device_ready || out_value == nullptr) {
     return MessageStatus::kPermissionDenied;
   }
   if ((width != 1 && width != 2 && width != 4) || offset >= 256 ||
@@ -2512,7 +2640,7 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
                                g_module_smoke_image_size,
                                discovery_endpoint, &g_module_smoke_process, 0,
                                g_boot_image_endpoint,
-                               g_virtio_context_installed
+                               g_virtio_device_ready
                                    ? kVirtioDeviceCapabilityId
                                    : 0)) {
     Panic("unable to launch EROFS module smoke process");
@@ -3546,7 +3674,20 @@ extern "C" void kmain(uint32_t multiboot_magic,
       if (!DiscoverPciDevices()) {
         WriteSerialLine("OOOS: PCI scan failed");
       } else if (g_virtio_block_found) {
+        const bool bars_ready = ProbeVirtioPciBars();
+        if (bars_ready) {
+          WriteSerialLine("OOOS: virtio PCI BAR probe and restore passed");
+          for (uint32_t bar_index = 0; bar_index < 6; ++bar_index) {
+            if (g_virtio_memory_bars[bar_index].size == 0) continue;
+            WriteSerialHex((static_cast<uint64_t>(bar_index) << 56) |
+                           (g_virtio_memory_bars[bar_index].size &
+                            0x00FFFFFFFFFFFFFFULL));
+          }
+        } else {
+          WriteSerialLine("OOOS: virtio PCI BAR probe failed");
+        }
         if (InstallVirtioDmaContext()) {
+          g_virtio_device_ready = bars_ready;
           WriteSerialLine("OOOS: virtio block DMA context installed");
           WriteSerialHex(g_virtio_domain_id);
           WriteSerialHex(g_virtio_dma_iova);

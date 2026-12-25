@@ -31,6 +31,12 @@ available through the handle, bounded to aligned 1, 2, or 4-byte reads within
 that assigned function's 256-byte config space. The smoke reads its vendor and
 device IDs. PCI writes and MMIO operations are not connected yet.
 
+Before granting MMIO access, boot disables I/O/memory decode and bus mastering,
+probes the target's memory BAR sizes, restores the BARs, and restores the
+command register with bus mastering off. The QEMU check verifies two BAR sizes
+and restored configuration. The next step parses virtio's advertised
+capability windows and requires them to fit inside these probed BARs.
+
 ## First implementation target
 
 The first IOMMU target is QEMU Intel VT-d. The kernel discovers and parses the
