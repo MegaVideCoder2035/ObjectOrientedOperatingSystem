@@ -2,8 +2,8 @@
 
 Status: version 1 is implemented for endpoint creation, send handles, send,
 receive, receive-with-sender, poll, wait, close, blocking send, blocking
-receive, process teardown, and the kernel-only process launch contract. The
-implementation status is listed at the end of this document.
+receive, process teardown, kernel-only process launch, and device-DMA syscall
+dispatch. The kernel DMA operation callbacks are not connected yet.
 
 ## Syscall entry
 
@@ -33,6 +33,8 @@ memory. The kernel validates every user pointer and length before it writes.
 | 9 | `OpenSendHandle` | `rdi` = endpoint ID, `rsi` = output handle address (u32) |
 | 10 | `ReceiveWithSender` | Same arguments as `Receive`, plus `r8` = output sender process ID address (u32) |
 | 11 | `OpenSendHandleWithOwner` | Same arguments as `OpenSendHandle`, plus `rdx` = output endpoint owner process ID address (u32) |
+| 12 | `DeviceDmaAllocate` | `rdi` = device handle, `rsi` = page-aligned user virtual address, `rdx` = output IOVA address (u64) |
+| 13 | `DeviceDmaFree` | `rdi` = device handle, `rsi` = user virtual address used for allocation |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -54,9 +56,16 @@ blocked receive, both values are written before the receiver is woken. Sender
 identity remains kernel metadata and is not added to message bytes. Processes
 that do not need sender identity can continue using syscall 3.
 
-`Yield`, `Close`, and `Exit` stay as syscalls. `PHILOSOPHY.md` item 5 is not a
-strict limit. Prefer a new message protocol over a new syscall. Add a syscall
-only to send or manage messages.
+`DeviceDmaAllocate` asks the kernel to allocate one page, map it into the
+caller's address space at the requested aligned address, and map it into the
+assigned device's IOMMU domain. On success the kernel writes the IOVA to the
+validated output address. `DeviceDmaFree` removes the user and device mappings
+and releases the kernel-owned page. Physical addresses are never returned.
+Dispatch and pointer validation are implemented; callbacks that perform the
+real mappings remain future work.
+
+`Yield`, `Close`, and `Exit` stay as syscalls. Device operations use syscalls
+because they require kernel mediation and are scoped by a device capability.
 
 ## Handles
 
@@ -65,7 +74,8 @@ descriptor. Handles have these rules:
 
 - A handle number is local to one process. Another process cannot use it.
 - Handles cannot be sent in messages. They are not object IDs.
-- The kernel stores each handle's endpoint and rights in a per-process table.
+- The kernel stores each handle's endpoint or device capability and rights in
+  a per-process table.
 - The table grows dynamically with kernel allocation. The process sets no
   fixed maximum at compile time.
 - Handle numbers are never reused. After a close, the old number stays closed

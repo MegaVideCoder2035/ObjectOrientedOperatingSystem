@@ -142,3 +142,7 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-25: process startup validates the full initial-handle block extent
   against 64-bit overflow before the first user-memory write. The regression
   test checks that an overflowing address is rejected with no partial writes.
+- 2026-12-25: device DMA syscalls resolve a typed, process-local device handle
+  before invoking kernel callbacks. Allocation validates page alignment and
+  the IOVA output pointer; tests verify endpoint handles, malformed addresses,
+  and callback arguments are handled without granting endpoint access.

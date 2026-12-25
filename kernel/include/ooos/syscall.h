@@ -22,6 +22,9 @@ enum class NativeSyscall : uint64_t {
   kReceiveWithSender = 10,
   // Like OpenSendHandle, with the endpoint owner written to the rdx address.
   kOpenSendHandleWithOwner = 11,
+  // Allocate/release one kernel-owned DMA page through a device capability.
+  kDeviceDmaAllocate = 12,
+  kDeviceDmaFree = 13,
 };
 
 }  // namespace ooos

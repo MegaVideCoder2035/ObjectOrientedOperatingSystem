@@ -22,6 +22,7 @@ using ooos::ProcessTable;
 using ooos::SyscallHandler;
 using ooos::SyscallOutcome;
 using ooos::UserRangeCheck;
+using ooos::DeviceDmaOperations;
 using ooos::WakeList;
 
 struct TestAllocator {
@@ -74,6 +75,36 @@ struct TestRange {
   bool reject_all;
 };
 
+struct TestDeviceDma {
+  ObjectId process;
+  uint32_t capability_id;
+  uint64_t user_address;
+  uint32_t allocations;
+  uint32_t frees;
+};
+
+MessageStatus AllocateDmaPage(void* context, ObjectId process,
+                              uint32_t capability_id, uint64_t user_address,
+                              uint64_t* out_iova) {
+  TestDeviceDma* dma = static_cast<TestDeviceDma*>(context);
+  dma->process = process;
+  dma->capability_id = capability_id;
+  dma->user_address = user_address;
+  ++dma->allocations;
+  *out_iova = 0x200000;
+  return MessageStatus::kOk;
+}
+
+MessageStatus FreeDmaPage(void* context, ObjectId process,
+                          uint32_t capability_id, uint64_t user_address) {
+  TestDeviceDma* dma = static_cast<TestDeviceDma*>(context);
+  dma->process = process;
+  dma->capability_id = capability_id;
+  dma->user_address = user_address;
+  ++dma->frees;
+  return MessageStatus::kOk;
+}
+
 bool RangeMapped(void* context, ObjectId process, uint64_t address,
                  uint64_t length) {
   (void)process;
@@ -100,6 +131,7 @@ struct Fixture {
   SyscallHandler handler;
   TestAllocator allocator;
   TestRange range;
+  TestDeviceDma dma;
   ProcessId owner;
   ProcessId sender;
 };
@@ -115,7 +147,8 @@ int Initialize(Fixture* fixture) {
   fixture->range.reject_all = false;
   fixture->handler.Initialize(
       &fixture->processes, &fixture->messages,
-      UserRangeCheck{&fixture->range, RangeMapped, RangeWritable});
+      UserRangeCheck{&fixture->range, RangeMapped, RangeWritable},
+      DeviceDmaOperations{&fixture->dma, AllocateDmaPage, FreeDmaPage});
   if (fixture->processes.Create(fixture->processes.RootProcess(),
                                 Privilege::kUser, &fixture->owner) !=
       ProcessStatus::kOk) {
@@ -537,6 +570,55 @@ int ReceiveWithSenderReportsIdentity() {
   return 0;
 }
 
+int DeviceDmaSyscallsRequireAssignedDeviceHandle() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  auto* handles = fixture.messages.Handles().GetOrCreate(fixture.owner);
+  OOOS_CHECK(handles != nullptr);
+  Handle device_handle = 0;
+  OOOS_CHECK(handles->AddDevice(0x41, &device_handle) == MessageStatus::kOk);
+  Handle endpoint_handle = 0;
+  EndpointId endpoint = 0;
+  OOOS_CHECK(fixture.messages.CreateEndpoint(fixture.owner, true,
+                                             &endpoint_handle, &endpoint) ==
+             MessageStatus::kOk);
+
+  uint64_t iova = 0;
+  constexpr uint64_t kUserAddress = 0x80000000;
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.owner, NativeSyscall::kDeviceDmaAllocate,
+      device_handle, kUserAddress, reinterpret_cast<uint64_t>(&iova));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(iova == 0x200000);
+  OOOS_CHECK(fixture.dma.allocations == 1);
+  OOOS_CHECK(fixture.dma.process == fixture.owner);
+  OOOS_CHECK(fixture.dma.capability_id == 0x41);
+  OOOS_CHECK(fixture.dma.user_address == kUserAddress);
+
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDeviceDmaAllocate,
+                   endpoint_handle, kUserAddress,
+                   reinterpret_cast<uint64_t>(&iova));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidHandle);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDeviceDmaAllocate,
+                   device_handle, kUserAddress + 1,
+                   reinterpret_cast<uint64_t>(&iova));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDeviceDmaAllocate,
+                   device_handle, kUserAddress, kBadAddress);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  OOOS_CHECK(fixture.dma.allocations == 1);
+
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDeviceDmaFree,
+                   device_handle, kUserAddress);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(fixture.dma.frees == 1);
+  OOOS_CHECK(fixture.dma.capability_id == 0x41);
+  OOOS_CHECK(fixture.dma.user_address == kUserAddress);
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -548,6 +630,8 @@ int main() {
       {"syscall_handler.open_send_handle_privilege", OpenSendHandlePrivilege},
       {"syscall_handler.read_only_output_buffers", ReadOnlyOutputBuffers},
       {"syscall_handler.receive_with_sender", ReceiveWithSenderReportsIdentity},
+      {"syscall_handler.device_dma_requires_assigned_handle",
+       DeviceDmaSyscallsRequireAssignedDeviceHandle},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

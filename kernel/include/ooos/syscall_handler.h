@@ -23,6 +23,19 @@ struct UserRangeCheck {
                    uint64_t length);
 };
 
+// Kernel adapters implement these operations after resolving a process-scoped
+// device handle. The physical page is never returned to userspace.
+struct DeviceDmaOperations {
+  void* context;
+  MessageStatus (*allocate_page)(void* context, ObjectId process,
+                                 uint32_t capability_id,
+                                 uint64_t user_virtual_address,
+                                 uint64_t* out_iova);
+  MessageStatus (*free_page)(void* context, ObjectId process,
+                             uint32_t capability_id,
+                             uint64_t user_virtual_address);
+};
+
 // Result of one native message syscall. The kernel applies the wakes, then
 // blocks the caller when `blocked` is true. `status` is the value for rax.
 struct SyscallOutcome {
@@ -39,7 +52,9 @@ class SyscallHandler {
  public:
   SyscallHandler() = default;
   void Initialize(ProcessTable* processes, NativeMessages* messages,
-                  const UserRangeCheck& range_check);
+                  const UserRangeCheck& range_check,
+                  const DeviceDmaOperations& device_dma =
+                      DeviceDmaOperations{nullptr, nullptr, nullptr});
 
   // `registers` is the saved user frame in stub order: rax at index 14, rdi
   // at index 8, rsi at index 9, rdx at index 12, r10 at index 5.
@@ -52,6 +67,7 @@ class SyscallHandler {
   ProcessTable* processes_ = nullptr;
   NativeMessages* messages_ = nullptr;
   UserRangeCheck range_check_{nullptr, nullptr, nullptr};
+  DeviceDmaOperations device_dma_{nullptr, nullptr, nullptr};
 };
 
 }  // namespace ooos

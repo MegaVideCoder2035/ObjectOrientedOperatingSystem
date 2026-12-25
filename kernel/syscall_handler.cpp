@@ -16,10 +16,12 @@ constexpr uint32_t kR8Index = 7;
 
 void SyscallHandler::Initialize(ProcessTable* processes,
                                 NativeMessages* messages,
-                                const UserRangeCheck& range_check) {
+                                const UserRangeCheck& range_check,
+                                const DeviceDmaOperations& device_dma) {
   processes_ = processes;
   messages_ = messages;
   range_check_ = range_check;
+  device_dma_ = device_dma;
 }
 
 bool SyscallHandler::Mapped(ObjectId process, uint64_t address,
@@ -162,6 +164,44 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
           *reinterpret_cast<uint32_t*>(out_handle) = handle;
           if (out_owner != 0) *reinterpret_cast<ObjectId*>(out_owner) = owner;
         }
+      }
+      outcome.status = status;
+      return outcome;
+    }
+    case NativeSyscall::kDeviceDmaAllocate:
+    case NativeSyscall::kDeviceDmaFree: {
+      const Handle handle = static_cast<Handle>(registers[kRdiIndex]);
+      const uint64_t user_address = registers[kRsiIndex];
+      HandleTable* table = messages_->Handles().Find(caller);
+      uint32_t capability_id = 0;
+      MessageStatus status =
+          table == nullptr ? MessageStatus::kInvalidHandle
+                           : table->ResolveDevice(handle, &capability_id);
+      if (status != MessageStatus::kOk) {
+        outcome.status = status;
+        return outcome;
+      }
+      if ((user_address & 0xFFFu) != 0) {
+        status = MessageStatus::kInvalidMessage;
+      } else if (call == NativeSyscall::kDeviceDmaAllocate) {
+        const uint64_t out_iova = registers[kRdxIndex];
+        if (!Writable(caller, out_iova, sizeof(uint64_t))) {
+          status = MessageStatus::kPermissionDenied;
+        } else if (device_dma_.allocate_page == nullptr) {
+          status = MessageStatus::kPermissionDenied;
+        } else {
+          uint64_t iova = 0;
+          status = device_dma_.allocate_page(
+              device_dma_.context, caller, capability_id, user_address, &iova);
+          if (status == MessageStatus::kOk) {
+            *reinterpret_cast<uint64_t*>(out_iova) = iova;
+          }
+        }
+      } else if (device_dma_.free_page == nullptr) {
+        status = MessageStatus::kPermissionDenied;
+      } else {
+        status = device_dma_.free_page(device_dma_.context, caller,
+                                       capability_id, user_address);
       }
       outcome.status = status;
       return outcome;

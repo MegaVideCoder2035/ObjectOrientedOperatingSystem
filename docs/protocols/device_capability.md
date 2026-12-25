@@ -22,8 +22,11 @@ capability.
 The kernel assigns a device capability when it launches the driver and places
 it in the process's ordered initial handle list. Device handles are opaque,
 process-scoped entries and cannot be used by endpoint syscalls. The launch
-handoff is implemented; capability operations and driver-visible DMA buffers
-are not yet implemented.
+handoff is implemented. Syscalls 12 and 13 define one-page allocation and
+release: the driver supplies an aligned user virtual address, and the kernel
+returns only an IOVA. Dispatch validates the device handle, alignment, and
+output pointer. The callbacks that install and tear down real user and IOMMU
+mappings are not connected yet.
 
 ## First implementation target
 
