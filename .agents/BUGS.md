@@ -392,5 +392,14 @@ full are still open boundaries.
   mapping. Fixed by checking the complete startup block extent before writing
   any field. A host regression test confirms a near-`UINT64_MAX` address is
   rejected with zero memory-writer calls.
-- Device capability operations and buffer teardown are not implemented yet;
-  no ring-3 process currently receives this capability.
+- The ABI smoke now receives and releases one page. No block driver or
+  virtqueue uses the capability yet.
+
+## Ring-3 DMA callback review (2026-12-25)
+
+- Reviewed device-handle resolution, page ownership records, process-exit
+  cleanup, user-address bounds, IOVA uniqueness, and QEMU allocation/release.
+- Finding 31: second-level PTE updates were followed by MMIO invalidation
+  commands without an explicit memory fence. The device could observe the
+  invalidation before the page-table stores. Add a full fence before the
+  context-cache invalidation command so DMA map/unmap writes are visible first.

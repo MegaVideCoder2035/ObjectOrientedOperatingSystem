@@ -51,10 +51,11 @@ device capability may be granted.
 The process handle table can carry opaque kernel-assigned device capabilities
 alongside endpoint handles. The launcher writes both kinds into the existing
 ordered startup handle list; endpoint operations reject a device handle. The
-QEMU context currently has no ring-3 recipient because the virtio module and
-real device-operation callbacks are not implemented. Syscalls 12 and 13 define
-page DMA allocation and release, with typed handle validation and dispatch in
-place; callback installation follows.
+The ABI smoke process receives the QEMU capability and exercises one
+kernel-owned DMA page through syscalls 12 and 13. The kernel maps the page into
+the process and its device domain, then unmaps and releases it. Bus mastering
+stays disabled; the virtio module and bounded PCI/MMIO callbacks remain future
+work.
 The kernel can now parse ACPI DMAR through the firmware RSDP and RSDT/XSDT
 tables and map/read the remapping-unit version and capabilities. VT-d
 translation starts with empty root tables (deny-all). Boot scans conventional
@@ -63,8 +64,8 @@ bounded direct endpoint scope in DMAR. It installs that device's context and
 maps one kernel-allocated page at IOVA 0x100000, then invalidates context and
 IOTLB caches. Ordinary RAM mapping remains limited to allocator-managed
 memory; authorized device mappings use a separate API. The page is not mapped
-into a driver process, and PCI bus mastering remains disabled. The DMA syscall
-callbacks must next connect the capability to this domain and process mapping.
+into a driver process, and PCI bus mastering remains disabled. Finding 31
+tracks the missing store fence before VT-d invalidation commands.
 
 Boot initializes minimum kernel mechanisms and uses the embedded EROFS image
 reader to load the VFS and essential filesystem driver modules. The VFS process

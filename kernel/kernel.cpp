@@ -17,6 +17,7 @@
 #include "ooos/memory.h"
 #include "ooos/message.h"
 #include "ooos/module_memory_target.h"
+#include "ooos/module_abi.h"
 #include "ooos/native_messages.h"
 #include "ooos/object.h"
 #include "ooos/pci.h"
@@ -92,6 +93,25 @@ bool g_virtio_block_found = false;
 uint64_t g_virtio_dma_page = 0;
 uint64_t g_virtio_dma_iova = 0;
 uint16_t g_virtio_domain_id = 0;
+uint64_t g_virtio_second_level_root = 0;
+uint32_t g_virtio_vtd_unit = kMaximumDmarUnits;
+bool g_virtio_context_installed = false;
+uint64_t g_next_virtio_iova = 0x200000;
+
+constexpr uint32_t kVirtioDeviceCapabilityId = 1;
+constexpr uint32_t kMaximumDeviceDmaPages = 16;
+struct DeviceDmaPage {
+  ProcessId process;
+  uint32_t capability_id;
+  uint64_t user_virtual_address;
+  uint64_t iova;
+  uint64_t physical_page;
+  bool occupied;
+  bool user_mapped;
+  bool iova_leaf_present;
+  bool invalidation_pending;
+};
+DeviceDmaPage g_device_dma_pages[kMaximumDeviceDmaPages]{};
 
 uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
 uint32_t g_module_smoke_image_size = 0;
@@ -292,7 +312,7 @@ bool InstallVirtioDmaContext() {
   uint64_t context_high = 0;
   uint64_t root_low = 0;
   uint64_t root_high = 0;
-  constexpr uint16_t kVirtioDomainId = 1;
+  constexpr uint16_t kVirtioDomainId = kVirtioDeviceCapabilityId;
   if (!BuildVtdContextEntry(second_level_root, kVirtioDomainId, 1,
                             &context_low, &context_high) ||
       !BuildVtdRootEntry(context_table, &root_low, &root_high)) {
@@ -318,7 +338,149 @@ bool InstallVirtioDmaContext() {
   g_virtio_dma_page = dma_page;
   g_virtio_dma_iova = kDmaIova;
   g_virtio_domain_id = kVirtioDomainId;
+  g_virtio_second_level_root = second_level_root;
+  g_virtio_vtd_unit = unit_index;
+  g_virtio_context_installed = true;
   return true;
+}
+
+MessageStatus ReleaseDeviceDmaPage(DeviceDmaPage* allocation) {
+  if (allocation == nullptr || !allocation->occupied) {
+    return MessageStatus::kInvalidHandle;
+  }
+  ProcessInfo process{};
+  if (allocation->user_mapped) {
+    if (!g_processes.Get(allocation->process, &process)) {
+      return MessageStatus::kInvalidHandle;
+    }
+    const MemoryStatus unmap_user = UnmapPageInAddressSpace(
+        process.address_space_root, allocation->user_virtual_address);
+    if (unmap_user != MemoryStatus::kOk &&
+        unmap_user != MemoryStatus::kNotMapped) {
+      return MessageStatus::kInvalidMessage;
+    }
+  }
+  allocation->user_mapped = false;
+
+  if (allocation->iova_leaf_present) {
+    VtdPageMemory page_memory{nullptr, AllocateVtdPage, VtdPageEntries};
+    const VtdMapStatus unmap = UnmapVtdSecondLevelPage(
+        page_memory, g_virtio_second_level_root, allocation->iova);
+    if (unmap != VtdMapStatus::kOk && unmap != VtdMapStatus::kNotMapped) {
+      return MessageStatus::kInvalidMessage;
+    }
+    allocation->iova_leaf_present = false;
+    allocation->invalidation_pending = true;
+  }
+  if (allocation->invalidation_pending) {
+    if (!InvalidateVtdCaches(g_virtio_vtd_unit)) {
+      return MessageStatus::kPermissionDenied;
+    }
+    allocation->invalidation_pending = false;
+  }
+  if (FreePage(allocation->physical_page) != MemoryStatus::kOk) {
+    return MessageStatus::kInvalidMessage;
+  }
+  *allocation = DeviceDmaPage{};
+  return MessageStatus::kOk;
+}
+
+MessageStatus AllocateVirtioDmaPage(void* context, ObjectId process_id,
+                                    uint32_t capability_id,
+                                    uint64_t user_virtual_address,
+                                    uint64_t* out_iova) {
+  (void)context;
+  if (capability_id != kVirtioDeviceCapabilityId ||
+      !g_virtio_context_installed || out_iova == nullptr) {
+    return MessageStatus::kPermissionDenied;
+  }
+  if ((user_virtual_address & (kPageSize - 1)) != 0 ||
+      user_virtual_address < kModuleMinimumAddress ||
+      user_virtual_address >= kModuleMaximumAddress) {
+    return MessageStatus::kInvalidMessage;
+  }
+  ProcessInfo process{};
+  if (!g_processes.Get(process_id, &process) ||
+      process.privilege != Privilege::kUser) {
+    return MessageStatus::kPermissionDenied;
+  }
+  DeviceDmaPage* allocation = nullptr;
+  for (DeviceDmaPage& candidate : g_device_dma_pages) {
+    if (candidate.occupied && candidate.process == process_id &&
+        candidate.user_virtual_address == user_virtual_address) {
+      return MessageStatus::kInvalidMessage;
+    }
+    if (!candidate.occupied && allocation == nullptr) allocation = &candidate;
+  }
+  if (allocation == nullptr || g_next_virtio_iova >= (1ULL << 39)) {
+    return MessageStatus::kOutOfMemory;
+  }
+  const uint64_t physical_page = AllocatePage();
+  if (physical_page == 0) return MessageStatus::kOutOfMemory;
+  const uint64_t iova = g_next_virtio_iova;
+  g_next_virtio_iova += kPageSize;
+  *allocation = DeviceDmaPage{process_id, capability_id, user_virtual_address,
+                              iova, physical_page, true, false, false, false};
+
+  VtdPageMemory page_memory{nullptr, AllocateVtdPage, VtdPageEntries};
+  const VtdMapStatus map = MapVtdSecondLevelPage(
+      page_memory, g_virtio_second_level_root, iova, physical_page,
+      kVtdDmaReadWrite);
+  if (map != VtdMapStatus::kOk) {
+    *allocation = DeviceDmaPage{};
+    (void)FreePage(physical_page);
+    return map == VtdMapStatus::kOutOfMemory ? MessageStatus::kOutOfMemory
+                                             : MessageStatus::kInvalidMessage;
+  }
+  allocation->iova_leaf_present = true;
+  allocation->invalidation_pending = true;
+  if (!InvalidateVtdCaches(g_virtio_vtd_unit)) {
+    return MessageStatus::kPermissionDenied;
+  }
+  allocation->invalidation_pending = false;
+
+  const MemoryStatus user_map = MapPageInAddressSpace(
+      process.address_space_root, user_virtual_address, physical_page,
+      kPageWritable | kPageUser);
+  if (user_map != MemoryStatus::kOk) {
+    (void)ReleaseDeviceDmaPage(allocation);
+    return user_map == MemoryStatus::kOutOfMemory ? MessageStatus::kOutOfMemory
+                                                  : MessageStatus::kInvalidMessage;
+  }
+  allocation->user_mapped = true;
+  *out_iova = iova;
+  WriteSerialLine("OOOS: ring-3 device DMA page allocated");
+  return MessageStatus::kOk;
+}
+
+MessageStatus FreeVirtioDmaPage(void* context, ObjectId process_id,
+                                uint32_t capability_id,
+                                uint64_t user_virtual_address) {
+  (void)context;
+  if (capability_id != kVirtioDeviceCapabilityId) {
+    return MessageStatus::kPermissionDenied;
+  }
+  for (DeviceDmaPage& allocation : g_device_dma_pages) {
+    if (allocation.occupied && allocation.process == process_id &&
+        allocation.capability_id == capability_id &&
+        allocation.user_virtual_address == user_virtual_address) {
+      const MessageStatus status = ReleaseDeviceDmaPage(&allocation);
+      if (status == MessageStatus::kOk) {
+        WriteSerialLine("OOOS: ring-3 device DMA page released");
+      }
+      return status;
+    }
+  }
+  return MessageStatus::kInvalidHandle;
+}
+
+void ReleaseProcessDmaPages(ProcessId process_id) {
+  for (DeviceDmaPage& allocation : g_device_dma_pages) {
+    if (!allocation.occupied || allocation.process != process_id) continue;
+    if (ReleaseDeviceDmaPage(&allocation) != MessageStatus::kOk) {
+      WriteSerialLine("OOOS: DMA page teardown deferred after process exit");
+    }
+  }
 }
 
 bool InitializeVtdUnits() {
@@ -2316,7 +2478,10 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   if (!LaunchErofsImageProcess(g_module_smoke_image,
                                g_module_smoke_image_size,
                                discovery_endpoint, &g_module_smoke_process, 0,
-                               g_boot_image_endpoint)) {
+                               g_boot_image_endpoint,
+                               g_virtio_context_installed
+                                   ? kVirtioDeviceCapabilityId
+                                   : 0)) {
     Panic("unable to launch EROFS module smoke process");
   }
 
@@ -2857,7 +3022,9 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
 
   g_syscalls.Initialize(
       &g_processes, &g_messages,
-      UserRangeCheck{nullptr, KernelUserRangeMapped, KernelUserRangeWritable});
+      UserRangeCheck{nullptr, KernelUserRangeMapped, KernelUserRangeWritable},
+      DeviceDmaOperations{nullptr, AllocateVirtioDmaPage,
+                          FreeVirtioDmaPage});
   for (uint32_t process_index = 0; process_index < 3; ++process_index) {
     ProcessInfo info{};
     if (!g_processes.Get(processes[process_index], &info))
@@ -3170,6 +3337,7 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
                      ProcessId process_id) {
   WakeList wakes;
   const uint32_t service_count = g_boot_services.ProcessExited(process_id);
+  ReleaseProcessDmaPages(process_id);
   g_messages.DestroyProcess(process_id, &wakes);
   ApplyMessageWakes(wakes);
   if (g_scheduler.Exit(process_id) != ProcessStatus::kOk)
@@ -3186,6 +3354,7 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
     ActivateAddressSpace(next_info.address_space_root);
     if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
       Panic("unable to destroy user process");
+    ReleaseProcessDmaPages(process_id);
     if (process_id == g_module_smoke_process) {
       if (service_count != 0)
         Panic("unexpected kernel service registration on module exit");
@@ -3206,6 +3375,7 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
   // Destroy the old address space only after switching away from it.
   if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
     Panic("unable to destroy user process");
+  ReleaseProcessDmaPages(process_id);
   if (process_id == g_module_smoke_process) {
     if (service_count != 0)
       Panic("unexpected kernel service registration on module exit");

@@ -6,6 +6,7 @@
 #include "ooos/folder_protocol.h"
 #include "ooos/filesystem_protocol.h"
 #include "ooos/module_smoke_protocol.h"
+#include "ooos/native_syscall.h"
 #include "ooos/vfs_file_protocol.h"
 
 namespace {
@@ -16,9 +17,15 @@ constexpr uint64_t kClose = 6;
 constexpr uint64_t kExit = 7;
 constexpr uint64_t kCreateEndpoint = 8;
 constexpr uint64_t kOpenSendHandle = 9;
+constexpr uint64_t kDeviceDmaAllocate =
+    static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceDmaAllocate);
+constexpr uint64_t kDeviceDmaFree =
+    static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceDmaFree);
 constexpr uint8_t kDiscoveryVersion = 1;
 constexpr uint8_t kDiscoveryRegister = 2;
 constexpr uint32_t kDiscoveryRequestId = 0x534d4f4bu;
+constexpr uint64_t kDmaSmokeAddress = 0x803FFF9000ULL;
+constexpr uint64_t kDmaSmokePattern = 0x4F4F4F53444D4131ULL;
 
 uint8_t g_block_request_wire[ooos::module::kBlockMaximumMessageBytes]{};
 uint8_t g_block_reply_wire[ooos::module::kBlockMaximumMessageBytes]{};
@@ -84,6 +91,23 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   const uint32_t boot_image_handle = Read32(startup_info + 12);
   const uint32_t discovery_endpoint = Read32(startup_info + 8);
   if (discovery_endpoint == 0) Fail();
+
+  if (startup_handle_count >= 2) {
+    const uint32_t device_handle = Read32(startup_info + 16);
+    uint64_t dma_iova = 0;
+    if (Call(kDeviceDmaAllocate, device_handle, kDmaSmokeAddress,
+             reinterpret_cast<uint64_t>(&dma_iova)) != 0 ||
+        dma_iova < 0x200000) {
+      Fail();
+    }
+    volatile uint64_t* dma_page =
+        reinterpret_cast<volatile uint64_t*>(kDmaSmokeAddress);
+    *dma_page = kDmaSmokePattern;
+    if (*dma_page != kDmaSmokePattern ||
+        Call(kDeviceDmaFree, device_handle, kDmaSmokeAddress) != 0) {
+      Fail();
+    }
+  }
 
   uint32_t discovery_send = 0;
   uint32_t service_receive = 0;

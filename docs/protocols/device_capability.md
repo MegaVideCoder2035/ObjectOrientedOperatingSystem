@@ -25,10 +25,10 @@ process-scoped entries and cannot be used by endpoint syscalls. The launch
 handoff is implemented. Syscalls 12 and 13 define one-page allocation and
 release: the driver supplies an aligned user virtual address, and the kernel
 returns only an IOVA. Dispatch validates the device handle, alignment, and
-output pointer. The callbacks that install and tear down real user and IOMMU
-mappings are not connected yet. The VT-d page-table helper can clear an
-existing 4 KiB IOVA leaf; the kernel must still invalidate IOTLB state before
-reclaiming its page.
+output pointer. The QEMU ABI smoke exercises the real kernel callbacks,
+including process and device mapping plus release. The kernel invalidates
+IOTLB state before reclaiming a page. The current review still tracks a
+missing memory fence before invalidation commands.
 
 ## First implementation target
 

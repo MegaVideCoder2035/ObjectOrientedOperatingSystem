@@ -149,3 +149,8 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-25: VT-d second-level page teardown clears only an existing aligned
   4 KiB leaf and reports absent mappings. It does not free page-table or data
   pages, leaving reclamation to the owner after IOTLB invalidation.
+- 2026-12-25: QEMU ring-3 smoke allocates a kernel-owned page, writes it through
+  the process mapping, and frees it through the scoped device handle. Allocation
+  records bind process, capability, user VA, IOVA, and physical page; exit also
+  attempts teardown. Review Finding 31 tracks a missing fence before register
+  invalidation.
