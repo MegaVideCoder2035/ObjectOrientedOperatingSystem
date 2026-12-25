@@ -58,6 +58,11 @@ stays disabled. Syscall 14 reads aligned values only from the assigned
 function's PCI configuration space; syscalls 15 and 16 read and write aligned
 1, 2, or 4-byte values in the validated virtio capability regions. The ABI
 smoke checks the PCI identifiers and reads/writes the common feature selector.
+The kernel keeps PCI bus mastering disabled until the ring-3 driver has
+configured a virtqueue and the kernel has verified that its descriptor,
+available, and used rings lie in DMA pages allocated to that process and
+device capability. Enabling bus mastering is a separate kernel-mediated
+operation gated on that validation.
 At boot, the kernel probes the target's memory BAR sizes with decode disabled,
 restores each BAR and the command register, and forces bus mastering off. QEMU
 reports valid 4 KiB and 16 KiB memory BARs. The kernel parses the virtio common,

@@ -36,7 +36,9 @@ capability length and probed BAR, and rejects misaligned accesses. Reads write
 a u32 result to a validated writable user address. Device register pages are
 mapped with write-through and cache-disable flags. The ring-3 ABI smoke reads
 and writes the common feature selector; virtqueue setup and bus mastering are
-still disabled.
+still disabled. Future queue setup must use kernel-allocated pages. The kernel
+must verify that each descriptor, available, and used ring fits within the
+driver's approved DMA allocations before it permits bus-master enable.
 
 Before granting MMIO access, boot disables I/O/memory decode and bus mastering,
 probes the target's memory BAR sizes, restores the BARs, and restores the
