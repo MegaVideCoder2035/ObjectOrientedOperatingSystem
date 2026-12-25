@@ -45,10 +45,12 @@ struct DevicePciOperations {
 
 struct DeviceMmioOperations {
   void* context;
-  MessageStatus (*read)(void* context, uint32_t capability_id,
+  MessageStatus (*read)(void* context, ObjectId process,
+                        uint32_t capability_id,
                         uint8_t config_type, uint32_t offset, uint8_t width,
                         uint32_t* out_value);
-  MessageStatus (*write)(void* context, uint32_t capability_id,
+  MessageStatus (*write)(void* context, ObjectId process,
+                         uint32_t capability_id,
                          uint8_t config_type, uint32_t offset, uint8_t width,
                          uint32_t value);
 };

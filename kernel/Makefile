@@ -48,10 +48,16 @@ $(BUILD)/pci.o: $(ROOT)/kernel/pci.cpp \
 	$(ROOT)/kernel/include/ooos/pci.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/virtio_queue.o: $(ROOT)/kernel/virtio_queue.cpp \
+	$(ROOT)/kernel/include/ooos/virtio_queue.h \
+	$(ROOT)/core/include/ooos/object.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
 	$(ROOT)/module/include/ooos/boot_image_protocol.h \
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
 	$(ROOT)/kernel/include/ooos/module_memory_target.h \
+	$(ROOT)/kernel/include/ooos/virtio_queue.h \
 	$(ROOT)/core/include/ooos/wire.h \
 	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/core/include/ooos/erofs.h \
 	$(ROOT)/kernel/include/ooos/erofs_boot_image.h \
@@ -271,7 +277,7 @@ $(BUILD)/file_service.o: $(ROOT)/kernel/file_service.cpp \
 	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o $(BUILD)/kernel.o $(BUILD)/serial.o $(BUILD)/cpu.o \
+$(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o $(BUILD)/virtio_queue.o $(BUILD)/kernel.o $(BUILD)/serial.o $(BUILD)/cpu.o \
 	$(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o $(BUILD)/process_launch.o \
 	$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o \
 	$(BUILD)/native_messages.o $(BUILD)/syscall_handler.o \
@@ -286,7 +292,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 	$(BUILD)/file_protocol.o $(BUILD)/file_service.o $(BUILD)/runtime.o \
 	$(BUILD)/allocator.o $(BUILD)/kernel_allocator.o \
 	$(BUILD)/mkerois $(BUILD)/boot.erofs $(ROOT)/kernel/linker.ld
-	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o $(BUILD)/kernel.o $(BUILD)/serial.o \
+	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o $(BUILD)/virtio_queue.o $(BUILD)/kernel.o $(BUILD)/serial.o \
 		$(BUILD)/cpu.o $(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o \
 		$(BUILD)/process_launch.o \
 		$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o $(BUILD)/native_messages.o \
@@ -346,6 +352,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE)
 	grep -F "OOOS: virtio PCI capability regions validated" "$$serial_log"; \
 	grep -F "OOOS: ring-3 virtio MMIO read passed" "$$serial_log"; \
 	grep -F "OOOS: ring-3 virtio MMIO write passed" "$$serial_log"; \
+	grep -F "OOOS: virtio queue DMA range rejected" "$$serial_log"; \
 	grep -F "OOOS: virtio block DMA context installed" "$$serial_log"; \
 	grep -F "0x0000000000100000" "$$serial_log"; \
 	grep -F "OOOS: ring-3 PCI config read passed" "$$serial_log"; \

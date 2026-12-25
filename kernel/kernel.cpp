@@ -30,6 +30,7 @@
 #include "ooos/syscall.h"
 #include "ooos/syscall_handler.h"
 #include "ooos/timer.h"
+#include "ooos/virtio_queue.h"
 #include "ooos/vfs.h"
 #include "ooos/wire.h"
 
@@ -102,6 +103,9 @@ uint16_t g_virtio_domain_id = 0;
 uint64_t g_virtio_second_level_root = 0;
 uint32_t g_virtio_vtd_unit = kMaximumDmarUnits;
 uint64_t g_next_virtio_iova = 0x200000;
+bool g_virtio_queue_ready = false;
+ProcessId g_virtio_queue_owner = 0;
+uint32_t g_virtio_queue_capability_id = 0;
 
 constexpr uint32_t kVirtioDeviceCapabilityId = 1;
 constexpr uint32_t kMaximumDeviceDmaPages = 16;
@@ -482,6 +486,13 @@ MessageStatus ReleaseDeviceDmaPage(DeviceDmaPage* allocation) {
   if (allocation == nullptr || !allocation->occupied) {
     return MessageStatus::kInvalidHandle;
   }
+  if (g_virtio_queue_ready && allocation->process == g_virtio_queue_owner &&
+      allocation->capability_id == g_virtio_queue_capability_id) {
+    g_virtio_queue_ready = false;
+    g_virtio_queue_owner = 0;
+    g_virtio_queue_capability_id = 0;
+    g_virtio_queue_capability_id = 0;
+  }
   ProcessInfo process{};
   if (allocation->user_mapped) {
     if (!g_processes.Get(allocation->process, &process)) {
@@ -638,6 +649,40 @@ MessageStatus ReadVirtioPciConfig(void* context, uint32_t capability_id,
   return MessageStatus::kOk;
 }
 
+bool VirtioDmaRangeOwned(void* context, ObjectId process_id,
+                         uint32_t capability_id, uint64_t iova,
+                         uint64_t length) {
+  (void)context;
+  if (length == 0 || iova > UINT64_MAX - length) return false;
+  uint64_t cursor = iova;
+  uint64_t remaining = length;
+  while (remaining != 0) {
+    const DeviceDmaPage* matching = nullptr;
+    uint64_t page_offset = 0;
+    for (const DeviceDmaPage& allocation : g_device_dma_pages) {
+      if (!allocation.occupied || !allocation.user_mapped ||
+          !allocation.iova_leaf_present ||
+          allocation.invalidation_pending || allocation.process != process_id ||
+          allocation.capability_id != capability_id || cursor < allocation.iova) {
+        continue;
+      }
+      const uint64_t offset = cursor - allocation.iova;
+      if (offset < kPageSize) {
+        matching = &allocation;
+        page_offset = offset;
+        break;
+      }
+    }
+    if (matching == nullptr) return false;
+    const uint64_t bytes_in_page = kPageSize - page_offset;
+    const uint64_t covered = remaining < bytes_in_page ? remaining
+                                                       : bytes_in_page;
+    cursor += covered;
+    remaining -= covered;
+  }
+  return true;
+}
+
 bool VirtioMmioPhysicalAddress(uint32_t capability_id, uint8_t config_type,
                                uint32_t offset, uint8_t width,
                                uint64_t* physical_address) {
@@ -670,10 +715,12 @@ bool VirtioMmioPhysicalAddress(uint32_t capability_id, uint8_t config_type,
   return true;
 }
 
-MessageStatus ReadVirtioMmio(void* context, uint32_t capability_id,
+MessageStatus ReadVirtioMmio(void* context, ObjectId process_id,
+                             uint32_t capability_id,
                              uint8_t config_type, uint32_t offset,
                              uint8_t width, uint32_t* out_value) {
   (void)context;
+  (void)process_id;
   uint64_t address = 0;
   if (out_value == nullptr ||
       !VirtioMmioPhysicalAddress(capability_id, config_type, offset, width,
@@ -699,7 +746,71 @@ MessageStatus ReadVirtioMmio(void* context, uint32_t capability_id,
   return MessageStatus::kOk;
 }
 
-MessageStatus WriteVirtioMmio(void* context, uint32_t capability_id,
+bool ReadVirtioCommon16(ObjectId process_id, uint32_t capability_id,
+                       uint32_t offset, uint16_t* value) {
+  uint32_t result = 0;
+  if (value == nullptr ||
+      ReadVirtioMmio(nullptr, process_id, capability_id, 1, offset, 2,
+                     &result) != MessageStatus::kOk) {
+    return false;
+  }
+  *value = static_cast<uint16_t>(result);
+  return true;
+}
+
+bool ReadVirtioCommon64(ObjectId process_id, uint32_t capability_id,
+                       uint32_t offset, uint64_t* value) {
+  uint32_t low = 0;
+  uint32_t high = 0;
+  if (value == nullptr ||
+      ReadVirtioMmio(nullptr, process_id, capability_id, 1, offset, 4, &low) !=
+          MessageStatus::kOk ||
+      ReadVirtioMmio(nullptr, process_id, capability_id, 1, offset + 4, 4,
+                     &high) != MessageStatus::kOk) {
+    return false;
+  }
+  *value = (static_cast<uint64_t>(high) << 32) | low;
+  return true;
+}
+
+MessageStatus ValidateVirtioQueueEnable(ObjectId process_id,
+                                        uint32_t capability_id) {
+  uint16_t queue_count = 0;
+  uint16_t queue_index = 0;
+  uint16_t queue_size = 0;
+  uint16_t queue_enable = 0;
+  uint64_t descriptors = 0;
+  uint64_t available = 0;
+  uint64_t used = 0;
+  if (!ReadVirtioCommon16(process_id, capability_id, 18, &queue_count) ||
+      !ReadVirtioCommon16(process_id, capability_id, 22, &queue_index) ||
+      !ReadVirtioCommon16(process_id, capability_id, 24, &queue_size) ||
+      !ReadVirtioCommon16(process_id, capability_id, 28, &queue_enable) ||
+      !ReadVirtioCommon64(process_id, capability_id, 32, &descriptors) ||
+      !ReadVirtioCommon64(process_id, capability_id, 40, &available) ||
+      !ReadVirtioCommon64(process_id, capability_id, 48, &used)) {
+    return MessageStatus::kInvalidMessage;
+  }
+  if (queue_enable != 0) {
+    return MessageStatus::kInvalidMessage;
+  }
+  const VirtioQueueAddresses addresses{descriptors, available, used};
+  const VirtioQueueStatus validation = ValidateVirtioQueue(
+      process_id, capability_id, queue_index, queue_count, queue_size,
+      queue_size, addresses, VirtioDmaRangeOwned, nullptr);
+  if (validation != VirtioQueueStatus::kOk) {
+    if (validation == VirtioQueueStatus::kDmaRangeDenied) {
+      WriteSerialLine("OOOS: virtio queue DMA range rejected");
+    } else {
+      WriteSerialLine("OOOS: virtio queue configuration rejected");
+    }
+    return MessageStatus::kPermissionDenied;
+  }
+  return MessageStatus::kOk;
+}
+
+MessageStatus WriteVirtioMmio(void* context, ObjectId process_id,
+                              uint32_t capability_id,
                               uint8_t config_type, uint32_t offset,
                               uint8_t width, uint32_t value) {
   (void)context;
@@ -707,6 +818,45 @@ MessageStatus WriteVirtioMmio(void* context, uint32_t capability_id,
   if (!VirtioMmioPhysicalAddress(capability_id, config_type, offset, width,
                                  &address)) {
     return MessageStatus::kPermissionDenied;
+  }
+  if (config_type == 1 && offset == 28) {
+    if (width != 2 || value > 1) return MessageStatus::kInvalidMessage;
+    if (value == 1) {
+      const MessageStatus queue_status =
+          ValidateVirtioQueueEnable(process_id, capability_id);
+      if (queue_status != MessageStatus::kOk) return queue_status;
+    }
+  }
+  if (config_type == 1 &&
+      (offset == 22 || offset == 24 || offset == 28 ||
+       (offset >= 32 && offset < 56) ||
+       (offset == 20 && width == 1 && value == 0))) {
+    if ((offset == 22 || offset == 24 || offset == 28) && width != 2) {
+      return MessageStatus::kInvalidMessage;
+    }
+    if (offset >= 32 && (width != 4 || ((offset - 32) % 4) != 0)) {
+      return MessageStatus::kInvalidMessage;
+    }
+    if (offset == 22) {
+      uint16_t queue_count = 0;
+      if (!ReadVirtioCommon16(process_id, capability_id, 18, &queue_count) ||
+          value >= queue_count) {
+        return MessageStatus::kInvalidMessage;
+      }
+    }
+    if (offset == 24) {
+      uint16_t maximum = 0;
+      const uint16_t requested = static_cast<uint16_t>(value);
+      if (value > UINT16_MAX ||
+          !ReadVirtioCommon16(process_id, capability_id, 24, &maximum) ||
+          requested == 0 || (requested & (requested - 1)) != 0 ||
+          requested > maximum || requested > 256) {
+        return MessageStatus::kInvalidMessage;
+      }
+    }
+    g_virtio_queue_ready = false;
+    g_virtio_queue_owner = 0;
+    g_virtio_queue_capability_id = 0;
   }
   const uint64_t page = address & ~(kPageSize - 1);
   const MemoryStatus mapping = MapDevicePage(page, page, kPageWritable);
@@ -726,6 +876,12 @@ MessageStatus WriteVirtioMmio(void* context, uint32_t capability_id,
   __asm__ volatile("mfence" : : : "memory");
   if (config_type == 1 && offset == 0 && width == 4) {
     WriteSerialLine("OOOS: ring-3 virtio MMIO write passed");
+  }
+  if (config_type == 1 && offset == 28 && width == 2 && value == 1) {
+    g_virtio_queue_ready = true;
+    g_virtio_queue_owner = process_id;
+    g_virtio_queue_capability_id = capability_id;
+    WriteSerialLine("OOOS: virtio queue DMA ranges validated");
   }
   return MessageStatus::kOk;
 }

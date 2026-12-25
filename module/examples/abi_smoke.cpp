@@ -115,7 +115,36 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     if (Call(kDeviceMmioRead, device_handle, 1, 0, 4,
              reinterpret_cast<uint64_t>(&feature_selector)) != 0 ||
         Call(kDeviceMmioWrite, device_handle, 1, 0, 4,
-             feature_selector) != 0) {
+             feature_selector) != 0 ||
+        Call(kDeviceMmioWrite, device_handle, 1, 20, 1, 0) != 0) {
+      Fail();
+    }
+    uint32_t queue_count = 0;
+    uint32_t queue_size = 0;
+    if (Call(kDeviceMmioRead, device_handle, 1, 18, 2,
+             reinterpret_cast<uint64_t>(&queue_count)) != 0 ||
+        Call(kDeviceMmioRead, device_handle, 1, 24, 2,
+             reinterpret_cast<uint64_t>(&queue_size)) != 0 ||
+        queue_count == 0 || queue_size == 0 || queue_size > 256 ||
+        (queue_size & (queue_size - 1)) != 0 ||
+        Call(kDeviceMmioWrite, device_handle, 1, 22, 2, 0) != 0) {
+      Fail();
+    }
+    // Distinct ring bases are not backed by this process's approved DMA pages.
+    // The kernel must reject queue_enable before the value reaches hardware.
+    const uint32_t unowned_ring_bases[] = {0x400000, 0, 0x401000, 0,
+                                           0x402000, 0};
+    for (uint32_t index = 0; index < 6; ++index) {
+      if (Call(kDeviceMmioWrite, device_handle, 1, 32 + index * 4, 4,
+               unowned_ring_bases[index]) != 0) {
+        Fail();
+      }
+    }
+    if (Call(kDeviceMmioWrite, device_handle, 1, 28, 2, 1) == 0) Fail();
+    uint32_t pci_command = 0;
+    if (Call(kDevicePciConfigRead, device_handle, 4, 2,
+             reinterpret_cast<uint64_t>(&pci_command)) != 0 ||
+        (pci_command & 4u) != 0) {
       Fail();
     }
     uint64_t dma_iova = 0;

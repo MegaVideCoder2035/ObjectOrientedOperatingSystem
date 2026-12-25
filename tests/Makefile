@@ -24,6 +24,7 @@ SHARED_OBJECTS += $(BUILD)/block_protocol.o
 SHARED_OBJECTS += $(BUILD)/elf_loader.o $(BUILD)/module_memory_target.o
 SHARED_OBJECTS += $(BUILD)/iommu.o
 SHARED_OBJECTS += $(BUILD)/pci.o
+SHARED_OBJECTS += $(BUILD)/virtio_queue.o
 
 TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/serialization/*_test.cpp) \
@@ -190,6 +191,11 @@ $(BUILD)/iommu.o: $(ROOT)/kernel/iommu.cpp \
 
 $(BUILD)/pci.o: $(ROOT)/kernel/pci.cpp \
 	$(ROOT)/kernel/include/ooos/pci.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/virtio_queue.o: $(ROOT)/kernel/virtio_queue.cpp \
+	$(ROOT)/kernel/include/ooos/virtio_queue.h \
+	$(ROOT)/core/include/ooos/object.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/erofs_file_system.o: $(ROOT)/kernel/erofs/erofs_file_system.cpp \

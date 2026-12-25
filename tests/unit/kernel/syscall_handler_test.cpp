@@ -93,6 +93,7 @@ struct TestDevicePci {
 };
 
 struct TestDeviceMmio {
+  ObjectId process;
   uint32_t capability_id;
   uint8_t config_type;
   uint32_t offset;
@@ -114,10 +115,12 @@ MessageStatus ReadDeviceConfig(void* context, uint32_t capability_id,
   return MessageStatus::kOk;
 }
 
-MessageStatus ReadDeviceMmio(void* context, uint32_t capability_id,
+MessageStatus ReadDeviceMmio(void* context, ObjectId process,
+                             uint32_t capability_id,
                              uint8_t config_type, uint32_t offset,
                              uint8_t width, uint32_t* out_value) {
   TestDeviceMmio* mmio = static_cast<TestDeviceMmio*>(context);
+  mmio->process = process;
   mmio->capability_id = capability_id;
   mmio->config_type = config_type;
   mmio->offset = offset;
@@ -128,10 +131,12 @@ MessageStatus ReadDeviceMmio(void* context, uint32_t capability_id,
   return MessageStatus::kOk;
 }
 
-MessageStatus WriteDeviceMmio(void* context, uint32_t capability_id,
+MessageStatus WriteDeviceMmio(void* context, ObjectId process,
+                              uint32_t capability_id,
                               uint8_t config_type, uint32_t offset,
                               uint8_t width, uint32_t value) {
   TestDeviceMmio* mmio = static_cast<TestDeviceMmio*>(context);
+  mmio->process = process;
   mmio->capability_id = capability_id;
   mmio->config_type = config_type;
   mmio->offset = offset;
@@ -750,6 +755,7 @@ int DeviceMmioDispatchRequiresDeviceAndRegion() {
   OOOS_CHECK(outcome.status == MessageStatus::kOk);
   OOOS_CHECK(value == 0x1234 && fixture.mmio.reads == 1);
   OOOS_CHECK(fixture.mmio.capability_id == 0x41 &&
+             fixture.mmio.process == fixture.owner &&
              fixture.mmio.config_type == 1 && fixture.mmio.offset == 0x20 &&
              fixture.mmio.width == 4);
   outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDeviceMmioWrite,

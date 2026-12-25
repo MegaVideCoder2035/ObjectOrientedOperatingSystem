@@ -170,3 +170,7 @@ This file tracks concrete readability and maintenance work. It complements
   recheck access width/alignment and BAR bounds at dispatch, and use explicit
   uncached leaf flags for device pages. Translation reporting preserves leaf
   PWT/PCD bits without treating cache controls as access permissions.
+- 2026-12-25: Virtqueue validation is isolated in `kernel/virtio_queue.cpp`.
+  The MMIO adapter reads the common-config fields, then uses one pure helper to
+  check queue bounds, ring sizes, alignment, overflow, overlap, and DMA
+  ownership before publishing queue readiness.

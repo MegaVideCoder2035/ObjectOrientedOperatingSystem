@@ -283,7 +283,7 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
         if (is_read) {
           uint32_t value = 0;
           status = device_mmio_.read(
-              device_mmio_.context, capability_id,
+              device_mmio_.context, caller, capability_id,
               static_cast<uint8_t>(raw_region),
               static_cast<uint32_t>(raw_offset),
               static_cast<uint8_t>(raw_width), &value);
@@ -292,7 +292,7 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
           }
         } else {
           status = device_mmio_.write(
-              device_mmio_.context, capability_id,
+              device_mmio_.context, caller, capability_id,
               static_cast<uint8_t>(raw_region),
               static_cast<uint32_t>(raw_offset),
               static_cast<uint8_t>(raw_width),
