@@ -47,6 +47,12 @@ receive arbitrary physical DMA authority. QEMU Intel VT-d is the first IOMMU
 target. A ring-3 virtio-blk module owns virtqueue policy and talks to VFS clients
 through the block protocol. Until IOMMU translation is active, no bus-mastering
 device capability may be granted.
+
+The process handle table can carry opaque kernel-assigned device capabilities
+alongside endpoint handles. The launcher writes both kinds into the existing
+ordered startup handle list; endpoint operations reject a device handle. The
+QEMU context currently has no ring-3 recipient because the virtio module and
+device-operation syscalls are not implemented yet.
 The kernel can now parse ACPI DMAR through the firmware RSDP and RSDT/XSDT
 tables and map/read the remapping-unit version and capabilities. VT-d
 translation starts with empty root tables (deny-all). Boot scans conventional

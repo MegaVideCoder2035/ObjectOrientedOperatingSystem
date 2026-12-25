@@ -155,6 +155,30 @@ int CloseNoReuse() {
   return 0;
 }
 
+int DeviceHandleIsProcessScopedAndNotAnEndpoint() {
+  TestAllocator allocator{0, 0, false};
+  HandleTable table;
+  table.Initialize(MemoryFor(&allocator));
+  Handle device = kInvalidHandle;
+  OOOS_CHECK(table.AddDevice(0x41, &device) == MessageStatus::kOk);
+  OOOS_CHECK(device == 0);
+  uint32_t capability_id = 0;
+  OOOS_CHECK(table.ResolveDevice(device, &capability_id) == MessageStatus::kOk);
+  OOOS_CHECK(capability_id == 0x41);
+  EndpointId endpoint = 0;
+  OOOS_CHECK(table.Lookup(device, 0, &endpoint) == MessageStatus::kInvalidHandle);
+  OOOS_CHECK(table.ResolveDevice(1, &capability_id) ==
+             MessageStatus::kInvalidHandle);
+  OOOS_CHECK(table.Add(1, ooos::kRightDevice, &device) ==
+             MessageStatus::kInvalidMessage);
+  OOOS_CHECK(table.Close(device, nullptr, nullptr) == MessageStatus::kOk);
+  OOOS_CHECK(table.ResolveDevice(device, &capability_id) ==
+             MessageStatus::kClosedHandle);
+  table.Shutdown();
+  OOOS_CHECK(allocator.frees == allocator.allocations);
+  return 0;
+}
+
 int DynamicGrowth() {
   TestAllocator allocator{0, 0, false};
   HandleTable table;
@@ -303,6 +327,7 @@ int main() {
   const TestCase tests[] = {
       {"handle.allocate_and_lookup", AllocateAndLookup},
       {"handle.close_no_reuse", CloseNoReuse},
+      {"handle.device_handle_is_process_scoped", DeviceHandleIsProcessScopedAndNotAnEndpoint},
       {"handle.dynamic_growth", DynamicGrowth},
       {"handle.allocation_failure", AllocationFailure},
       {"handle.process_isolation", ProcessIsolation},

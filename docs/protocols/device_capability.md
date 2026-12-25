@@ -19,6 +19,12 @@ virtqueue layout and request scheduling. Interrupt completion is delivered to
 the owning process through a waitable kernel event associated with the
 capability.
 
+The kernel assigns a device capability when it launches the driver and places
+it in the process's ordered initial handle list. Device handles are opaque,
+process-scoped entries and cannot be used by endpoint syscalls. The launch
+handoff is implemented; capability operations and driver-visible DMA buffers
+are not yet implemented.
+
 ## First implementation target
 
 The first IOMMU target is QEMU Intel VT-d. The kernel discovers and parses the

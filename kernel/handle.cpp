@@ -36,7 +36,7 @@ MessageStatus HandleTable::EnsureCapacity(uint32_t needed) {
     entries[index] = entries_[index];
   }
   for (uint32_t index = capacity_; index < new_capacity; ++index) {
-    entries[index] = Entry{0, 0, false};
+    entries[index] = Entry{0, 0, 0, false, false};
   }
   if (entries_ != nullptr && memory_.free != nullptr) {
     memory_.free(memory_.context, entries_,
@@ -50,7 +50,8 @@ MessageStatus HandleTable::EnsureCapacity(uint32_t needed) {
 MessageStatus HandleTable::Add(EndpointId endpoint, HandleRights rights,
                                Handle* handle) {
   if (handle == nullptr) return MessageStatus::kInvalidMessage;
-  if (rights == 0 || (rights & ~kAllHandleRights) != 0) {
+  if (rights == 0 || (rights & ~kAllHandleRights) != 0 ||
+      (rights & kRightDevice) != 0) {
     return MessageStatus::kInvalidMessage;
   }
   // Keep kInvalidHandle free as the sentinel value.
@@ -59,7 +60,26 @@ MessageStatus HandleTable::Add(EndpointId endpoint, HandleRights rights,
   if (grow != MessageStatus::kOk) return grow;
   Entry& entry = entries_[next_handle_];
   entry.endpoint = endpoint;
+  entry.capability_id = 0;
   entry.rights = rights;
+  entry.is_device = false;
+  entry.occupied = true;
+  *handle = next_handle_++;
+  return MessageStatus::kOk;
+}
+
+MessageStatus HandleTable::AddDevice(uint32_t capability_id, Handle* handle) {
+  if (capability_id == 0 || handle == nullptr) {
+    return MessageStatus::kInvalidMessage;
+  }
+  if (next_handle_ >= kInvalidHandle - 1) return MessageStatus::kOutOfMemory;
+  const MessageStatus grow = EnsureCapacity(next_handle_ + 1);
+  if (grow != MessageStatus::kOk) return grow;
+  Entry& entry = entries_[next_handle_];
+  entry.endpoint = 0;
+  entry.capability_id = capability_id;
+  entry.rights = kRightClose | kRightDevice;
+  entry.is_device = true;
   entry.occupied = true;
   *handle = next_handle_++;
   return MessageStatus::kOk;
@@ -72,8 +92,23 @@ MessageStatus HandleTable::Resolve(Handle handle, EndpointId* endpoint,
   }
   const Entry& entry = entries_[handle];
   if (!entry.occupied) return MessageStatus::kClosedHandle;
+  if (entry.is_device) return MessageStatus::kInvalidHandle;
   if (endpoint != nullptr) *endpoint = entry.endpoint;
   if (rights != nullptr) *rights = entry.rights;
+  return MessageStatus::kOk;
+}
+
+MessageStatus HandleTable::ResolveDevice(Handle handle,
+                                         uint32_t* capability_id) const {
+  if (handle == kInvalidHandle || handle >= next_handle_) {
+    return MessageStatus::kInvalidHandle;
+  }
+  const Entry& entry = entries_[handle];
+  if (!entry.occupied) return MessageStatus::kClosedHandle;
+  if (!entry.is_device || (entry.rights & kRightDevice) == 0) {
+    return MessageStatus::kInvalidHandle;
+  }
+  if (capability_id != nullptr) *capability_id = entry.capability_id;
   return MessageStatus::kOk;
 }
 

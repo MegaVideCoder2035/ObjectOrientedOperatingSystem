@@ -20,6 +20,7 @@ constexpr HandleRights kRightSend = 1u << 0;
 constexpr HandleRights kRightReceive = 1u << 1;
 constexpr HandleRights kRightClose = 1u << 2;
 constexpr HandleRights kRightWait = 1u << 3;
+constexpr HandleRights kRightDevice = 1u << 4;
 constexpr HandleRights kAllHandleRights =
     kRightSend | kRightReceive | kRightClose | kRightWait;
 
@@ -31,8 +32,8 @@ struct HandleMemory {
   void (*free)(void* context, void* memory, uint64_t size);
 };
 
-// Handle table for one process. The table stores only the mapping from handle
-// number to endpoint and rights; endpoint state lives in the message layer.
+// Handle table for one process. Entries reference either an endpoint or a
+// kernel-assigned device capability; endpoint state lives in the message layer.
 class HandleTable {
  public:
   static constexpr uint32_t kInitialCapacity = 16;
@@ -47,15 +48,19 @@ class HandleTable {
 
   // Adds a handle for `endpoint` with `rights`. The new number is never reused.
   MessageStatus Add(EndpointId endpoint, HandleRights rights, Handle* handle);
+  // Adds a device capability handle. `capability_id` is kernel-assigned and
+  // meaningful only to the kernel's device capability manager.
+  MessageStatus AddDevice(uint32_t capability_id, Handle* handle);
 
   // Resolves `handle` to its endpoint and checks `required_right`. A zero
   // required_right skips the rights check.
   MessageStatus Lookup(Handle handle, HandleRights required_right,
                        EndpointId* endpoint) const;
 
-  // Resolves `handle` to its endpoint and rights without a rights check.
+  // Resolves an endpoint handle and its rights without a rights check.
   MessageStatus Resolve(Handle handle, EndpointId* endpoint,
                         HandleRights* rights) const;
+  MessageStatus ResolveDevice(Handle handle, uint32_t* capability_id) const;
 
   // Closes the caller's handle. Closing a receive handle also closes the
   // endpoint; the message layer applies that rule. This table only records
@@ -73,7 +78,9 @@ class HandleTable {
  private:
   struct Entry {
     EndpointId endpoint;
+    uint32_t capability_id;
     HandleRights rights;
+    bool is_device;
     bool occupied;
   };
 

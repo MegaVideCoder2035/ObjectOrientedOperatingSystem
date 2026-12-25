@@ -135,3 +135,7 @@ This file tracks concrete readability and maintenance work. It complements
   BDF instead of treating a non-include-all remapping unit as global. The IOTLB
   register offset is accepted from its architectural unit encoding rather than
   assuming QEMU places it at or above 0x100.
+- 2026-12-25: process handle entries distinguish endpoints from opaque
+  kernel-assigned device capabilities. Endpoint resolution rejects a device
+  handle, while launch startup preserves the existing ordered handle list and
+  tests the handoff without exposing the kernel capability identifier.

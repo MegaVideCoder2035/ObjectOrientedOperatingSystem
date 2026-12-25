@@ -11,6 +11,7 @@ namespace {
 using ooos::EndpointId;
 using ooos::Handle;
 using ooos::HandleMemory;
+using ooos::HandleTable;
 using ooos::MessageMemory;
 using ooos::MessageStatus;
 using ooos::NativeMessages;
@@ -168,7 +169,11 @@ int LaunchWithInitialHandles() {
   OOOS_CHECK(fixture.messages.CreateEndpoint(child, true, &second,
                                              &second_endpoint) ==
              MessageStatus::kOk);
-  OOOS_CHECK(first == 0 && second == 1);
+  HandleTable* handles = fixture.messages.Handles().Find(child);
+  OOOS_CHECK(handles != nullptr);
+  Handle device = 0;
+  OOOS_CHECK(handles->AddDevice(0x41, &device) == MessageStatus::kOk);
+  OOOS_CHECK(first == 0 && second == 1 && device == 2);
 
   TestWriter writer{};
   constexpr uint32_t kDiscoveryEndpoint = 0x00030001u;
@@ -179,7 +184,7 @@ int LaunchWithInitialHandles() {
              StartupInfoLayout::kVersion);
   OOOS_CHECK(
       ooos::wire::Read32(&writer.bytes[StartupInfoLayout::kHandleCountOffset]) ==
-      2);
+      3);
   OOOS_CHECK(ooos::wire::Read32(
                  &writer.bytes[StartupInfoLayout::kDiscoveryEndpointOffset]) ==
              kDiscoveryEndpoint);
@@ -188,7 +193,13 @@ int LaunchWithInitialHandles() {
   OOOS_CHECK(
       ooos::wire::Read32(&writer.bytes[StartupInfoLayout::kHandlesOffset + 4]) ==
       1);
-  OOOS_CHECK(writer.calls == 5);
+  OOOS_CHECK(ooos::wire::Read32(
+                 &writer.bytes[StartupInfoLayout::kHandlesOffset + 8]) == 2);
+  uint32_t capability_id = 0;
+  OOOS_CHECK(handles->ResolveDevice(device, &capability_id) ==
+             MessageStatus::kOk);
+  OOOS_CHECK(capability_id == 0x41);
+  OOOS_CHECK(writer.calls == 6);
 
   Shutdown(&fixture);
   OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);

@@ -205,9 +205,11 @@ process. The kernel launcher follows this contract:
 
 1. The launcher creates the process record and maps the child image, stack,
    and data pages in the child address space.
-2. The launcher may create initial handles in the child handle table. It owns
-   the endpoints, or creates send handles for the child. Handle numbers start
-   at 0 in creation order. Every initial handle must still be open at launch.
+2. The launcher may create initial handles in the child handle table. These
+   can be endpoint handles or kernel-assigned device capability handles. The
+   launcher owns the endpoints, or creates send handles for the child. Handle
+   numbers start at 0 in creation order. Every initial handle must still be
+   open at launch.
 3. The launcher calls the process launcher with the child process, entry point,
    stack top, startup info address, and discovery endpoint ID. The launcher
    writes the startup info block through a memory writer. The kernel writer
@@ -228,8 +230,9 @@ The block size is `12 + 4 * handle_count` bytes. The whole block must be in
 writable user memory of the child. A user process reads the discovery endpoint
 ID and calls `OpenSendHandle` to get a send handle to the discovery service.
 The discovery service handoff is documented in
-`docs/protocols/service_discovery.md`. Initial handles can also carry private
-capabilities; the boot image reader is documented in
+`docs/protocols/service_discovery.md`. Device handles cannot be used with
+endpoint operations and are resolved only by device syscalls. The boot image
+reader capability is documented in
 `docs/protocols/boot_image_capability.md`.
 
 First-run register state:

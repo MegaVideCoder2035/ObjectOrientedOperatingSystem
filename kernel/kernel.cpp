@@ -1889,7 +1889,8 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
                              uint32_t discovery_endpoint,
                              ProcessId* out_process,
                              ProcessId existing_process = 0,
-                             EndpointId boot_image_endpoint = 0) {
+                             EndpointId boot_image_endpoint = 0,
+                             uint32_t device_capability_id = 0) {
   if (image == nullptr || image_size == 0 || out_process == nullptr)
     return false;
   ProcessId process = existing_process;
@@ -1970,6 +1971,20 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
     if (g_messages.OpenSendHandle(process, Privilege::kKernel,
                                   boot_image_endpoint,
                                   &capability_handle) != MessageStatus::kOk) {
+      (void)g_scheduler.Exit(process);
+      (void)g_processes.Destroy(process);
+      return false;
+    }
+  }
+  if (device_capability_id != 0) {
+    HandleTable* handles = g_messages.Handles().GetOrCreate(process);
+    Handle device_handle = kInvalidHandle;
+    if (handles == nullptr ||
+        handles->AddDevice(device_capability_id, &device_handle) !=
+            MessageStatus::kOk) {
+      WakeList wakes;
+      g_messages.DestroyProcess(process, &wakes);
+      ApplyMessageWakes(wakes);
       (void)g_scheduler.Exit(process);
       (void)g_processes.Destroy(process);
       return false;

@@ -14,7 +14,9 @@ namespace ooos {
 //   offset 0: u32 version (2)
 //   offset 4: u32 handle_count
 //   offset 8: u32 discovery endpoint ID (0 means none)
-//   offset 12: handle_count u32 initial handle numbers, in handle order
+//   offset 12: handle_count u32 initial handle numbers, in handle order.
+//              Entries may be endpoint handles or kernel-assigned device
+//              capability handles.
 // See docs/protocols/native_message_abi.md, "Process launch contract".
 struct StartupInfoLayout {
   static constexpr uint32_t kVersion = 2;

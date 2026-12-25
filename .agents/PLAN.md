@@ -1181,3 +1181,13 @@ QEMU q35 with Intel VT-d confirms the BDF `00:03.0`, domain 1, IOVA
 no ring-3 process receives the allocation. Next define and implement the
 kernel operations that allocate a DMA buffer, map it into a caller's address
 space, and return a scoped device handle before enabling the virtio queue.
+
+## Completed increment: support device handles in process startup
+
+Process handle entries now distinguish endpoints from opaque kernel-assigned
+device capabilities. Endpoint syscalls reject device handles, and the kernel
+module launch path can install a device handle before writing the existing
+startup handle list. Host tests check that a device handle is delivered in
+order and resolves only as a device capability. No driver currently receives
+one because `virtio-blk` is not implemented; device operations and DMA buffer
+mapping remain the next increment.
