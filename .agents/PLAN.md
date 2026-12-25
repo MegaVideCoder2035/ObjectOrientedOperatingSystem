@@ -64,13 +64,12 @@ boundaries.
 ## Deferred shared core algorithms
 
 Keep reusable, freestanding checksum/hash and pseudo-random utilities visible
-as a future `core/` task. Candidate algorithms include a small polynomial hash
-for non-cryptographic checks and SHA-256 where a cryptographic digest is
-needed, plus a Mersenne Twister generator for deterministic pseudo-random
-sequences. Before implementation, identify consumers and specify the security
-properties and seed source; a deterministic PRNG is not an entropy source.
-Whether the EROFS image format should carry a checksum or digest remains
-undecided.
+as a future `core/` task. Candidate algorithms include a non-cryptographic
+polynomial checksum and a SHA-256 digest, plus a Mersenne Twister generator
+for deterministic pseudo-random sequences. Before implementation, identify
+consumers and specify the security properties and seed source; a deterministic
+PRNG is not an entropy source. EROFS image checksum/digest validation is
+deferred; current image validation remains structural.
 
 ## Milestone 0: Establish testable project boundaries (incremental)
 
