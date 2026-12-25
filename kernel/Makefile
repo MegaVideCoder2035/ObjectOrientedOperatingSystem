@@ -343,6 +343,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE)
 	grep -F "OOOS: PCI virtio block device discovered" "$$serial_log"; \
 	grep -F "0x0000000000000300" "$$serial_log"; \
 	grep -F "OOOS: virtio PCI BAR probe and restore passed" "$$serial_log"; \
+	grep -F "OOOS: virtio PCI capability regions validated" "$$serial_log"; \
 	grep -F "OOOS: virtio block DMA context installed" "$$serial_log"; \
 	grep -F "0x0000000000100000" "$$serial_log"; \
 	grep -F "OOOS: ring-3 PCI config read passed" "$$serial_log"; \

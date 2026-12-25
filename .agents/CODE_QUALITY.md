@@ -162,3 +162,7 @@ This file tracks concrete readability and maintenance work. It complements
   command bits, probes 32-bit/64-bit BARs, restores BAR values, then restores
   the command register with bus mastering clear. The decoder rejects invalid
   sizes/alignment and QEMU verifies restoration and reported ranges.
+- 2026-12-25: virtio PCI capability parsing bounds the linked-list walk with
+  alignment, cycle, length, duplicate-type, and capacity checks. Every standard
+  MMIO region must fit inside a successfully probed memory BAR before it is
+  retained for a device capability.

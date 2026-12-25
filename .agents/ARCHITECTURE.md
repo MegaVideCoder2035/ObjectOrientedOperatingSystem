@@ -59,8 +59,9 @@ work. Syscall 14 reads aligned values only from the assigned function's PCI
 configuration space; the ABI smoke checks its vendor and device identifiers.
 At boot, the kernel probes the target's memory BAR sizes with decode disabled,
 restores each BAR and the command register, and forces bus mastering off. QEMU
-reports valid 4 KiB and 16 KiB memory BARs. MMIO will be restricted further to
-virtio PCI capability regions inside those probed bounds.
+reports valid 4 KiB and 16 KiB memory BARs. The kernel parses the virtio common,
+notify, ISR, and device capability windows and checks each against those BAR
+bounds. MMIO read/write operations over only those windows remain to be added.
 The kernel can now parse ACPI DMAR through the firmware RSDP and RSDT/XSDT
 tables and map/read the remapping-unit version and capabilities. VT-d
 translation starts with empty root tables (deny-all). Boot scans conventional

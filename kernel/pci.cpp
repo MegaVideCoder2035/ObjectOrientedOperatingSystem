@@ -102,4 +102,94 @@ bool DecodePciMemoryBar(uint32_t original_low, uint32_t original_high,
   return true;
 }
 
+VirtioPciStatus ParseVirtioPciRegions(PciConfigRead read_config, void* context,
+                                      const PciDeviceInfo& device,
+                                      const PciMemoryBar* bars,
+                                      uint32_t bar_count,
+                                      VirtioPciRegion* regions,
+                                      uint32_t capacity,
+                                      uint32_t* region_count) {
+  if (read_config == nullptr || bars == nullptr || bar_count != 6 ||
+      regions == nullptr || capacity < 4 || region_count == nullptr) {
+    return VirtioPciStatus::kInvalidArgument;
+  }
+  *region_count = 0;
+  uint32_t status = 0;
+  uint32_t pointer_word = 0;
+  if (!read_config(context, device.bus, device.device, device.function, 4,
+                   &status) ||
+      !read_config(context, device.bus, device.device, device.function, 0x34,
+                   &pointer_word)) {
+    return VirtioPciStatus::kConfigReadFailed;
+  }
+  if ((status & (1u << 20)) == 0) return VirtioPciStatus::kUnsupported;
+
+  uint8_t pointer = static_cast<uint8_t>(pointer_word);
+  bool visited[64]{};
+  bool found[5]{};
+  uint32_t steps = 0;
+  while (pointer != 0) {
+    if (pointer < 0x40 || pointer > 0xFC || (pointer & 3u) != 0 ||
+        visited[pointer >> 2] || ++steps > 48) {
+      return VirtioPciStatus::kMalformed;
+    }
+    visited[pointer >> 2] = true;
+    uint32_t header = 0;
+    if (!read_config(context, device.bus, device.device, device.function,
+                     pointer, &header)) {
+      return VirtioPciStatus::kConfigReadFailed;
+    }
+    const uint8_t next = static_cast<uint8_t>(header >> 8);
+    const uint8_t capability_length = static_cast<uint8_t>(header >> 16);
+    const uint8_t config_type = static_cast<uint8_t>(header >> 24);
+    if (static_cast<uint8_t>(header) == 0x09 && config_type >= 1 &&
+        config_type <= 4) {
+      if (capability_length < 16 ||
+          static_cast<uint16_t>(pointer) + capability_length > 256) {
+        return VirtioPciStatus::kMalformed;
+      }
+      if (found[config_type]) return VirtioPciStatus::kMalformed;
+      uint32_t bar_word = 0;
+      uint32_t offset = 0;
+      uint32_t length = 0;
+      if (!read_config(context, device.bus, device.device, device.function,
+                       static_cast<uint8_t>(pointer + 4), &bar_word) ||
+          !read_config(context, device.bus, device.device, device.function,
+                       static_cast<uint8_t>(pointer + 8), &offset) ||
+          !read_config(context, device.bus, device.device, device.function,
+                       static_cast<uint8_t>(pointer + 12), &length)) {
+        return VirtioPciStatus::kConfigReadFailed;
+      }
+      const uint8_t bar_index = static_cast<uint8_t>(bar_word);
+      if (bar_index >= bar_count || length == 0) {
+        return VirtioPciStatus::kMalformed;
+      }
+      if (bars[bar_index].size == 0 || offset > bars[bar_index].size ||
+          length > bars[bar_index].size - offset) {
+        return VirtioPciStatus::kBarOutOfRange;
+      }
+      uint32_t notify_multiplier = 0;
+      if (config_type == 2) {
+        if (capability_length < 20 ||
+            !read_config(context, device.bus, device.device, device.function,
+                         static_cast<uint8_t>(pointer + 16),
+                         &notify_multiplier)) {
+          return capability_length < 20 ? VirtioPciStatus::kMalformed
+                                        : VirtioPciStatus::kConfigReadFailed;
+        }
+      }
+      if (*region_count == capacity) return VirtioPciStatus::kCapacityExceeded;
+      regions[(*region_count)++] =
+          VirtioPciRegion{config_type, bar_index, offset, length,
+                          notify_multiplier};
+      found[config_type] = true;
+    }
+    pointer = next;
+  }
+  for (uint8_t config_type = 1; config_type <= 4; ++config_type) {
+    if (!found[config_type]) return VirtioPciStatus::kUnsupported;
+  }
+  return VirtioPciStatus::kOk;
+}
+
 }  // namespace ooos

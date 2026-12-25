@@ -92,6 +92,9 @@ PciDeviceInfo g_virtio_block_device{};
 bool g_virtio_block_found = false;
 PciMemoryBar g_virtio_memory_bars[6]{};
 bool g_virtio_bars_ready = false;
+VirtioPciRegion g_virtio_regions[4]{};
+uint32_t g_virtio_region_count = 0;
+bool g_virtio_regions_ready = false;
 bool g_virtio_device_ready = false;
 uint64_t g_virtio_dma_page = 0;
 uint64_t g_virtio_dma_iova = 0;
@@ -3686,8 +3689,25 @@ extern "C" void kmain(uint32_t multiboot_magic,
         } else {
           WriteSerialLine("OOOS: virtio PCI BAR probe failed");
         }
+        if (bars_ready &&
+            ParseVirtioPciRegions(ReadPciConfig, nullptr,
+                                  g_virtio_block_device, g_virtio_memory_bars,
+                                  6, g_virtio_regions, 4,
+                                  &g_virtio_region_count) ==
+                VirtioPciStatus::kOk) {
+          g_virtio_regions_ready = true;
+          WriteSerialLine("OOOS: virtio PCI capability regions validated");
+          for (uint32_t index = 0; index < g_virtio_region_count; ++index) {
+            const VirtioPciRegion& region = g_virtio_regions[index];
+            WriteSerialHex((static_cast<uint64_t>(region.config_type) << 56) |
+                           (static_cast<uint64_t>(region.bar_index) << 48) |
+                           region.offset);
+          }
+        } else {
+          WriteSerialLine("OOOS: virtio PCI capability region validation failed");
+        }
         if (InstallVirtioDmaContext()) {
-          g_virtio_device_ready = bars_ready;
+          g_virtio_device_ready = bars_ready && g_virtio_regions_ready;
           WriteSerialLine("OOOS: virtio block DMA context installed");
           WriteSerialHex(g_virtio_domain_id);
           WriteSerialHex(g_virtio_dma_iova);

@@ -23,6 +23,14 @@ struct PciMemoryBar {
   bool address_64_bit;
 };
 
+struct VirtioPciRegion {
+  uint8_t config_type;
+  uint8_t bar_index;
+  uint32_t offset;
+  uint32_t length;
+  uint32_t notify_multiplier;
+};
+
 using PciConfigRead = bool (*)(void* context, uint8_t bus, uint8_t device,
                                uint8_t function, uint8_t offset,
                                uint32_t* value);
@@ -46,6 +54,27 @@ PciScanStatus ScanPciDevices(PciConfigRead read_config, void* context,
 bool DecodePciMemoryBar(uint32_t original_low, uint32_t original_high,
                         uint32_t mask_low, uint32_t mask_high,
                         PciMemoryBar* bar);
+
+enum class VirtioPciStatus : uint8_t {
+  kOk,
+  kInvalidArgument,
+  kConfigReadFailed,
+  kMalformed,
+  kBarOutOfRange,
+  kCapacityExceeded,
+  kUnsupported,
+};
+
+// Parses virtio PCI vendor capabilities and verifies each standard MMIO
+// window against a kernel-probed memory BAR size. Requires one common,
+// notify, ISR, and device window.
+VirtioPciStatus ParseVirtioPciRegions(PciConfigRead read_config, void* context,
+                                      const PciDeviceInfo& device,
+                                      const PciMemoryBar* bars,
+                                      uint32_t bar_count,
+                                      VirtioPciRegion* regions,
+                                      uint32_t capacity,
+                                      uint32_t* region_count);
 
 }  // namespace ooos
 

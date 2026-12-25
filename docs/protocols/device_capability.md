@@ -34,8 +34,9 @@ device IDs. PCI writes and MMIO operations are not connected yet.
 Before granting MMIO access, boot disables I/O/memory decode and bus mastering,
 probes the target's memory BAR sizes, restores the BARs, and restores the
 command register with bus mastering off. The QEMU check verifies two BAR sizes
-and restored configuration. The next step parses virtio's advertised
-capability windows and requires them to fit inside these probed BARs.
+and restored configuration. The kernel now parses virtio's common, notify,
+ISR, and device capability windows and requires each to fit inside a probed
+memory BAR. MMIO access through those validated windows is the next step.
 
 ## First implementation target
 
