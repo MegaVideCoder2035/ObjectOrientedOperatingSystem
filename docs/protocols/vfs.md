@@ -8,12 +8,12 @@ filesystem mounting, and requester permissions are not exposed end to end yet.
 
 OOFS target: all application filesystem requests use the same VFS process and
 one public request endpoint. Folder and file records are passive data, never
-one process or endpoint per record. The v4 envelope codec and dispatcher now
-share the VFS listener with the existing folder v3 and file v1 codecs; those
-existing wire contracts remain unchanged. Every v4 operation currently
-returns `kUnsupported`; payloads, storage operations, and lazy native
-namespace are not implemented. See `oofs.md` for the proposed client and
-filesystem v2 boundaries.
+one process or endpoint per record. The v4 envelope codec and dispatcher share
+the VFS listener with the existing folder v3 and file v1 codecs; those wire
+contracts remain unchanged. V4 Lookup for cached directories, paged List, and
+CreateDirectory are implemented. File lookup still returns `kUnsupported`
+until open tokens exist; other v4 operations, filesystem v2, storage, and lazy
+native namespace remain unimplemented. See `oofs.md` for details.
 
 ## Architecture
 

@@ -21,7 +21,7 @@ VfsObjectDispatchStatus DispatchVfsObjectRequest(
   reply->version = kVfsObjectProtocolVersion;
   reply->request_id = request.request_id;
   reply->status = handler(sender, request, reply, context);
-  if (reply->status > VfsObjectStatus::kIoError ||
+  if (reply->status > VfsObjectStatus::kTableFull ||
       reply->payload_length >
           kVfsObjectMaximumMessageBytes - kVfsObjectReplyHeaderBytes) {
     *reply = VfsObjectReply{};

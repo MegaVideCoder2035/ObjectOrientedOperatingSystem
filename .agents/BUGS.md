@@ -457,3 +457,15 @@ full are still open boundaries.
   now use bounded views into the received frame, and the VFS's large message
   buffers live in static storage. Host tests and `make check` pass; the existing
   EROFS and virtio-blk smoke paths still run.
+
+## OOFS directory operation review (2026-12-26)
+
+- Finding 36 (fixed): adding `kReadOnly` and `kTableFull` extended the public
+  v4 status range, but the codec and dispatcher still rejected values above
+  `kIoError`. A read-only filesystem response was therefore dropped and the
+  client waited forever. Both range checks now include the new statuses;
+  protocol round-trip and QEMU checks pass.
+- Finding 37 (fixed): the VFS ELF grew beyond the kernel's 128 KiB boot-image
+  staging buffer after adding v4 handlers. Increased the bounded image buffer
+  to 256 KiB; EROFS image validation, module loading, and the QEMU boot check
+  pass with the current 140 KiB VFS image.

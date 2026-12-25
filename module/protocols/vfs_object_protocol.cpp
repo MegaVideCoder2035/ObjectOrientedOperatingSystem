@@ -13,7 +13,7 @@ bool ValidOperation(VfsObjectOperation operation) {
 
 bool ValidStatus(VfsObjectStatus status) {
   return static_cast<uint8_t>(status) <=
-         static_cast<uint8_t>(VfsObjectStatus::kIoError);
+         static_cast<uint8_t>(VfsObjectStatus::kTableFull);
 }
 
 bool ValidRequest(const VfsObjectRequest& request) {

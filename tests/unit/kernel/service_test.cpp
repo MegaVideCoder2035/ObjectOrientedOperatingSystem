@@ -153,6 +153,18 @@ int FolderTreeBasics() {
   OOOS_CHECK(folders.Lookup(folders.Root(), "system", &looked_up) ==
              ServiceStatus::kOk);
   OOOS_CHECK(looked_up == system);
+  char child_name[ooos::kMaximumFolderName + 1]{};
+  uint32_t child_name_length = 0;
+  OOOS_CHECK(folders.ChildAt(folders.Root(), 0, &looked_up, child_name,
+                             sizeof(child_name), &child_name_length) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(looked_up == system && child_name_length == 6 &&
+             child_name[0] == 's' && child_name[5] == 'm');
+  OOOS_CHECK(folders.ChildAt(folders.Root(), 1, &looked_up, child_name,
+                             sizeof(child_name), &child_name_length) ==
+             ServiceStatus::kNotFound);
+  OOOS_CHECK(folders.ChildAt(folders.Root(), 0, &looked_up, child_name, 6,
+                             &child_name_length) == ServiceStatus::kTableFull);
   OOOS_CHECK(folders.Lookup(system, "missing", &child) ==
              ServiceStatus::kNotFound);
   OOOS_CHECK(folders.Lookup(folders.Root(), nullptr, &child) ==

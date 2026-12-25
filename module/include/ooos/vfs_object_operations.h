@@ -1,0 +1,49 @@
+#ifndef OOOS_MODULE_VFS_OBJECT_OPERATIONS_H_
+#define OOOS_MODULE_VFS_OBJECT_OPERATIONS_H_
+
+#include <stdint.h>
+
+#include "ooos/vfs_object_protocol.h"
+
+namespace ooos::module {
+
+constexpr uint32_t kVfsObjectMaximumComponentBytes = 31;
+constexpr uint32_t kVfsObjectMaximumListEntries = 128;
+constexpr uint32_t kVfsObjectListRequestBytes = 14;
+constexpr uint32_t kVfsObjectLookupResultBytes = 17;
+constexpr uint32_t kVfsObjectListResultHeaderBytes = 10;
+constexpr uint32_t kVfsObjectListEntryHeaderBytes = 18;
+
+enum class VfsObjectTargetKind : uint8_t { kDirectory = 1, kFile = 2 };
+
+struct VfsObjectComponentRequest {
+  uint32_t folder_id;
+  uint32_t component_length;
+  const char* component;
+};
+
+struct VfsObjectListRequest {
+  uint32_t folder_id;
+  uint64_t cursor_token;
+  uint32_t maximum_entries;
+};
+
+VfsObjectStatus DecodeVfsObjectComponentRequest(
+    const uint8_t* payload, uint32_t length,
+    VfsObjectComponentRequest* request);
+VfsObjectStatus DecodeVfsObjectListRequest(const uint8_t* payload,
+                                           uint32_t length,
+                                           VfsObjectListRequest* request);
+VfsObjectStatus EncodeVfsObjectLookupResult(VfsObjectTargetKind kind,
+                                            uint64_t identity,
+                                            uint64_t size, uint8_t* output,
+                                            uint32_t capacity,
+                                            uint32_t* length);
+VfsObjectStatus EncodeVfsObjectFolderResult(uint32_t folder_id,
+                                            uint8_t* output,
+                                            uint32_t capacity,
+                                            uint32_t* length);
+
+}  // namespace ooos::module
+
+#endif  // OOOS_MODULE_VFS_OBJECT_OPERATIONS_H_

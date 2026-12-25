@@ -1,9 +1,9 @@
 # OOFS: Object Oriented File System (v1 design proposal)
 
-**Status:** proposed; no OOFS formatter, driver, object operation payload, or
-transaction implementation exists. The v4 envelope codec and mockable
-dispatcher boundary are implemented, but the VFS currently answers
-`kUnsupported` for every v4 operation. The design direction is approved: one
+**Status:** proposed; no OOFS formatter, driver, or transaction implementation
+exists. The v4 envelope codec and mockable dispatcher are implemented, and VFS
+supports directory lookup, paged listing, and create-directory requests. Other
+v4 operations remain unsupported. The design direction is approved: one
 ring-3 VFS process receives every application filesystem request, and one
 ring-3 OOFS driver process serves all OOFS volumes. OOFS records are passive
 dictionary data. A directory does not create a process, thread, endpoint,
@@ -118,8 +118,10 @@ operation payload layouts and operation-specific field rules are not yet wire
 ABI.
 
 The envelope codec assigns operation byte values in the order shown below.
-These tags are recognized by the codec, but their payloads are not yet
-implemented:
+Operation-specific payloads are implemented for Lookup, List, and
+CreateDirectory. The directory operations work with the current fixed-size VFS
+namespace and filesystem v1; native OOFS storage remains unimplemented. Other
+tags remain recognized but return `kUnsupported`.
 
 | Value | Operation |
 |---:|---|
@@ -132,8 +134,36 @@ The initial envelope status byte assignments are: 0 `kOk`, 1
 `kInvalidRequest`, 2 `kNotFound`, 3 `kAlreadyExists`, 4 `kPermissionDenied`,
 5 `kNoSpace`, 6 `kStaleToken`, 7 `kConflict`, 8 `kInvalidMount`, 9
 `kTransactionTooLarge`, 10 `kOutcomeUnknown`, 11 `kUnsupported`, and 12
-`kIoError`. Operation-level use of these values is still part of each
-operation's payload/API specification.
+`kIoError`, 13 `kReadOnly`, and 14 `kTableFull`. Operation-level use of these
+values is still part of each operation's API specification.
+
+### Implemented first operation payloads
+
+Lookup and CreateDirectory share a component payload: parent global folder ID
+u32, component length u8, and one component of 1–31 bytes. Names reject slash,
+backslash, control bytes, `.` and `..`. Lookup replies with kind u8, identity
+u64, and size u64. Directory identity is the global folder ID and size is
+zero. File identity is reserved for a VFS-owned open token; file lookup still
+returns `kUnsupported` after confirming a filesystem v1 file because open
+token lifecycle and range operations are not implemented. CreateDirectory
+replies with the new global folder ID u32.
+
+List request payload is folder ID u32, opaque cursor token u64, and maximum
+entry count u16 (1–128). Cursor zero starts a listing. Reply payload is entry
+count u16, next cursor token u64 (zero means complete), then entries. Each
+entry contains kind u8, name length u8, identity u64, size u64, and name bytes.
+Directory identities are global folder IDs; file identities are zero until
+open-token support is available. A continuation token is bound to the trusted
+sender, folder, and mount service/instance. Tokens from another sender, an
+unknown slot, or a changed mount return `kStaleToken`. The prototype holds 16
+active listing cursors and reports `kTableFull` when exhausted.
+
+CreateDirectory first stages the global folder mapping. On a mounted folder it
+then calls filesystem v1 `kCreateDirectory`; only a successful driver reply
+publishes the staged mapping. A read-only EROFS mount returns `kReadOnly`. An
+unmounted synthetic folder is created in volatile VFS state. The current
+namespace remains fixed-capacity; dynamic native indexes and lazy mount
+population are later work.
 
 VFS uses `ReceiveWithSender` and `OpenSendHandleWithOwner`, binds sessions and
 staged work to verified sender identity, and never trusts a payload PID. It

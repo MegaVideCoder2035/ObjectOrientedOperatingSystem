@@ -1,0 +1,92 @@
+#include "ooos/vfs_object_operations.h"
+
+#include "ooos/wire.h"
+
+namespace ooos::module {
+namespace {
+
+bool ValidComponent(const uint8_t* name, uint32_t length) {
+  if (name == nullptr || length == 0 ||
+      length > kVfsObjectMaximumComponentBytes ||
+      (length == 1 && name[0] == '.') ||
+      (length == 2 && name[0] == '.' && name[1] == '.')) {
+    return false;
+  }
+  for (uint32_t index = 0; index < length; ++index) {
+    const uint8_t byte = name[index];
+    if (byte == '/' || byte == '\\' || byte < 0x20 || byte == 0x7F)
+      return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+VfsObjectStatus DecodeVfsObjectComponentRequest(
+    const uint8_t* payload, uint32_t length,
+    VfsObjectComponentRequest* request) {
+  if (payload == nullptr || request == nullptr || length < 6)
+    return VfsObjectStatus::kInvalidRequest;
+  const uint32_t component_length = payload[4];
+  if (length != 5 + component_length ||
+      !ValidComponent(payload + 5, component_length)) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  request->folder_id = wire::Read32(payload);
+  request->component_length = component_length;
+  request->component = reinterpret_cast<const char*>(payload + 5);
+  return VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus DecodeVfsObjectListRequest(const uint8_t* payload,
+                                           uint32_t length,
+                                           VfsObjectListRequest* request) {
+  if (payload == nullptr || request == nullptr ||
+      length != kVfsObjectListRequestBytes) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  request->folder_id = wire::Read32(payload);
+  request->cursor_token = wire::Read64(payload + 4);
+  request->maximum_entries = wire::Read16(payload + 12);
+  if (request->folder_id == 0 || request->maximum_entries == 0 ||
+      request->maximum_entries > kVfsObjectMaximumListEntries) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  return VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus EncodeVfsObjectLookupResult(VfsObjectTargetKind kind,
+                                            uint64_t identity,
+                                            uint64_t size, uint8_t* output,
+                                            uint32_t capacity,
+                                            uint32_t* length) {
+  if (output == nullptr || length == nullptr ||
+      (kind != VfsObjectTargetKind::kDirectory &&
+       kind != VfsObjectTargetKind::kFile) ||
+      identity == 0 ||
+      (kind == VfsObjectTargetKind::kDirectory &&
+       (identity > UINT32_MAX || size != 0))) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  if (capacity < kVfsObjectLookupResultBytes)
+    return VfsObjectStatus::kNoSpace;
+  output[0] = static_cast<uint8_t>(kind);
+  wire::Write64(output + 1, identity);
+  wire::Write64(output + 9, size);
+  *length = kVfsObjectLookupResultBytes;
+  return VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus EncodeVfsObjectFolderResult(uint32_t folder_id,
+                                            uint8_t* output,
+                                            uint32_t capacity,
+                                            uint32_t* length) {
+  if (output == nullptr || length == nullptr || folder_id == 0)
+    return VfsObjectStatus::kInvalidRequest;
+  if (capacity < sizeof(uint32_t)) return VfsObjectStatus::kNoSpace;
+  wire::Write32(output, folder_id);
+  *length = sizeof(uint32_t);
+  return VfsObjectStatus::kOk;
+}
+
+}  // namespace ooos::module

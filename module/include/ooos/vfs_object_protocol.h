@@ -51,6 +51,8 @@ enum class VfsObjectStatus : uint8_t {
   kOutcomeUnknown = 10,
   kUnsupported = 11,
   kIoError = 12,
+  kReadOnly = 13,
+  kTableFull = 14,
 };
 
 struct VfsObjectRequest {

@@ -11,10 +11,11 @@ This file tracks concrete readability and maintenance work. It complements
   and bounded cache policy. OOFS records remain passive data; never add
   per-folder processes, endpoints, or permanent handles.
 - The object protocol v4 envelope and mockable dispatcher preserve folder v3
-  and VFS-file v1 codecs. Operation payloads remain unimplemented. Keep their
-  codecs, sender/reply ownership checks, downstream request correlation, and
-  storage interface separately testable instead of adding every new policy
-  directly to `module/services/vfs.cpp`.
+  and VFS-file v1 codecs. Directory lookup, paged listing, and
+  create-directory payloads now exist; file-open tokens and remaining
+  operation payloads do not. Keep sender/reply ownership checks, downstream
+  request correlation, and storage interface separately testable instead of
+  adding every new policy directly to `module/services/vfs.cpp`.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,
@@ -213,3 +214,8 @@ This file tracks concrete readability and maintenance work. It complements
   of large copied structs; service buffers use static storage so the 16 KiB
   frame bound does not consume the ring-3 stack. Host protocol tests and QEMU
   boot smoke cover this boundary.
+- 2026-12-26: added explicit codecs and VFS handlers for directory Lookup,
+  paged List, and CreateDirectory. The dispatcher and codec status bounds now
+  cover `kReadOnly` and `kTableFull`; the QEMU smoke exercises a mounted
+  read-only create and list payload decoding. Keep file IDs private until the
+  VFS open-token lifecycle is implemented.

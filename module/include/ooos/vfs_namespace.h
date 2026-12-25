@@ -19,6 +19,10 @@ class FolderTree {
   ServiceStatus Create(FolderId parent, const char* name, FolderId* folder);
   ServiceStatus Lookup(FolderId parent, const char* name,
                        FolderId* folder) const;
+  // Returns the occupied child at a stable slot-order index.
+  ServiceStatus ChildAt(FolderId parent, uint32_t index, FolderId* folder,
+                        char* name, uint32_t name_capacity,
+                        uint32_t* name_length) const;
   // Returns the parent folder of `folder` in `parent`.
   ServiceStatus Parent(FolderId folder, FolderId* parent) const;
   // Builds a normalized mount-relative path from `ancestor` to `folder`.

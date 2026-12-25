@@ -106,6 +106,32 @@ ServiceStatus FolderTree::Lookup(FolderId parent, const char* name,
   return ServiceStatus::kNotFound;
 }
 
+ServiceStatus FolderTree::ChildAt(FolderId parent, uint32_t index,
+                                  FolderId* folder, char* name,
+                                  uint32_t name_capacity,
+                                  uint32_t* name_length) const {
+  if (!IsValid(parent) || folder == nullptr || name == nullptr ||
+      name_length == nullptr || name_capacity == 0) {
+    return ServiceStatus::kNotFound;
+  }
+  const Folder& source = folders_[parent - 1];
+  uint32_t current = 0;
+  for (uint32_t slot = 0; slot < kMaximumChildren; ++slot) {
+    if (!source.children[slot].occupied) continue;
+    if (current++ != index) continue;
+    uint32_t length = 0;
+    while (source.children[slot].name[length] != '\0') ++length;
+    if (name_capacity <= length) return ServiceStatus::kTableFull;
+    *folder = source.children[slot].id;
+    *name_length = length;
+    for (uint32_t offset = 0; offset < length; ++offset)
+      name[offset] = source.children[slot].name[offset];
+    name[length] = '\0';
+    return ServiceStatus::kOk;
+  }
+  return ServiceStatus::kNotFound;
+}
+
 ServiceStatus FolderTree::Parent(FolderId folder, FolderId* parent) const {
   if (!IsValid(folder) || parent == nullptr)
     return ServiceStatus::kNotFound;

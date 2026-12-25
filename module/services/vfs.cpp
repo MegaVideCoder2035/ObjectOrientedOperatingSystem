@@ -6,8 +6,10 @@
 #include "ooos/mount_table.h"
 #include "ooos/vfs_file_protocol.h"
 #include "ooos/vfs_object_dispatcher.h"
+#include "ooos/vfs_object_operations.h"
 #include "ooos/vfs_object_protocol.h"
 #include "ooos/vfs_namespace.h"
+#include "ooos/wire.h"
 
 namespace {
 
@@ -50,9 +52,28 @@ struct VfsState {
   ooos::MountTable mounts;
 };
 
+constexpr uint32_t kMaximumListCursors = 16;
+
+struct ListCursorState {
+  bool occupied;
+  uint64_t token;
+  uint64_t owner;
+  ooos::FolderId folder;
+  bool mounted;
+  ooos::ServiceId service;
+  uint32_t mount_instance;
+  uint32_t filesystem_cursor;
+  uint32_t child_index;
+};
+
 VfsState g_vfs;
+ListCursorState g_list_cursors[kMaximumListCursors];
+uint64_t g_next_list_token = 1;
 uint8_t g_request_buffer[ooos::module::kVfsObjectMaximumMessageBytes];
 uint8_t g_reply_buffer[ooos::module::kVfsObjectMaximumMessageBytes];
+uint8_t g_object_reply_payload[
+    ooos::module::kVfsObjectMaximumMessageBytes -
+    ooos::module::kVfsObjectReplyHeaderBytes];
 
 ooos::ServiceStatus FolderService(ooos::FolderId folder,
                                    ooos::ServiceId* service) {
@@ -175,6 +196,52 @@ bool PopulateDirectory(ooos::ServiceId service, uint32_t mount_instance,
                        ooos::FolderTree* folders, ooos::FolderId folder,
                        const char* path,
                        uint32_t path_length, uint32_t depth);
+
+ooos::module::VfsObjectStatus MapFolderStatus(ooos::ServiceStatus status) {
+  switch (status) {
+    case ooos::ServiceStatus::kOk:
+      return ooos::module::VfsObjectStatus::kOk;
+    case ooos::ServiceStatus::kInvalidName:
+      return ooos::module::VfsObjectStatus::kInvalidRequest;
+    case ooos::ServiceStatus::kNotFound:
+      return ooos::module::VfsObjectStatus::kNotFound;
+    case ooos::ServiceStatus::kAlreadyRegistered:
+      return ooos::module::VfsObjectStatus::kAlreadyExists;
+    case ooos::ServiceStatus::kTableFull:
+      return ooos::module::VfsObjectStatus::kTableFull;
+    case ooos::ServiceStatus::kPermissionDenied:
+      return ooos::module::VfsObjectStatus::kPermissionDenied;
+    case ooos::ServiceStatus::kAlreadyMounted:
+      return ooos::module::VfsObjectStatus::kConflict;
+    case ooos::ServiceStatus::kInvalidMount:
+      return ooos::module::VfsObjectStatus::kInvalidMount;
+  }
+  return ooos::module::VfsObjectStatus::kIoError;
+}
+
+ooos::module::VfsObjectStatus MapFilesystemStatus(
+    ooos::module::FilesystemStatus status) {
+  switch (status) {
+    case ooos::module::FilesystemStatus::kOk:
+      return ooos::module::VfsObjectStatus::kOk;
+    case ooos::module::FilesystemStatus::kEnd:
+    case ooos::module::FilesystemStatus::kNotFound:
+      return ooos::module::VfsObjectStatus::kNotFound;
+    case ooos::module::FilesystemStatus::kInvalidRequest:
+      return ooos::module::VfsObjectStatus::kInvalidRequest;
+    case ooos::module::FilesystemStatus::kAlreadyExists:
+      return ooos::module::VfsObjectStatus::kAlreadyExists;
+    case ooos::module::FilesystemStatus::kReadOnly:
+      return ooos::module::VfsObjectStatus::kReadOnly;
+    case ooos::module::FilesystemStatus::kNoSpace:
+      return ooos::module::VfsObjectStatus::kNoSpace;
+    case ooos::module::FilesystemStatus::kIoError:
+      return ooos::module::VfsObjectStatus::kIoError;
+    case ooos::module::FilesystemStatus::kPermissionDenied:
+      return ooos::module::VfsObjectStatus::kPermissionDenied;
+  }
+  return ooos::module::VfsObjectStatus::kIoError;
+}
 
 bool HandleRequest(const uint8_t* input, uint32_t input_length,
                    uint8_t* output, uint32_t output_capacity,
@@ -355,10 +422,352 @@ bool HandleFileRequest(const uint8_t* input, uint32_t input_length,
   return encoded;
 }
 
-ooos::module::VfsObjectStatus UnimplementedObjectOperation(
-    uint64_t, const ooos::module::VfsObjectRequest&,
-    ooos::module::VfsObjectReply*, void*) {
-  return ooos::module::VfsObjectStatus::kUnsupported;
+bool AppendListEntry(uint32_t* length, uint8_t kind, uint64_t identity,
+                     uint64_t size, const char* name, uint32_t name_length) {
+  if (length == nullptr || name == nullptr || name_length == 0 ||
+      name_length > ooos::module::kVfsObjectMaximumComponentBytes ||
+      *length > sizeof(g_object_reply_payload) ||
+      sizeof(g_object_reply_payload) - *length <
+          ooos::module::kVfsObjectListEntryHeaderBytes + name_length) {
+    return false;
+  }
+  uint8_t* output = g_object_reply_payload + *length;
+  output[0] = kind;
+  output[1] = static_cast<uint8_t>(name_length);
+  ooos::wire::Write64(output + 2, identity);
+  ooos::wire::Write64(output + 10, size);
+  for (uint32_t index = 0; index < name_length; ++index)
+    output[ooos::module::kVfsObjectListEntryHeaderBytes + index] =
+        static_cast<uint8_t>(name[index]);
+  *length += ooos::module::kVfsObjectListEntryHeaderBytes + name_length;
+  return true;
+}
+
+int FindListCursor(uint64_t token) {
+  for (uint32_t index = 0; index < kMaximumListCursors; ++index) {
+    if (g_list_cursors[index].occupied &&
+        g_list_cursors[index].token == token) {
+      return static_cast<int>(index);
+    }
+  }
+  return -1;
+}
+
+int FindFreeListCursor() {
+  for (uint32_t index = 0; index < kMaximumListCursors; ++index) {
+    if (!g_list_cursors[index].occupied) return static_cast<int>(index);
+  }
+  return -1;
+}
+
+ooos::module::VfsObjectStatus HandleObjectLookup(
+    uint64_t, const ooos::module::VfsObjectRequest& request,
+    ooos::module::VfsObjectReply* reply) {
+  ooos::module::VfsObjectComponentRequest component{};
+  ooos::module::VfsObjectStatus status =
+      ooos::module::DecodeVfsObjectComponentRequest(
+          request.payload, request.payload_length, &component);
+  if (status != ooos::module::VfsObjectStatus::kOk)
+    return status;
+  if (!g_vfs.folders.IsValid(component.folder_id))
+    return ooos::module::VfsObjectStatus::kNotFound;
+
+  ooos::MountInfo route{};
+  const ooos::ServiceStatus route_status = FindMount(component.folder_id, &route);
+  if (route_status == ooos::ServiceStatus::kInvalidMount)
+    return MapFolderStatus(route_status);
+  if (route_status != ooos::ServiceStatus::kOk &&
+      route_status != ooos::ServiceStatus::kNotFound) {
+    return MapFolderStatus(route_status);
+  }
+
+  char name[ooos::module::kVfsObjectMaximumComponentBytes + 1]{};
+  for (uint32_t index = 0; index < component.component_length; ++index)
+    name[index] = component.component[index];
+  ooos::FolderId child = 0;
+  const ooos::ServiceStatus lookup =
+      g_vfs.folders.Lookup(component.folder_id, name, &child);
+  if (lookup == ooos::ServiceStatus::kOk) {
+    uint32_t length = 0;
+    status = ooos::module::EncodeVfsObjectLookupResult(
+        ooos::module::VfsObjectTargetKind::kDirectory, child, 0,
+        g_object_reply_payload, sizeof(g_object_reply_payload), &length);
+    reply->payload = g_object_reply_payload;
+    reply->payload_length = length;
+    return status;
+  }
+  if (lookup != ooos::ServiceStatus::kNotFound)
+    return MapFolderStatus(lookup);
+
+  ooos::MountInfo mount{};
+  const ooos::ServiceStatus mounted = FindMount(component.folder_id, &mount);
+  if (mounted == ooos::ServiceStatus::kNotFound)
+    return ooos::module::VfsObjectStatus::kNotFound;
+  if (mounted != ooos::ServiceStatus::kOk) return MapFolderStatus(mounted);
+
+  char path[ooos::kMaximumFolderPath + 1]{};
+  uint32_t path_length = 0;
+  if (g_vfs.folders.RelativePath(mount.folder, component.folder_id, path,
+                                 sizeof(path), &path_length) !=
+      ooos::ServiceStatus::kOk) {
+    return ooos::module::VfsObjectStatus::kInvalidMount;
+  }
+  ooos::module::FilesystemRequest file_lookup{};
+  file_lookup.request_id = request.request_id;
+  file_lookup.operation = ooos::module::FilesystemOperation::kLookup;
+  file_lookup.mount_instance = mount.instance_id;
+  file_lookup.path_length = path_length;
+  for (uint32_t index = 0; index < path_length; ++index)
+    file_lookup.path[index] = path[index];
+  file_lookup.name_length = component.component_length;
+  for (uint32_t index = 0; index < component.component_length; ++index)
+    file_lookup.name[index] = component.component[index];
+  ooos::module::FilesystemReply file_reply{};
+  if (!FilesystemCall(mount.filesystem_service, file_lookup, &file_reply))
+    return ooos::module::VfsObjectStatus::kIoError;
+  if (file_reply.status == ooos::module::FilesystemStatus::kOk) {
+    // Filesystem-local IDs remain private until the open-token table is added.
+    return ooos::module::VfsObjectStatus::kUnsupported;
+  }
+  return MapFilesystemStatus(file_reply.status);
+}
+
+ooos::module::VfsObjectStatus HandleObjectCreateDirectory(
+    const ooos::module::VfsObjectRequest& request,
+    ooos::module::VfsObjectReply* reply) {
+  ooos::module::VfsObjectComponentRequest component{};
+  ooos::module::VfsObjectStatus status =
+      ooos::module::DecodeVfsObjectComponentRequest(
+          request.payload, request.payload_length, &component);
+  if (status != ooos::module::VfsObjectStatus::kOk)
+    return status;
+  if (!g_vfs.folders.IsValid(component.folder_id))
+    return ooos::module::VfsObjectStatus::kNotFound;
+
+  // Stage the VFS projection first so local capacity failures happen before a
+  // persistent driver mutation.
+  char name[ooos::module::kVfsObjectMaximumComponentBytes + 1]{};
+  for (uint32_t index = 0; index < component.component_length; ++index)
+    name[index] = component.component[index];
+  g_vfs.staged_folders = g_vfs.folders;
+  ooos::FolderId child = 0;
+  const ooos::ServiceStatus created =
+      g_vfs.staged_folders.Create(component.folder_id, name, &child);
+  if (created != ooos::ServiceStatus::kOk) return MapFolderStatus(created);
+
+  ooos::MountInfo mount{};
+  const ooos::ServiceStatus mounted = FindMount(component.folder_id, &mount);
+  if (mounted == ooos::ServiceStatus::kInvalidMount)
+    return MapFolderStatus(mounted);
+  if (mounted == ooos::ServiceStatus::kOk) {
+    char path[ooos::kMaximumFolderPath + 1]{};
+    uint32_t path_length = 0;
+    if (g_vfs.folders.RelativePath(mount.folder, component.folder_id, path,
+                                   sizeof(path), &path_length) !=
+        ooos::ServiceStatus::kOk) {
+      return ooos::module::VfsObjectStatus::kInvalidMount;
+    }
+    ooos::module::FilesystemRequest create{};
+    create.request_id = request.request_id;
+    create.operation = ooos::module::FilesystemOperation::kCreateDirectory;
+    create.mount_instance = mount.instance_id;
+    create.path_length = path_length;
+    for (uint32_t index = 0; index < path_length; ++index)
+      create.path[index] = path[index];
+    create.name_length = component.component_length;
+    for (uint32_t index = 0; index < component.component_length; ++index)
+      create.name[index] = component.component[index];
+    ooos::module::FilesystemReply create_reply{};
+    if (!FilesystemCall(mount.filesystem_service, create, &create_reply))
+      return ooos::module::VfsObjectStatus::kIoError;
+    if (create_reply.status != ooos::module::FilesystemStatus::kOk)
+      return MapFilesystemStatus(create_reply.status);
+  } else if (mounted != ooos::ServiceStatus::kNotFound) {
+    return MapFolderStatus(mounted);
+  }
+
+  g_vfs.folders = g_vfs.staged_folders;
+  uint32_t result_length = 0;
+  status = ooos::module::EncodeVfsObjectFolderResult(
+      child, g_object_reply_payload, sizeof(g_object_reply_payload),
+      &result_length);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
+  reply->payload = g_object_reply_payload;
+  reply->payload_length = result_length;
+  return ooos::module::VfsObjectStatus::kOk;
+}
+
+ooos::module::VfsObjectStatus HandleObjectList(
+    uint64_t sender, const ooos::module::VfsObjectRequest& request,
+    ooos::module::VfsObjectReply* reply) {
+  ooos::module::VfsObjectListRequest list_request{};
+  ooos::module::VfsObjectStatus status =
+      ooos::module::DecodeVfsObjectListRequest(
+          request.payload, request.payload_length, &list_request);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
+  if (!g_vfs.folders.IsValid(list_request.folder_id))
+    return ooos::module::VfsObjectStatus::kNotFound;
+
+  int cursor_slot = -1;
+  ListCursorState cursor{};
+  if (list_request.cursor_token == 0) {
+    cursor_slot = FindFreeListCursor();
+    if (cursor_slot < 0) return ooos::module::VfsObjectStatus::kTableFull;
+    if (g_next_list_token == 0) return ooos::module::VfsObjectStatus::kTableFull;
+    cursor.occupied = true;
+    cursor.token = g_next_list_token++;
+    cursor.owner = sender;
+    cursor.folder = list_request.folder_id;
+    ooos::MountInfo mount{};
+    const ooos::ServiceStatus mounted = FindMount(cursor.folder, &mount);
+    if (mounted == ooos::ServiceStatus::kOk) {
+      cursor.mounted = true;
+      cursor.service = mount.filesystem_service;
+      cursor.mount_instance = mount.instance_id;
+    } else if (mounted != ooos::ServiceStatus::kNotFound) {
+      return MapFolderStatus(mounted);
+    }
+  } else {
+    cursor_slot = FindListCursor(list_request.cursor_token);
+    if (cursor_slot < 0) return ooos::module::VfsObjectStatus::kStaleToken;
+    cursor = g_list_cursors[cursor_slot];
+    if (cursor.owner != sender || cursor.folder != list_request.folder_id)
+      return ooos::module::VfsObjectStatus::kStaleToken;
+    ooos::MountInfo mount{};
+    const ooos::ServiceStatus mounted = FindMount(cursor.folder, &mount);
+    if (cursor.mounted) {
+      if (mounted != ooos::ServiceStatus::kOk ||
+          mount.filesystem_service != cursor.service ||
+          mount.instance_id != cursor.mount_instance) {
+        return ooos::module::VfsObjectStatus::kStaleToken;
+      }
+    } else if (mounted != ooos::ServiceStatus::kNotFound) {
+      return mounted == ooos::ServiceStatus::kInvalidMount
+                 ? ooos::module::VfsObjectStatus::kInvalidMount
+                 : ooos::module::VfsObjectStatus::kStaleToken;
+    }
+  }
+
+  g_vfs.staged_folders = g_vfs.folders;
+  uint32_t payload_length = ooos::module::kVfsObjectListResultHeaderBytes;
+  uint32_t entry_count = 0;
+  bool done = false;
+  if (cursor.mounted) {
+    ooos::MountInfo mount{};
+    const ooos::ServiceStatus mount_status = FindMount(cursor.folder, &mount);
+    if (mount_status != ooos::ServiceStatus::kOk)
+      return MapFolderStatus(mount_status);
+    char path[ooos::kMaximumFolderPath + 1]{};
+    uint32_t path_length = 0;
+    if (g_vfs.folders.RelativePath(mount.folder, cursor.folder, path,
+                                   sizeof(path), &path_length) !=
+        ooos::ServiceStatus::kOk) {
+      return ooos::module::VfsObjectStatus::kInvalidMount;
+    }
+    while (entry_count < list_request.maximum_entries) {
+      ooos::module::FilesystemRequest enumerate{};
+      enumerate.request_id = request.request_id + entry_count;
+      enumerate.operation = ooos::module::FilesystemOperation::kEnumerate;
+      enumerate.mount_instance = cursor.mount_instance;
+      enumerate.offset = cursor.filesystem_cursor;
+      enumerate.path_length = path_length;
+      for (uint32_t index = 0; index < path_length; ++index)
+        enumerate.path[index] = path[index];
+      ooos::module::FilesystemReply entry{};
+      if (!FilesystemCall(cursor.service, enumerate, &entry))
+        return ooos::module::VfsObjectStatus::kIoError;
+      if (entry.status == ooos::module::FilesystemStatus::kEnd) {
+        done = true;
+        break;
+      }
+      if (entry.status != ooos::module::FilesystemStatus::kOk)
+        return MapFilesystemStatus(entry.status);
+      if (entry.cursor <= cursor.filesystem_cursor || entry.name_length == 0 ||
+          entry.name_length > ooos::module::kVfsObjectMaximumComponentBytes ||
+          (entry.entry_type != ooos::module::FilesystemEntryType::kDirectory &&
+           entry.entry_type != ooos::module::FilesystemEntryType::kFile)) {
+        return ooos::module::VfsObjectStatus::kIoError;
+      }
+      cursor.filesystem_cursor = entry.cursor;
+      uint64_t identity = 0;
+      uint8_t kind = static_cast<uint8_t>(ooos::module::VfsObjectTargetKind::kFile);
+      uint64_t size = entry.total_length;
+      if (entry.entry_type == ooos::module::FilesystemEntryType::kDirectory) {
+        char name[ooos::module::kVfsObjectMaximumComponentBytes + 1]{};
+        for (uint32_t index = 0; index < entry.name_length; ++index)
+          name[index] = entry.name[index];
+        ooos::FolderId child = 0;
+        ooos::ServiceStatus lookup =
+            g_vfs.staged_folders.Lookup(cursor.folder, name, &child);
+        if (lookup == ooos::ServiceStatus::kNotFound) {
+          lookup = g_vfs.staged_folders.Create(cursor.folder, name, &child);
+        }
+        if (lookup != ooos::ServiceStatus::kOk)
+          return MapFolderStatus(lookup);
+        identity = child;
+        kind = static_cast<uint8_t>(
+            ooos::module::VfsObjectTargetKind::kDirectory);
+        size = 0;
+      }
+      if (!AppendListEntry(&payload_length, kind, identity, size, entry.name,
+                           entry.name_length)) {
+        return ooos::module::VfsObjectStatus::kNoSpace;
+      }
+      ++entry_count;
+    }
+  } else {
+    while (entry_count < list_request.maximum_entries) {
+      ooos::FolderId child = 0;
+      char name[ooos::module::kVfsObjectMaximumComponentBytes + 1]{};
+      uint32_t name_length = 0;
+      const ooos::ServiceStatus child_status = g_vfs.staged_folders.ChildAt(
+          cursor.folder, cursor.child_index, &child, name, sizeof(name),
+          &name_length);
+      if (child_status == ooos::ServiceStatus::kNotFound) {
+        done = true;
+        break;
+      }
+      if (child_status != ooos::ServiceStatus::kOk)
+        return MapFolderStatus(child_status);
+      if (!AppendListEntry(
+              &payload_length,
+              static_cast<uint8_t>(ooos::module::VfsObjectTargetKind::kDirectory),
+              child, 0, name, name_length)) {
+        return ooos::module::VfsObjectStatus::kNoSpace;
+      }
+      ++cursor.child_index;
+      ++entry_count;
+    }
+  }
+
+  if (entry_count == list_request.maximum_entries) done = false;
+  const uint64_t next_token = done ? 0 : cursor.token;
+  ooos::wire::Write16(g_object_reply_payload, entry_count);
+  ooos::wire::Write64(g_object_reply_payload + 2, next_token);
+  g_vfs.folders = g_vfs.staged_folders;
+  if (done) {
+    g_list_cursors[cursor_slot] = ListCursorState{};
+  } else {
+    g_list_cursors[cursor_slot] = cursor;
+  }
+  reply->payload = g_object_reply_payload;
+  reply->payload_length = payload_length;
+  return ooos::module::VfsObjectStatus::kOk;
+}
+
+ooos::module::VfsObjectStatus HandleObjectOperation(
+    uint64_t sender, const ooos::module::VfsObjectRequest& request,
+    ooos::module::VfsObjectReply* reply, void*) {
+  switch (request.operation) {
+    case ooos::module::VfsObjectOperation::kLookup:
+      return HandleObjectLookup(sender, request, reply);
+    case ooos::module::VfsObjectOperation::kList:
+      return HandleObjectList(sender, request, reply);
+    case ooos::module::VfsObjectOperation::kCreateDirectory:
+      return HandleObjectCreateDirectory(request, reply);
+    default:
+      return ooos::module::VfsObjectStatus::kUnsupported;
+  }
 }
 
 bool HandleObjectRequest(const uint8_t* input, uint32_t input_length,
@@ -384,7 +793,7 @@ bool HandleObjectRequest(const uint8_t* input, uint32_t input_length,
   const ooos::module::VfsObjectDispatchStatus dispatch =
       ooos::module::DispatchVfsObjectRequest(
           input, input_length, sender, reply_owner,
-          UnimplementedObjectOperation, nullptr, &reply);
+          HandleObjectOperation, nullptr, &reply);
   const bool encoded =
       dispatch == ooos::module::VfsObjectDispatchStatus::kOk &&
       ooos::module::EncodeVfsObjectReply(reply, output, output_capacity,

@@ -1,11 +1,63 @@
 #include <cstdint>
 
 #include "ooos/vfs_object_dispatcher.h"
+#include "ooos/vfs_object_operations.h"
 #include "test_harness.h"
 
 namespace {
 
 using namespace ooos::module;
+
+int ComponentAndListPayloads() {
+  const uint8_t name_payload[] = {17, 0, 0, 0, 4, 'm', 'a', 'p', 's'};
+  VfsObjectComponentRequest component{};
+  OOOS_CHECK(DecodeVfsObjectComponentRequest(
+                 name_payload, sizeof(name_payload), &component) ==
+             VfsObjectStatus::kOk);
+  OOOS_CHECK(component.folder_id == 17 && component.component_length == 4 &&
+             component.component[0] == 'm' && component.component[3] == 's');
+  const uint8_t bad_name[] = {17, 0, 0, 0, 2, '.', '.'};
+  OOOS_CHECK(DecodeVfsObjectComponentRequest(bad_name, sizeof(bad_name),
+                                             &component) ==
+             VfsObjectStatus::kInvalidRequest);
+  OOOS_CHECK(DecodeVfsObjectComponentRequest(name_payload,
+                                             sizeof(name_payload) - 1,
+                                             &component) ==
+             VfsObjectStatus::kInvalidRequest);
+
+  const uint8_t list_payload[] = {17, 0, 0, 0, 0x08, 0x07, 0x06, 0x05,
+                                  0x04, 0x03, 0x02, 0x01, 32, 0};
+  VfsObjectListRequest list{};
+  OOOS_CHECK(DecodeVfsObjectListRequest(list_payload, sizeof(list_payload),
+                                        &list) == VfsObjectStatus::kOk);
+  OOOS_CHECK(list.folder_id == 17 &&
+             list.cursor_token == UINT64_C(0x0102030405060708) &&
+             list.maximum_entries == 32);
+  uint8_t bad_list[sizeof(list_payload)];
+  for (uint32_t index = 0; index < sizeof(list_payload); ++index)
+    bad_list[index] = list_payload[index];
+  bad_list[12] = 129;
+  OOOS_CHECK(DecodeVfsObjectListRequest(bad_list, sizeof(bad_list), &list) ==
+             VfsObjectStatus::kInvalidRequest);
+  return 0;
+}
+
+int EncodeOperationResults() {
+  uint8_t output[32]{};
+  uint32_t length = 0;
+  OOOS_CHECK(EncodeVfsObjectLookupResult(VfsObjectTargetKind::kDirectory, 17,
+                                         0, output, sizeof(output), &length) ==
+             VfsObjectStatus::kOk);
+  OOOS_CHECK(length == kVfsObjectLookupResultBytes && output[0] == 1 &&
+             output[1] == 17 && output[9] == 0);
+  OOOS_CHECK(EncodeVfsObjectLookupResult(VfsObjectTargetKind::kDirectory, 17,
+                                         1, output, sizeof(output), &length) ==
+             VfsObjectStatus::kInvalidRequest);
+  OOOS_CHECK(EncodeVfsObjectFolderResult(17, output, sizeof(output), &length) ==
+             VfsObjectStatus::kOk);
+  OOOS_CHECK(length == 4 && output[0] == 17);
+  return 0;
+}
 
 struct MockStore {
   uint64_t last_sender = 0;
@@ -78,6 +130,22 @@ int RequestAndReplyRoundTrip() {
              decoded_reply.status == VfsObjectStatus::kOk &&
              decoded_reply.payload_length == 2 &&
              decoded_reply.payload[1] == 0x34);
+  reply.status = VfsObjectStatus::kReadOnly;
+  reply.payload_length = 0;
+  reply.payload = nullptr;
+  OOOS_CHECK(EncodeVfsObjectReply(reply, reply_wire, sizeof(reply_wire),
+                                  &reply_length) ==
+             VfsObjectProtocolStatus::kOk);
+  OOOS_CHECK(DecodeVfsObjectReply(reply_wire, reply_length, &decoded_reply) ==
+             VfsObjectProtocolStatus::kOk);
+  OOOS_CHECK(decoded_reply.status == VfsObjectStatus::kReadOnly);
+  reply.status = VfsObjectStatus::kTableFull;
+  OOOS_CHECK(EncodeVfsObjectReply(reply, reply_wire, sizeof(reply_wire),
+                                  &reply_length) ==
+             VfsObjectProtocolStatus::kOk);
+  OOOS_CHECK(DecodeVfsObjectReply(reply_wire, reply_length, &decoded_reply) ==
+             VfsObjectProtocolStatus::kOk);
+  OOOS_CHECK(decoded_reply.status == VfsObjectStatus::kTableFull);
   return 0;
 }
 
@@ -208,6 +276,8 @@ int BackendCanRejectStaleToken() {
 
 int main() {
   const TestCase tests[] = {
+      {"vfs_object.component_and_list_payloads", ComponentAndListPayloads},
+      {"vfs_object.encode_operation_results", EncodeOperationResults},
       {"vfs_object.request_reply_round_trip", RequestAndReplyRoundTrip},
       {"vfs_object.reject_malformed_frames", RejectMalformedFrames},
       {"vfs_object.accept_maximum_frame", AcceptMaximumBoundedFrames},

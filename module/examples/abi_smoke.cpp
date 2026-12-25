@@ -7,6 +7,9 @@
 #include "ooos/filesystem_protocol.h"
 #include "ooos/module_smoke_protocol.h"
 #include "ooos/vfs_file_protocol.h"
+#include "ooos/vfs_object_protocol.h"
+#include "ooos/vfs_object_operations.h"
+#include "ooos/wire.h"
 
 namespace {
 
@@ -25,6 +28,10 @@ uint8_t g_block_request_wire[ooos::module::kBlockMaximumMessageBytes]{};
 uint8_t g_block_reply_wire[ooos::module::kBlockMaximumMessageBytes]{};
 ooos::module::BlockRequest g_block_request{};
 ooos::module::BlockReply g_block_reply{};
+uint8_t g_vfs_object_request_wire[
+    ooos::module::kVfsObjectMaximumMessageBytes]{};
+uint8_t g_vfs_object_reply_wire[
+    ooos::module::kVfsObjectMaximumMessageBytes]{};
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
               uint64_t third = 0, uint64_t fourth = 0,
@@ -77,6 +84,71 @@ bool BlockCall(uint32_t send_handle, uint32_t reply_receive,
                                          reply) ==
              ooos::module::BlockProtocolStatus::kOk &&
          reply->request_id == request.request_id;
+}
+
+bool VfsObjectCall(uint32_t send_handle, uint32_t reply_receive,
+                   const ooos::module::VfsObjectRequest& request,
+                   ooos::module::VfsObjectReply* reply) {
+  uint32_t request_length = 0;
+  if (ooos::module::EncodeVfsObjectRequest(
+          request, g_vfs_object_request_wire,
+          sizeof(g_vfs_object_request_wire), &request_length) !=
+          ooos::module::VfsObjectProtocolStatus::kOk ||
+      Call(kSend, send_handle,
+           reinterpret_cast<uint64_t>(g_vfs_object_request_wire),
+           request_length) != 0) {
+    return false;
+  }
+  uint32_t reply_length = 0;
+  return Call(kReceive, reply_receive,
+              reinterpret_cast<uint64_t>(g_vfs_object_reply_wire),
+              sizeof(g_vfs_object_reply_wire),
+              reinterpret_cast<uint64_t>(&reply_length)) == 0 &&
+         ooos::module::DecodeVfsObjectReply(g_vfs_object_reply_wire,
+                                            reply_length, reply) ==
+             ooos::module::VfsObjectProtocolStatus::kOk &&
+         reply->request_id == request.request_id;
+}
+
+bool VfsObjectComponentCall(
+    uint32_t send_handle, uint32_t reply_receive, uint32_t reply_endpoint,
+    uint32_t request_id,
+    ooos::module::VfsObjectOperation operation, uint32_t folder_id,
+    const char* name, ooos::module::VfsObjectReply* reply) {
+  uint32_t name_length = 0;
+  while (name[name_length] != '\0') ++name_length;
+  uint8_t payload[5 + ooos::module::kVfsObjectMaximumComponentBytes]{};
+  Write32(payload, folder_id);
+  payload[4] = static_cast<uint8_t>(name_length);
+  for (uint32_t index = 0; index < name_length; ++index)
+    payload[5 + index] = static_cast<uint8_t>(name[index]);
+  ooos::module::VfsObjectRequest request{};
+  request.version = ooos::module::kVfsObjectProtocolVersion;
+  request.request_id = request_id;
+  request.operation = operation;
+  request.reply_endpoint = reply_endpoint;
+  request.payload_length = 5 + name_length;
+  request.payload = payload;
+  return VfsObjectCall(send_handle, reply_receive, request, reply);
+}
+
+bool VfsObjectListCall(uint32_t send_handle, uint32_t reply_receive,
+                       uint32_t reply_endpoint, uint32_t request_id,
+                       uint32_t folder_id,
+                       uint64_t cursor, uint16_t maximum_entries,
+                       ooos::module::VfsObjectReply* reply) {
+  uint8_t payload[ooos::module::kVfsObjectListRequestBytes]{};
+  Write32(payload, folder_id);
+  ooos::wire::Write64(payload + 4, cursor);
+  ooos::wire::Write16(payload + 12, maximum_entries);
+  ooos::module::VfsObjectRequest request{};
+  request.version = ooos::module::kVfsObjectProtocolVersion;
+  request.request_id = request_id;
+  request.operation = ooos::module::VfsObjectOperation::kList;
+  request.reply_endpoint = reply_endpoint;
+  request.payload_length = sizeof(payload);
+  request.payload = payload;
+  return VfsObjectCall(send_handle, reply_receive, request, reply);
 }
 
 }  // namespace
@@ -683,6 +755,89 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       folder_reply.folder != mount_erofs.folder ||
       folder_reply.service != erofs_endpoint) {
     Fail();
+  }
+
+  // Object v4 uses the same VFS endpoint as folder v3 and file-read v1.
+  ooos::module::VfsObjectReply object_reply{};
+  if (!VfsObjectComponentCall(vfs_send, reply_receive, reply_endpoint,
+                              0x4F4F5301u,
+                              ooos::module::VfsObjectOperation::kLookup, 1,
+                              "probe", &object_reply) ||
+      object_reply.status != ooos::module::VfsObjectStatus::kOk ||
+      object_reply.payload_length !=
+          ooos::module::kVfsObjectLookupResultBytes ||
+      object_reply.payload[0] != static_cast<uint8_t>(
+          ooos::module::VfsObjectTargetKind::kDirectory) ||
+      ooos::wire::Read64(object_reply.payload + 1) != 2) {
+    Fail();
+  }
+  if (!VfsObjectComponentCall(vfs_send, reply_receive, reply_endpoint,
+                              0x4F4F5302u,
+                              ooos::module::VfsObjectOperation::kCreateDirectory,
+                              1, "maps", &object_reply) ||
+      object_reply.status != ooos::module::VfsObjectStatus::kOk ||
+      object_reply.payload_length != sizeof(uint32_t) ||
+      Read32(object_reply.payload) != 6) {
+    Fail();
+  }
+  if (!VfsObjectComponentCall(vfs_send, reply_receive, reply_endpoint,
+                              0x4F4F5303u,
+                              ooos::module::VfsObjectOperation::kCreateDirectory,
+                              3, "denied", &object_reply) ||
+      object_reply.status != ooos::module::VfsObjectStatus::kReadOnly ||
+      object_reply.payload_length != 0) {
+    Fail();
+  }
+
+  uint64_t list_cursor = 0;
+  constexpr char kExpectedNames[][6] = {"probe", "erofs", "maps"};
+  constexpr uint8_t kExpectedNameLengths[] = {5, 5, 4};
+  constexpr uint64_t kExpectedFolderIds[] = {2, 3, 6};
+  if (!VfsObjectListCall(vfs_send, reply_receive, reply_endpoint,
+                         0x4F4F5310u, 1, 0, 8, &object_reply) ||
+      object_reply.status != ooos::module::VfsObjectStatus::kOk ||
+      object_reply.payload_length <
+          ooos::module::kVfsObjectListResultHeaderBytes) {
+    Fail();
+  }
+  const uint16_t listed_count = ooos::wire::Read16(object_reply.payload);
+  list_cursor = ooos::wire::Read64(object_reply.payload + 2);
+  if (listed_count < 3 || listed_count > 8 ||
+      object_reply.payload_length <
+          ooos::module::kVfsObjectListResultHeaderBytes + 23 + 23 + 22) {
+    Fail();
+  }
+  const uint8_t* entries =
+      object_reply.payload + ooos::module::kVfsObjectListResultHeaderBytes;
+  uint32_t entry_offset = 0;
+  for (uint32_t item = 0; item < 3; ++item) {
+    const uint8_t* entry = entries + entry_offset;
+    if (entry[0] != static_cast<uint8_t>(
+                        ooos::module::VfsObjectTargetKind::kDirectory) ||
+        entry[1] != kExpectedNameLengths[item] ||
+        ooos::wire::Read64(entry + 2) !=
+                            kExpectedFolderIds[item]) {
+      Fail();
+    }
+    for (uint32_t index = 0; index < kExpectedNameLengths[item]; ++index) {
+      if (entry[ooos::module::kVfsObjectListEntryHeaderBytes + index] !=
+          static_cast<uint8_t>(kExpectedNames[item][index])) {
+        Fail();
+      }
+    }
+    entry_offset += ooos::module::kVfsObjectListEntryHeaderBytes +
+                    kExpectedNameLengths[item];
+  }
+  if (list_cursor != 0) {
+    if (!VfsObjectListCall(vfs_send, reply_receive, reply_endpoint,
+                           0x4F4F5311u, 1, list_cursor, 8, &object_reply) ||
+        object_reply.status != ooos::module::VfsObjectStatus::kOk ||
+        object_reply.payload_length !=
+            ooos::module::kVfsObjectListResultHeaderBytes ||
+        ooos::wire::Read16(object_reply.payload) != 0 ||
+        ooos::wire::Read64(object_reply.payload + 2) != 0) {
+      Fail();
+    }
   }
 
   ooos::FolderRequestMessage lookup_erofs_path{};
