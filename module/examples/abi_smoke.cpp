@@ -23,6 +23,8 @@ constexpr uint64_t kDeviceDmaFree =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceDmaFree);
 constexpr uint64_t kDevicePciConfigRead = static_cast<uint64_t>(
     ooos::module::NativeSyscall::kDevicePciConfigRead);
+constexpr uint64_t kDevicePciSetBusMaster = static_cast<uint64_t>(
+    ooos::module::NativeSyscall::kDevicePciSetBusMaster);
 constexpr uint64_t kDeviceMmioRead =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceMmioRead);
 constexpr uint64_t kDeviceMmioWrite =
@@ -141,6 +143,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       }
     }
     if (Call(kDeviceMmioWrite, device_handle, 1, 28, 2, 1) == 0) Fail();
+    if (Call(kDevicePciSetBusMaster, device_handle, 1) == 0) Fail();
     uint32_t pci_command = 0;
     if (Call(kDevicePciConfigRead, device_handle, 4, 2,
              reinterpret_cast<uint64_t>(&pci_command)) != 0 ||

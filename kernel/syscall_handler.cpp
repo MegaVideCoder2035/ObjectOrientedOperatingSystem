@@ -246,6 +246,28 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
       outcome.status = status;
       return outcome;
     }
+    case NativeSyscall::kDevicePciSetBusMaster: {
+      const Handle handle = static_cast<Handle>(registers[kRdiIndex]);
+      const uint64_t raw_enabled = registers[kRsiIndex];
+      HandleTable* table = messages_->Handles().Find(caller);
+      uint32_t capability_id = 0;
+      MessageStatus status =
+          table == nullptr ? MessageStatus::kInvalidHandle
+                           : table->ResolveDevice(handle, &capability_id);
+      if (status == MessageStatus::kOk && raw_enabled > 1) {
+        status = MessageStatus::kInvalidMessage;
+      }
+      if (status == MessageStatus::kOk &&
+          device_pci_.set_bus_master == nullptr) {
+        status = MessageStatus::kPermissionDenied;
+      }
+      if (status == MessageStatus::kOk) {
+        status = device_pci_.set_bus_master(
+            device_pci_.context, caller, capability_id, raw_enabled != 0);
+      }
+      outcome.status = status;
+      return outcome;
+    }
     case NativeSyscall::kDeviceMmioRead:
     case NativeSyscall::kDeviceMmioWrite: {
       const Handle handle = static_cast<Handle>(registers[kRdiIndex]);

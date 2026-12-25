@@ -41,6 +41,8 @@ struct DevicePciOperations {
   MessageStatus (*read_config)(void* context, uint32_t capability_id,
                                uint16_t offset, uint8_t width,
                                uint32_t* out_value);
+  MessageStatus (*set_bus_master)(void* context, ObjectId process,
+                                  uint32_t capability_id, bool enabled);
 };
 
 struct DeviceMmioOperations {
@@ -75,7 +77,7 @@ class SyscallHandler {
                   const DeviceDmaOperations& device_dma =
                       DeviceDmaOperations{nullptr, nullptr, nullptr},
                   const DevicePciOperations& device_pci =
-                      DevicePciOperations{nullptr, nullptr},
+                      DevicePciOperations{nullptr, nullptr, nullptr},
                   const DeviceMmioOperations& device_mmio =
                       DeviceMmioOperations{nullptr, nullptr, nullptr});
 
@@ -91,7 +93,7 @@ class SyscallHandler {
   NativeMessages* messages_ = nullptr;
   UserRangeCheck range_check_{nullptr, nullptr, nullptr};
   DeviceDmaOperations device_dma_{nullptr, nullptr, nullptr};
-  DevicePciOperations device_pci_{nullptr, nullptr};
+  DevicePciOperations device_pci_{nullptr, nullptr, nullptr};
   DeviceMmioOperations device_mmio_{nullptr, nullptr, nullptr};
 };
 

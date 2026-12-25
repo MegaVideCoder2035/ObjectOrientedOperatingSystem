@@ -174,3 +174,7 @@ This file tracks concrete readability and maintenance work. It complements
   The MMIO adapter reads the common-config fields, then uses one pure helper to
   check queue bounds, ring sizes, alignment, overflow, overlap, and DMA
   ownership before publishing queue readiness.
+- 2026-12-25: Bus-master control writes only the PCI command word with `outw`,
+  preserving the adjacent write-one-to-clear status register. The capability
+  adapter gates enable on queue readiness and prevents DMA-page release while
+  the device can bus master.

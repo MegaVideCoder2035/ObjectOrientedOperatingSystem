@@ -3,8 +3,8 @@
 Status: version 1 is implemented for endpoint creation, send handles, send,
 receive, receive-with-sender, poll, wait, close, blocking send, blocking
 receive, process teardown, kernel-only process launch, and device capability
-syscalls. QEMU PCI config reads, bounded virtio MMIO reads/writes, and DMA
-allocation/release are connected to the ring-3 ABI smoke process.
+syscalls. QEMU PCI config reads, bounded virtio MMIO, queue DMA validation,
+and gated bus-master requests are connected to the ring-3 ABI smoke process.
 
 ## Syscall entry
 
@@ -39,6 +39,7 @@ memory. The kernel validates every user pointer and length before it writes.
 | 14 | `DevicePciConfigRead` | `rdi` = device handle, `rsi` = byte offset, `rdx` = width (1, 2, or 4), `r10` = output value address (u32) |
 | 15 | `DeviceMmioRead` | `rdi` = device handle, `rsi` = virtio region type (1-4), `rdx` = region-relative offset, `r10` = width (1, 2, or 4), `r8` = output value address (u32) |
 | 16 | `DeviceMmioWrite` | `rdi` = device handle, `rsi` = virtio region type (1-4), `rdx` = region-relative offset, `r10` = width (1, 2, or 4), `r8` = value (u32) |
+| 17 | `DevicePciSetBusMaster` | `rdi` = device handle, `rsi` = enabled (0 or 1) |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -75,6 +76,11 @@ The read output address must point to writable user memory. The kernel maps
 device register pages with write-through and cache-disable flags. The smoke
 process reads and writes the common feature selector; queue policy remains in
 the driver.
+`DevicePciSetBusMaster` changes only bit 2 of the assigned function's PCI
+command register. Enabling requires a queue previously accepted by the kernel's
+common-config queue-enable check for the same process and capability. Disabling
+requires the driver to disable that queue first; DMA pages cannot be freed
+while bus mastering remains enabled.
 
 `Yield`, `Close`, and `Exit` stay as syscalls. Device operations use syscalls
 because they require kernel mediation and are scoped by a device capability.

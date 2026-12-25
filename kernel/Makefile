@@ -353,6 +353,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE)
 	grep -F "OOOS: ring-3 virtio MMIO read passed" "$$serial_log"; \
 	grep -F "OOOS: ring-3 virtio MMIO write passed" "$$serial_log"; \
 	grep -F "OOOS: virtio queue DMA range rejected" "$$serial_log"; \
+	grep -F "OOOS: bus mastering denied before queue validation" "$$serial_log"; \
 	grep -F "OOOS: virtio block DMA context installed" "$$serial_log"; \
 	grep -F "0x0000000000100000" "$$serial_log"; \
 	grep -F "OOOS: ring-3 PCI config read passed" "$$serial_log"; \

@@ -106,6 +106,9 @@ uint64_t g_next_virtio_iova = 0x200000;
 bool g_virtio_queue_ready = false;
 ProcessId g_virtio_queue_owner = 0;
 uint32_t g_virtio_queue_capability_id = 0;
+bool g_virtio_bus_master_enabled = false;
+ProcessId g_virtio_bus_master_owner = 0;
+uint32_t g_virtio_bus_master_capability_id = 0;
 
 constexpr uint32_t kVirtioDeviceCapabilityId = 1;
 constexpr uint32_t kMaximumDeviceDmaPages = 16;
@@ -176,6 +179,23 @@ bool WritePciConfig(uint8_t bus, uint8_t device, uint8_t function,
                                   offset;
   __asm__ volatile("outl %0, %w1" : : "a"(config_address), "Nd"(0xCF8));
   __asm__ volatile("outl %0, %w1" : : "a"(value), "Nd"(0xCFC));
+  return true;
+}
+
+bool WritePciConfigWord(uint8_t bus, uint8_t device, uint8_t function,
+                        uint8_t offset, uint16_t value) {
+  if (device >= 32 || function >= 8 || offset > 254 || (offset & 1) != 0) {
+    return false;
+  }
+  const uint8_t dword_offset = offset & ~3u;
+  const uint32_t config_address = 0x80000000u |
+                                  (static_cast<uint32_t>(bus) << 16) |
+                                  (static_cast<uint32_t>(device) << 11) |
+                                  (static_cast<uint32_t>(function) << 8) |
+                                  dword_offset;
+  const uint16_t port = static_cast<uint16_t>(0xCFC + (offset & 2));
+  __asm__ volatile("outl %0, %w1" : : "a"(config_address), "Nd"(0xCF8));
+  __asm__ volatile("outw %0, %w1" : : "a"(value), "Nd"(port));
   return true;
 }
 
@@ -486,6 +506,11 @@ MessageStatus ReleaseDeviceDmaPage(DeviceDmaPage* allocation) {
   if (allocation == nullptr || !allocation->occupied) {
     return MessageStatus::kInvalidHandle;
   }
+  if (g_virtio_bus_master_enabled &&
+      allocation->process == g_virtio_bus_master_owner &&
+      allocation->capability_id == g_virtio_bus_master_capability_id) {
+    return MessageStatus::kPermissionDenied;
+  }
   if (g_virtio_queue_ready && allocation->process == g_virtio_queue_owner &&
       allocation->capability_id == g_virtio_queue_capability_id) {
     g_virtio_queue_ready = false;
@@ -645,6 +670,65 @@ MessageStatus ReadVirtioPciConfig(void* context, uint32_t capability_id,
   *out_value = (dword >> shift) & mask;
   if (offset == 0 && width == 4) {
     WriteSerialLine("OOOS: ring-3 PCI config read passed");
+  }
+  return MessageStatus::kOk;
+}
+
+MessageStatus SetVirtioBusMaster(void* context, ObjectId process_id,
+                                 uint32_t capability_id, bool enabled) {
+  (void)context;
+  if (capability_id != kVirtioDeviceCapabilityId ||
+      !g_virtio_device_ready) {
+    return MessageStatus::kPermissionDenied;
+  }
+  if (enabled) {
+    if (!g_virtio_queue_ready || g_virtio_queue_owner != process_id ||
+        g_virtio_queue_capability_id != capability_id) {
+      WriteSerialLine("OOOS: bus mastering denied before queue validation");
+      return MessageStatus::kPermissionDenied;
+    }
+    if (g_virtio_bus_master_enabled) {
+      return g_virtio_bus_master_owner == process_id &&
+                     g_virtio_bus_master_capability_id == capability_id
+                 ? MessageStatus::kOk
+                 : MessageStatus::kPermissionDenied;
+    }
+  } else {
+    if (!g_virtio_bus_master_enabled) return MessageStatus::kOk;
+    if (g_virtio_bus_master_owner != process_id ||
+        g_virtio_bus_master_capability_id != capability_id ||
+        g_virtio_queue_ready) {
+      return MessageStatus::kPermissionDenied;
+    }
+  }
+
+  uint32_t command_status = 0;
+  if (!ReadPciConfig(nullptr, g_virtio_block_device.bus,
+                     g_virtio_block_device.device,
+                     g_virtio_block_device.function, 4, &command_status)) {
+    return MessageStatus::kInvalidMessage;
+  }
+  uint16_t command = static_cast<uint16_t>(command_status);
+  if (enabled) command |= 1u << 2;
+  else command &= static_cast<uint16_t>(~(1u << 2));
+  if (!WritePciConfigWord(g_virtio_block_device.bus,
+                          g_virtio_block_device.device,
+                          g_virtio_block_device.function, 4, command) ||
+      !ReadPciConfig(nullptr, g_virtio_block_device.bus,
+                     g_virtio_block_device.device,
+                     g_virtio_block_device.function, 4, &command_status) ||
+      ((command_status & (1u << 2)) != 0) != enabled) {
+    return MessageStatus::kInvalidMessage;
+  }
+  g_virtio_bus_master_enabled = enabled;
+  if (enabled) {
+    g_virtio_bus_master_owner = process_id;
+    g_virtio_bus_master_capability_id = capability_id;
+    WriteSerialLine("OOOS: virtio bus mastering enabled after queue validation");
+  } else {
+    g_virtio_bus_master_owner = 0;
+    g_virtio_bus_master_capability_id = 0;
+    WriteSerialLine("OOOS: virtio bus mastering disabled");
   }
   return MessageStatus::kOk;
 }
@@ -827,6 +911,17 @@ MessageStatus WriteVirtioMmio(void* context, ObjectId process_id,
       if (queue_status != MessageStatus::kOk) return queue_status;
     }
   }
+  const bool queue_register_write =
+      config_type == 1 &&
+      (offset == 22 || offset == 24 || offset == 28 ||
+       (offset >= 32 && offset < 56) ||
+       (offset == 20 && width == 1 && value == 0));
+  if (g_virtio_bus_master_enabled && queue_register_write &&
+      !(offset == 28 && width == 2 && value == 0 &&
+        g_virtio_bus_master_owner == process_id &&
+        g_virtio_bus_master_capability_id == capability_id)) {
+    return MessageStatus::kPermissionDenied;
+  }
   if (config_type == 1 &&
       (offset == 22 || offset == 24 || offset == 28 ||
        (offset >= 32 && offset < 56) ||
@@ -854,9 +949,6 @@ MessageStatus WriteVirtioMmio(void* context, ObjectId process_id,
         return MessageStatus::kInvalidMessage;
       }
     }
-    g_virtio_queue_ready = false;
-    g_virtio_queue_owner = 0;
-    g_virtio_queue_capability_id = 0;
   }
   const uint64_t page = address & ~(kPageSize - 1);
   const MemoryStatus mapping = MapDevicePage(page, page, kPageWritable);
@@ -874,6 +966,11 @@ MessageStatus WriteVirtioMmio(void* context, ObjectId process_id,
     *reinterpret_cast<volatile uint32_t*>(address) = value;
   }
   __asm__ volatile("mfence" : : : "memory");
+  if (queue_register_write) {
+    g_virtio_queue_ready = false;
+    g_virtio_queue_owner = 0;
+    g_virtio_queue_capability_id = 0;
+  }
   if (config_type == 1 && offset == 0 && width == 4) {
     WriteSerialLine("OOOS: ring-3 virtio MMIO write passed");
   }
@@ -887,6 +984,14 @@ MessageStatus WriteVirtioMmio(void* context, ObjectId process_id,
 }
 
 void ReleaseProcessDmaPages(ProcessId process_id) {
+  if (g_virtio_bus_master_enabled &&
+      g_virtio_bus_master_owner == process_id && !g_virtio_queue_ready) {
+    if (SetVirtioBusMaster(nullptr, process_id,
+                           g_virtio_bus_master_capability_id, false) !=
+        MessageStatus::kOk) {
+      WriteSerialLine("OOOS: bus mastering teardown deferred after process exit");
+    }
+  }
   for (DeviceDmaPage& allocation : g_device_dma_pages) {
     if (!allocation.occupied || allocation.process != process_id) continue;
     if (ReleaseDeviceDmaPage(&allocation) != MessageStatus::kOk) {
@@ -3440,7 +3545,8 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
       UserRangeCheck{nullptr, KernelUserRangeMapped, KernelUserRangeWritable},
       DeviceDmaOperations{nullptr, AllocateVirtioDmaPage,
                           FreeVirtioDmaPage},
-      DevicePciOperations{nullptr, ReadVirtioPciConfig},
+      DevicePciOperations{nullptr, ReadVirtioPciConfig,
+                          SetVirtioBusMaster},
       DeviceMmioOperations{nullptr, ReadVirtioMmio, WriteVirtioMmio});
   for (uint32_t process_index = 0; process_index < 3; ++process_index) {
     ProcessInfo info{};

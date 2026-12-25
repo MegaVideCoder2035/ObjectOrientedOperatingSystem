@@ -44,7 +44,16 @@ size up to 256 entries, queue index, required ring alignment, overflow, and
 the full byte range for the descriptor, available, and used rings. A range
 must be covered by active DMA mappings owned by the calling process and device
 capability, and the three ranges must not overlap. Invalid queue-enable writes
-are not forwarded to the device.
+are not forwarded to the device. The smoke confirms that bus-master enable is
+denied before queue validation and that the PCI command bit remains clear.
+
+Syscall 17 changes only bit 2 (bus master) in the assigned PCI function's
+command register. Enable requires a validated queue owned by the calling
+process and capability. The driver must disable its queue before disabling bus
+mastering. The kernel rejects DMA-page frees while bus mastering is enabled;
+on process exit it disables bus mastering and releases pages after a recorded
+queue disable. If the process exits with a queue active, the pages and IOMMU
+mappings stay reserved until a safe stop path is available.
 
 Before granting MMIO access, boot disables I/O/memory decode and bus mastering,
 probes the target's memory BAR sizes, restores the BARs, and restores the

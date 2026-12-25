@@ -90,6 +90,11 @@ struct TestDevicePci {
   uint16_t offset;
   uint8_t width;
   uint32_t calls;
+  ObjectId bus_master_process;
+  uint32_t bus_master_capability;
+  bool bus_master_enabled;
+  uint32_t bus_master_calls;
+  MessageStatus bus_master_status;
 };
 
 struct TestDeviceMmio {
@@ -113,6 +118,16 @@ MessageStatus ReadDeviceConfig(void* context, uint32_t capability_id,
   ++pci->calls;
   *out_value = 0x10421AF4u;
   return MessageStatus::kOk;
+}
+
+MessageStatus SetDeviceBusMaster(void* context, ObjectId process,
+                                 uint32_t capability_id, bool enabled) {
+  auto* pci = static_cast<TestDevicePci*>(context);
+  pci->bus_master_process = process;
+  pci->bus_master_capability = capability_id;
+  pci->bus_master_enabled = enabled;
+  ++pci->bus_master_calls;
+  return pci->bus_master_status;
 }
 
 MessageStatus ReadDeviceMmio(void* context, ObjectId process,
@@ -214,7 +229,8 @@ int Initialize(Fixture* fixture) {
       &fixture->processes, &fixture->messages,
       UserRangeCheck{&fixture->range, RangeMapped, RangeWritable},
       DeviceDmaOperations{&fixture->dma, AllocateDmaPage, FreeDmaPage},
-      DevicePciOperations{&fixture->pci, ReadDeviceConfig},
+      DevicePciOperations{&fixture->pci, ReadDeviceConfig,
+                          SetDeviceBusMaster},
       DeviceMmioOperations{&fixture->mmio, ReadDeviceMmio,
                            WriteDeviceMmio});
   if (fixture->processes.Create(fixture->processes.RootProcess(),
@@ -787,6 +803,38 @@ int DeviceMmioDispatchRequiresDeviceAndRegion() {
   return 0;
 }
 
+int DeviceBusMasterDispatchRequiresDeviceAndBoolean() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  auto* handles = fixture.messages.Handles().GetOrCreate(fixture.owner);
+  OOOS_CHECK(handles != nullptr);
+  Handle device_handle = 0;
+  OOOS_CHECK(handles->AddDevice(0x41, &device_handle) == MessageStatus::kOk);
+  Handle endpoint_handle = 0;
+  EndpointId endpoint = 0;
+  OOOS_CHECK(fixture.messages.CreateEndpoint(fixture.owner, true,
+                                             &endpoint_handle, &endpoint) ==
+             MessageStatus::kOk);
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.owner, NativeSyscall::kDevicePciSetBusMaster,
+      device_handle, 1);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(fixture.pci.bus_master_calls == 1 &&
+             fixture.pci.bus_master_process == fixture.owner &&
+             fixture.pci.bus_master_capability == 0x41 &&
+             fixture.pci.bus_master_enabled);
+  outcome = Invoke(&fixture, fixture.owner,
+                   NativeSyscall::kDevicePciSetBusMaster, device_handle, 2);
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  outcome = Invoke(&fixture, fixture.owner,
+                   NativeSyscall::kDevicePciSetBusMaster, endpoint_handle, 0);
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidHandle);
+  OOOS_CHECK(fixture.pci.bus_master_calls == 1);
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -804,6 +852,8 @@ int main() {
        DevicePciConfigReadIsBoundedAndTyped},
       {"syscall_handler.device_mmio_dispatch_is_scoped",
        DeviceMmioDispatchRequiresDeviceAndRegion},
+      {"syscall_handler.device_bus_master_dispatch_is_scoped",
+       DeviceBusMasterDispatchRequiresDeviceAndBoolean},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

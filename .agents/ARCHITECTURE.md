@@ -61,8 +61,10 @@ smoke checks the PCI identifiers and reads/writes the common feature selector.
 The kernel keeps PCI bus mastering disabled until the ring-3 driver has
 configured a virtqueue and the kernel has verified that its descriptor,
 available, and used rings lie in DMA pages allocated to that process and
-device capability. Bus-master enable must be a separate kernel-mediated
-operation gated on that validation. The kernel intercepts writes to the
+device capability. Syscall 17 changes only the PCI bus-master command bit, and
+enable is gated on that validation. Disable is permitted after the driver has
+disabled its queue; DMA page release is rejected while bus mastering remains
+enabled. The kernel intercepts writes to the
 virtio common-config `queue_enable` field, checks queue index and size,
 alignment, non-overlap, and all three split-ring ranges, then permits the write
 only when the ranges are backed by active approved DMA mappings.
