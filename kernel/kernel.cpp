@@ -516,7 +516,6 @@ MessageStatus ReleaseDeviceDmaPage(DeviceDmaPage* allocation) {
     g_virtio_queue_ready = false;
     g_virtio_queue_owner = 0;
     g_virtio_queue_capability_id = 0;
-    g_virtio_queue_capability_id = 0;
   }
   ProcessInfo process{};
   if (allocation->user_mapped) {
@@ -983,7 +982,8 @@ MessageStatus WriteVirtioMmio(void* context, ObjectId process_id,
   return MessageStatus::kOk;
 }
 
-void ReleaseProcessDmaPages(ProcessId process_id) {
+bool ReleaseProcessDmaPages(ProcessId process_id) {
+  bool address_space_safe_to_destroy = true;
   if (g_virtio_bus_master_enabled &&
       g_virtio_bus_master_owner == process_id && !g_virtio_queue_ready) {
     if (SetVirtioBusMaster(nullptr, process_id,
@@ -994,10 +994,27 @@ void ReleaseProcessDmaPages(ProcessId process_id) {
   }
   for (DeviceDmaPage& allocation : g_device_dma_pages) {
     if (!allocation.occupied || allocation.process != process_id) continue;
-    if (ReleaseDeviceDmaPage(&allocation) != MessageStatus::kOk) {
+    if (ReleaseDeviceDmaPage(&allocation) == MessageStatus::kOk) continue;
+    if (allocation.user_mapped) {
+      ProcessInfo process{};
+      if (!g_processes.Get(process_id, &process)) {
+        address_space_safe_to_destroy = false;
+      } else {
+        const MemoryStatus unmap = UnmapPageInAddressSpace(
+            process.address_space_root, allocation.user_virtual_address);
+        if (unmap == MemoryStatus::kOk || unmap == MemoryStatus::kNotMapped) {
+          // Keep the physical page allocated while any IOMMU mapping remains.
+          allocation.user_mapped = false;
+        } else {
+          address_space_safe_to_destroy = false;
+        }
+      }
+    }
+    if (allocation.occupied) {
       WriteSerialLine("OOOS: DMA page teardown deferred after process exit");
     }
   }
+  return address_space_safe_to_destroy;
 }
 
 bool InitializeVtdUnits() {
@@ -3860,7 +3877,7 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
                      ProcessId process_id) {
   WakeList wakes;
   const uint32_t service_count = g_boot_services.ProcessExited(process_id);
-  ReleaseProcessDmaPages(process_id);
+  const bool dma_cleanup_safe = ReleaseProcessDmaPages(process_id);
   g_messages.DestroyProcess(process_id, &wakes);
   ApplyMessageWakes(wakes);
   if (g_scheduler.Exit(process_id) != ProcessStatus::kOk)
@@ -3875,8 +3892,12 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
       Panic("kernel service process has no context");
     // Switch away first, then free the old address space from the new one.
     ActivateAddressSpace(next_info.address_space_root);
-    if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
-      Panic("unable to destroy user process");
+    if (dma_cleanup_safe) {
+      if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
+        Panic("unable to destroy user process");
+    } else {
+      WriteSerialLine("OOOS: retaining address space after DMA teardown failure");
+    }
     ReleaseProcessDmaPages(process_id);
     if (process_id == g_module_smoke_process) {
       if (service_count != 0)
@@ -3896,8 +3917,12 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
   }
   InstallUserContext(registers, frame, next_process);
   // Destroy the old address space only after switching away from it.
-  if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
-    Panic("unable to destroy user process");
+  if (dma_cleanup_safe) {
+    if (g_processes.Destroy(process_id) != ProcessStatus::kOk)
+      Panic("unable to destroy user process");
+  } else {
+    WriteSerialLine("OOOS: retaining address space after DMA teardown failure");
+  }
   ReleaseProcessDmaPages(process_id);
   if (process_id == g_module_smoke_process) {
     if (service_count != 0)

@@ -382,6 +382,20 @@ full are still open boundaries.
   PWT/PCD are applied only to device leaves. `make test` and `make check`
   passed; no additional finding was identified.
 
+## Queue-gated bus-master review (2026-12-25)
+
+- Reviewed queue-enable interception, split-ring size and address checks,
+  process/capability DMA ownership, PCI command updates, queue disable ordering,
+  and process exit cleanup.
+- Finding 32 (fixed): `ExitUserProcess` ignored failed DMA cleanup and destroyed the
+  address space anyway. If bus mastering was enabled, `ReleaseDeviceDmaPage`
+  refused teardown while the user mapping was still present; address-space
+  destruction could then free that physical page even though VT-d still mapped
+  it. Exit cleanup now detaches the CPU mapping but leaves the physical page
+  allocated while any IOMMU mapping remains. It retains the address space if
+  detachment itself fails. `make test` and `make check` pass; QEMU keeps
+  bus-master enable denied because the smoke queue has unowned DMA ranges.
+
 ## PCI discovery and deny-all review (2026-12-25)
 
 - Reviewed conventional config-space address construction, multifunction

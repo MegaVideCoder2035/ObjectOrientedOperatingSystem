@@ -178,3 +178,7 @@ This file tracks concrete readability and maintenance work. It complements
   preserving the adjacent write-one-to-clear status register. The capability
   adapter gates enable on queue readiness and prevents DMA-page release while
   the device can bus master.
+- 2026-12-25: Process-exit DMA cleanup detaches user mappings before address
+  space destruction when device teardown is deferred. The physical page stays
+  allocator-owned until its IOMMU mapping is removed; failed CPU unmaps retain
+  the whole address space.
