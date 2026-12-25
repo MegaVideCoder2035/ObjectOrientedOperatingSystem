@@ -43,6 +43,10 @@ memory. The kernel validates every user pointer and length before it writes.
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
+`Yield` saves the caller's user context, makes the process runnable, and
+switches to another scheduled process. When the caller resumes, `rax` is
+`kOk`, like other successful syscalls; it does not retain syscall number 1.
+
 `CreateEndpoint` creates an endpoint owned by the caller. It writes the
 receive handle and the endpoint ID to the two user output addresses. The
 handle has the `receive`, `wait`, and `close` rights. The endpoint ID is what
