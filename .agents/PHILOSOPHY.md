@@ -5,9 +5,11 @@
    Everything is to be covered by automatic unit and integration tests as much as possible.
    In particular, COM1 logging is to be used as the standard means of debugging.
 
-2. Every entity - process, file, device et cetera - is to be considered an object with fields,
-   which can be public and private, and can exchange messages with other objects.
-   That is, object are to be understood in Erlang or Smalltalk fashion.
+2. Every entity—process, file, device, and so on—is represented as an object
+   with fields and identity and can participate in message exchange. A
+   persisted file or folder record is passive data; it does not imply a
+   process, thread, endpoint, or mailbox. Shared process code implements
+   operations for records of each kind.
 
 3. Messages are strings of bytes.
 
@@ -86,11 +88,13 @@ Example: file contents and size are mutable fields, driver's type - an immutable
 15. Basic synchronizations primitives as objects should be accessible to allow for coordination between processes.
 
 16. The native filesystem is OOFS (Object Oriented File System), a durable
-    dictionary/object format with a small write-ahead journal. This is the
-    selected design direction; its v1 disk layout is still a proposal in
-    `docs/protocols/oofs.md`, not an implemented format. Compatibility
-    filesystems represent foreign file contents as one byte-string field. The
-    native format must not impose a build-time fixed file-count limit.
+    dictionary/object format with a small redo journal. One ring-3 VFS process
+    receives application filesystem requests; one OOFS process serves all
+    native volumes. Persisted folders/files never create processes or
+    endpoints. Compatibility filesystems represent foreign file contents as
+    one byte-string field. The detailed v1 layout and transaction rules in
+    `docs/protocols/oofs.md` are an approved proposal, not implemented code.
+    OOFS has no build-time fixed file-count limit.
 
 17. Access permission system is to store permissions in fields of files as objects.
 

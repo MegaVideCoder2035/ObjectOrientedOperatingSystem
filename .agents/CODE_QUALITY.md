@@ -5,6 +5,17 @@ This file tracks concrete readability and maintenance work. It complements
 
 ## Current review
 
+- The ring-3 VFS currently uses a fixed 16-folder namespace table and eagerly
+  enumerates mounted directories. Keep this labeled as prototype behavior
+  while OOFS work adds a dynamic index, lazy native enumeration, mount epochs,
+  and bounded cache policy. OOFS records remain passive data; never add
+  per-folder processes, endpoints, or permanent handles.
+- The proposed object protocol v4 must preserve folder v3 and VFS-file v1
+  codecs. Keep its envelope decoder, operation payload codecs, sender/reply
+  ownership checks, downstream request correlation, and storage interface
+  separately testable instead of adding every new policy directly to
+  `module/services/vfs.cpp`.
+
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,
   and target failures distinctly.

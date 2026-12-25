@@ -6,6 +6,14 @@ enumerates their directories into the global tree, and serves path-based file
 reads through `VfsFileProtocol` v1. Create, write, flush, unmount, persistent
 filesystem mounting, and requester permissions are not exposed end to end yet.
 
+OOFS target: all application filesystem requests use the same VFS process and
+one public request endpoint. Folder and file records are passive data, never
+one process or endpoint per record. A proposed object protocol v4 will share
+the VFS listener with the existing folder v3 and file v1 codecs; those existing
+wire contracts remain unchanged. See `oofs.md` for the proposed client and
+filesystem v2 boundaries. The v4 protocol and lazy native namespace are not
+implemented.
+
 ## Architecture
 
 There is one VFS process. It owns namespace and mount-point state. Each
@@ -65,6 +73,9 @@ mount. Folder IDs are allocated in order and are not reused in this prototype.
 
 The folder reply has both `service` and `endpoint` fields. In the current
 prototype both contain the selected filesystem service endpoint ID.
+For the proposed native object API these fields are informational only; an
+application must still send operations to VFS, and the native driver must
+reject direct application requests.
 
 ## Mount and routing behavior
 

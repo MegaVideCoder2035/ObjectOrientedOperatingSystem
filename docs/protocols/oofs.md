@@ -1,163 +1,321 @@
-# OOFS: Object Oriented File System (proposed version 1)
+# OOFS: Object Oriented File System (v1 design proposal)
 
-Status: design proposal for review; no OOFS formatter, driver, or on-disk
-reader/writer is implemented. The project direction is a native dictionary
-filesystem with a small write-ahead journal. This document makes a concrete
-starting proposal; exact binary encodings and crash guarantees need owner
-approval before implementation.
+**Status:** proposed; no OOFS formatter, driver, client object protocol, or
+transaction implementation exists. The design direction is approved: one
+ring-3 VFS process receives every application filesystem request, and one
+ring-3 OOFS driver process serves all OOFS volumes. OOFS records are passive
+dictionary data. A directory does not create a process, thread, endpoint,
+mailbox, discovery registration, or permanent IPC handle.
 
-OOFS is intended to be the durable native filesystem. It stores directories
-and files as typed objects with named fields. A compatibility filesystem can
-present a foreign file as an object whose content is one byte-string field.
-The ring-3 OOFS service owns format parsing and metadata policy, and can serve
-multiple mount instances. VFS owns the global path tree and mount table. OOFS
-uses the block-device protocol for storage; the kernel does not parse OOFS.
-Current service boundaries are described in `vfs.md` and
-`filesystem_service.md`.
+This proposal supersedes any folder-as-receiver interpretation. It preserves
+the current VFS process split and specifies a small redo journal. The current
+VFS and protocol state are in `vfs.md`, `folder_protocol.md`,
+`vfs_file_service.md`, and `filesystem_service.md`.
 
-## Goals and non-goals
+## Scope and boundaries
 
-- Persist a variable number of objects and files; no build-time file-count
-  constant.
-- Represent directories, files, and their metadata with the shared
-  JSON-like/dictionary object model.
-- Support bounded create, lookup, enumerate, read, write, and flush requests
-  over filesystem protocol v1.
-- Recover a single interrupted metadata transaction with a small redo journal.
-- Start with one writable mount per volume and one in-flight transaction per
-  mounted volume.
-- Defer permissions, concurrent writers, checksums, compression, snapshots,
-  hard links, and multi-device striping.
+- Single user, public fields, one writer per volume, durable atomic saves
+  across multiple objects on one volume, with optional batching.
+- No protected sharing, snapshots, encryption, hard links, cross-volume
+  commits, or concurrent writers in v1.
+- VFS owns request dispatch, global folder IDs, path rules, mount routing,
+  caller sessions, namespace changes, and replies.
+- OOFS owns local object records, dictionaries, indexes, allocation, journal,
+  and recovery. One OOFS process can serve multiple mounted volumes.
+- Device services own geometry, bounded I/O, flush, and hardware queues. The
+  kernel owns message transport, trusted sender identity, endpoint ownership,
+  device isolation, and early EROFS image access. It has no OOFS parser or
+  per-file registration.
 
-## Proposed volume geometry
+```mermaid
+flowchart TD
+  C[Applications and compatibility wrappers] -->|all filesystem requests| V[One ring-3 VFS process]
+  V -->|mount and object operations| O[One OOFS driver for all OOFS volumes]
+  V -->|existing read path| E[EROFS driver]
+  O -->|block protocol v1| B[Block-device service]
+  B -->|device capability| K[Kernel]
+  E -->|private boot-image capability| K
+```
 
-The proposal uses 4096-byte filesystem blocks, little-endian fields, and a
-volume-relative block address space. The device logical block size must divide
-4096. A mount supplies the block service endpoint, first logical device block,
-and logical block count; the filesystem service checks that all OOFS accesses
-stay inside this partition range. The current filesystem protocol allows 48
-opaque mount-parameter bytes, enough for these proposed fields.
+Creating a million folders on two OOFS volumes still uses one VFS and one
+OOFS process. Persisted records do not have runtime processes or callable
+methods. Identity, kind, fields, containment, and invariants live in records;
+shared C++ handlers operate on decoded data. Never store a C++ instance or
+callable address on disk.
 
-| OOFS block(s) | Purpose |
+## IDs, namespace, and bounded memory
+
+| Identifier | Lifetime and meaning |
 |---|---|
-| 0 | Primary superblock |
-| 1 | Backup superblock |
-| 2..17 | Fixed 16-block redo journal (64 KiB) |
-| 18..N-1 | Allocation bitmap, object dictionary records, and data extents |
+| Endpoint ID | Names a service or reply destination. Applications send filesystem requests only to VFS. |
+| Global folder ID | VFS-issued u32; root is 1; never reused during a VFS lifetime. |
+| Mount instance | VFS-issued u32, paired internally with the service incarnation; revoked on detach/failure. |
+| Local object ID | Persistent u64 scoped to a volume; root is 1; monotonic, never wraps or reused, and never exposed as an application handle. |
+| Open/transaction token | Opaque VFS table key bound to sender lifetime, VFS incarnation, and mount instance; no separate endpoint. |
+| Save ID | Client-generated 128-bit retry identity; distinct from per-hop request IDs. |
 
-The superblock records format version, block size, volume block count, journal
-location/length, allocation metadata location/length, object-index location/
-length, root object ID, and feature flags. Reserved fields must be zero and
-unknown incompatible feature bits reject the mount. Both superblock copies
-must agree on immutable geometry; a valid copy may repair a structurally
-invalid peer. If both are valid but disagree, mount fails rather than guessing.
+For mounted directories, VFS maps global IDs to a mount and driver-local
+directory key. The mount root uses the existing mount-point ID. The driver
+owns persistent entries; VFS folder entries are projections. Keep an inverse
+mapping so lookup and rename preserve IDs for live folders, and invalidate
+removed IDs. Never store VFS IDs in OOFS records. After VFS restart, clients
+rediscover VFS and resolve paths again.
 
-This is a proposal, not a frozen byte-level ABI. Exact field widths, alignment,
-and whether the backup superblock is worth its space remain review items.
+Keep the prototype's recursive mount staging for EROFS and small legacy
+mounts. Native mounts stage only their root and fetch children on demand. Use
+a dynamic namespace index. Pin mount points, their ancestors, active
+operations, and open references. Evict names, child lists, and decoded records
+under pressure. Retaining issued v3 IDs still costs one mapping per visited
+directory: cap that table and return `kTableFull` before accepting an
+operation that needs another ID. Do not silently recycle a live ID. New API
+folder tokens may be released after traversal to avoid permanent mappings for
+temporary components.
 
-## Object and dictionary model
+Path policy starts at root for absolute paths and at the supplied folder for
+relative paths. Repeated separators, `.` and `..` are handled by VFS; `..` at
+a mounted root follows the VFS parent and remains at global root when already
+there. Stored names are byte-exact, 1–31 bytes, and reject slash, backslash,
+control bytes, `.` and `..`. No Unicode normalization is implied. Existing
+path messages remain limited to 44 bytes; longer paths use multiple new
+component-token operations.
 
-Object ID 1 is the root directory. Object IDs are nonzero 64-bit values and
-are never reused while referenced by a live directory entry. The object index
-maps IDs to allocated metadata records. A record is a bounded dictionary of
-named, typed fields. Proposed primitive values are null, boolean, unsigned
-integer, UTF-8 string, byte string, list, map with string keys, and object
-reference. Record and value encodings are length-prefixed and reject unknown
-mandatory types, duplicate keys, invalid lengths, and out-of-volume extents.
+## Protocol migration
 
-A directory record has a kind field and a children map from component name to
-object ID. A file record has a kind field, byte length, and content storage
-reference. Small file contents may be inline in the record; larger content is
-stored in allocated data extents. The proposed initial threshold is 128 bytes.
-Names are single path components, at most 31 bytes, with the existing VFS
-restrictions; path normalization and global folder IDs remain VFS concerns.
-Object dictionaries can include additional application metadata, but fields
-needed by the filesystem have reserved names and types. Mutability and
-permission policy are not yet defined by this format proposal.
+Existing wire formats stay unchanged:
 
-The object index and allocation map are on-disk structures rather than fixed
-arrays. Their capacity derives from the mounted volume. The initial index may
-be a bounded B-tree or a compact sorted table; selecting the exact index
-structure is an unresolved design choice because it affects growth and update
-cost. The first implementation should choose one structure and version it,
-not support multiple experimental variants in version 1.
+| Boundary | Existing contract | Proposed evolution |
+|---|---|---|
+| Client to VFS | Folder v3 handles namespace/create/mount; VFS file v1 reads 1–45 bytes by path. | Add object protocol v4 to the same VFS listener, identified by first byte 4. Keep v1/v3 parsers unchanged. |
+| VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | Add filesystem v2 with local directory keys, field operations, revisions, transactions, receipts, and 64-bit sizes. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
+| Driver to device | Block v1 supports geometry, read, write, flush, up to 8 logical blocks and 4096 bytes per transfer. | Require successful flush, exclusive writer control, and recovery from timed-out I/O for writable mounts. |
+| Legacy kernel service | `file_protocol.md` is transitional. | New operations never route through the kernel file service. |
 
-## Journal and update ordering
+The existing folder v3 reply may disclose a mounted endpoint and keeps its
+layout for compatibility. For native mounts, treat it as informational. OOFS
+rejects direct application calls even when the endpoint is known. It
+authorizes the configured VFS process using trusted sender metadata and a
+launcher-provided binding; missing binding fails closed. Direct EROFS driver
+smoke tests remain separate from the application API.
 
-The journal is a single-writer redo log for metadata transactions. A
-transaction contains a monotonically increasing sequence, the home block
-numbers and replacement bytes for changed metadata blocks, and a commit
-record. It must fit in the fixed 16-block journal; oversized operations fail
-with `kNoSpace` before publishing partial metadata. At most one transaction
-is outstanding per mounted volume.
+Filesystem v1 uses u32 IDs, offsets, and lengths. A compatibility mount may
+use a mount-local u32 alias table for u64 object IDs, but must explicitly
+reject unrepresentable sizes or exhausted aliases. Never truncate. Never
+compose separate v1 writes into an atomic save. Select protocol version from
+trusted service configuration and confirm it during mount.
 
-Proposed commit sequence:
+### Proposed v4 envelope
 
-1. Write new file data to newly allocated blocks, preserving old data blocks
-   until metadata commits; flush the block service.
-2. Write the transaction header and complete metadata redo payload to the
-   journal; flush.
-3. Write the commit record; flush. This is the transaction's durable commit
-   point.
-4. Replay the committed metadata blocks to their home locations; flush.
-5. Clear the journal header/commit state; flush, then release old data blocks.
+Object protocol v4 is a proposal with a 16 KiB maximum frame and 12 KiB range
+data limit. Request fields, in order, are version u8, request ID u32, opcode
+u8, reply endpoint ID u32, payload length u16, then bounded payload. Replies
+are version u8, request ID u32, status u8, payload length u16, then payload.
+All integers are little-endian. Reject mismatched lengths, unknown operations,
+and invalid field combinations. Existing codecs retain their current limits.
+Operation payloads and status assignments must be specified alongside each
+increment; semantic operation names in this proposal are not yet wire ABI.
 
-On mount, a structurally valid committed transaction is replayed before the
-volume is exposed. An incomplete/uncommitted transaction is discarded; its
-newly written data blocks are unreachable and may be reclaimed by allocation
-reconciliation. A journal record with impossible bounds or inconsistent
-sequence is a mount error and must not be replayed. Writes and flushes use the
-block-device protocol; if a device reports flush unsupported, writable mount
-must fail because this ordering cannot be promised.
+VFS uses `ReceiveWithSender` and `OpenSendHandleWithOwner`, binds sessions and
+staged work to verified sender identity, and never trusts a payload PID. It
+assigns a fresh downstream request ID and records client, original request ID,
+reply handle, expected driver, mount incarnation, and operation. Two clients
+may reuse the same client request ID. The proposed design uses one
+VFS-owned reply endpoint for driver responses; drivers verify VFS ownership,
+and VFS matches actual sender, downstream ID, and live route. Stale replies
+are rejected and idle handles closed.
 
-Version 1 proposes no checksum or digest. Structural validation catches
-invalid lengths and ranges but cannot reliably detect every torn or
-bit-corrupted journal/superblock write. The journal therefore provides
-ordering and replay for the assumed device write/flush behavior, not a claim
-of protection against arbitrary media corruption. Polynomial checksums and
-SHA-256 remain planned shared-core capabilities, not part of this initial
-format.
+Process bounded work in round-robin order and park pending I/O in a bounded
+table. A full client channel can still block synchronous Send; a pending table
+alone does not isolate stalls. Use bounded nonblocking reply delivery or
+equivalent transport support before claiming stall isolation. Release locks
+before replies.
 
-## Filesystem service behavior
+## Object model
 
-One OOFS ring-3 process serves all OOFS mounts. Each mount instance has its
-own validated partition range, root object, allocator state, and journal
-recovery state. It implements filesystem protocol v1 mount, unmount,
-enumerate, lookup, create, create-directory, read, write, and flush. VFS
-continues to own global folder IDs and routes paths to this service. OOFS
-object IDs stay local to the filesystem service and are always paired with
-the VFS mount-instance ID on requests.
+An object record has stable local ID, kind, revision, parent ID, and named
+fields. Root ID 1 has no persistent parent. A containing directory entry
+supplies the name; the record keeps a reverse name for validation. This is
+diagnostic notation, not an encoding:
 
-The block service endpoint is a name used by the OOFS process to open a send
-handle. It is not itself a capability. The service must only use a device
-endpoint explicitly supplied in the mount parameters and must validate every
-block range against the selected partition. Device authorization and service
-identity propagation are still limited by the current prototype; the format
-does not pretend to solve that kernel/service policy issue.
+```text
+Directory 9   revision 20
+  oo.kind       "Directory"                 immutable
+  oo.policy     {create:1, detach:1}         managed
+  oo.children   {"atlas":42, "notes":55}    indexed
 
-## Proposed mount parameter encoding
+Document 42   revision 7   parent 9   name "atlas"
+  oo.kind       "Document"                  immutable
+  oo.policy     {edit:1, move:1, remove:1}   managed
+  title         "Coast survey"              mutable
+  contents      <byte string, 8388608 bytes>
+  layers        [{name:"soundings", depth:12}]
+  oo.size       8388608                     derived
+```
 
-The initial proposal uses 20 bytes:
+Use bounded length-prefixed values. The existing dictionary model includes
+integers, byte strings, lists, and string-keyed maps. Boolean, null, text, and
+local-reference tags from the earlier draft need explicit encodings before
+use. References grant no authority and do not create extra parents. Reject
+duplicate keys, bad bounds, excessive nesting, and unknown mandatory tags.
+Reserve `oo.` for managed fields. Never execute methods stored on media.
+
+Use a B+ tree keyed by local object ID, a directory index keyed by parent and
+component, and separate field and extent indexes for large records. Inline
+values up to 128 bytes. Store larger byte ranges outside the dictionary so a
+title edit does not rewrite file content. Derive size from logical content
+length. Resize by truncate or zero extension and clear unused tails before
+re-exposing bytes. A structured document with no byte view rejects stream
+operations. Compatibility drivers may project foreign file content as one
+byte-string field.
+
+All v1 fields are public. Parent ID is containment and validation context,
+never caller authority. VFS checks operation policy and OOFS rechecks
+persistent invariants at commit. Field update requires edit on target, create
+on destination, detach on source parent, and move/remove on target as
+applicable. Read-only mounts override mutations. Ordinary field operations
+cannot change policy, identity, derived fields, or immutable values. Keep
+persistent changes behind VFS; do not publish writable kernel mirrors. There
+is no application confidentiality in this single-user policy.
+
+## Proposed mount parameters
+
+Keep the existing 20-byte form within the filesystem protocol's 48-byte
+parameter capacity:
 
 | Offset | Size | Field |
 |---|---:|---|
-| 0 | 4 | block service endpoint ID, unsigned little-endian |
+| 0 | 4 | block service endpoint ID |
 | 4 | 8 | first device logical block |
 | 12 | 8 | number of device logical blocks |
 
-The range must be nonempty, non-overflowing, and within the block geometry
-reported by the selected service. Partition-table discovery is outside the
-OOFS format; a later storage manager or mount client supplies the selected
-range. This encoding is provisional and should be confirmed before code
-depends on it.
+Values are unsigned little-endian. VFS forwards bytes unchanged. OOFS checks
+trusted device selection, nonempty range, overflow, alignment, partition
+bounds, and exclusive access. Reject overlapping writable mounts even through
+different service aliases. An endpoint number alone grants no device
+authority. Partition-table discovery is outside this format.
 
-## Implementation sequence after design approval
+## Volume layout and small redo journal
 
-1. Freeze the v1 encoding and limits in this document.
-2. Add core codecs/validators for superblocks, dictionary values, records,
-   object-index entries, and journal records.
-3. Add a host formatter and image/volume inspection utility.
-4. Add an OOFS ring-3 service using block protocol v1, first read-only, then
-   metadata mutations with the journal ordering above.
-5. Mount a partition-backed OOFS volume through VFS and test remount,
-   interrupted transactions, full media, malformed metadata, and I/O errors.
+Filesystem block size is 4096 bytes. The proposed fixed journal is 64 KiB and
+has an explicit per-transaction cap of 14 replacement metadata blocks:
+
+| Volume-relative blocks | Purpose |
+|---|---|
+| 0 and 1 | Matching geometry superblocks with volume identity, version, feature bits, root, and fixed index locations |
+| 2 | Journal header with sequence, count, and home-block list |
+| 3–16 | Up to 14 replacement metadata block images |
+| 17 | Commit marker bound to journal sequence |
+| 18 onward | Allocation bitmap, object/field indexes, directory pages, receipts, and extents |
+
+Count every distinct changed metadata home block, including bitmap, index
+splits, receipt, and allocator blocks. Reserve and validate the complete plan
+before publication. The sample transaction changes 12 pages (two directory,
+four object, two field, one extent metadata, two bitmap, one receipt); three
+more split pages exceed the cap and the save fails intact with
+`TransactionTooLarge`, mapped to `kNoSpace` where v1 status is the only
+available result. Payload data is written separately. A small logical change
+can exceed the journal budget. Increasing journal size requires a format
+decision.
+
+### Ordered commit protocol
+
+1. Begin with a durably empty commit marker. Write new payload into reserved
+   free blocks, preserving old live blocks. Flush.
+2. Write the header and all replacement metadata images. Flush.
+3. Write the sequence-matching commit marker and flush. This is the durable
+   decision. Never report definite abort after the marker may have reached
+   storage.
+4. Install every home image and flush. Readers see the previous complete view
+   or the new coherent view, never partially installed metadata. Publish VFS
+   changes after the driver confirms a coherent committed view.
+5. Clear and flush the marker before journal reuse or freeing old blocks. The
+   first implementation replies success after cleanup. A failure after durable
+   commit requires recovery, never partial compensating undo.
+
+On mount, validate geometry and bounds before journal access. Replay a valid
+committed sequence idempotently, flush and clear before exposing the volume.
+An empty marker leaves old home metadata authoritative and uncommitted
+allocations unreachable. Reject duplicate, reserved, out-of-volume home
+addresses and malformed committed records. Ambiguous outcome stops writable
+recovery. Fence timed-out writes before trusting disk state.
+
+There are no checksums or digests in this proposal. Structural validation
+does not detect every torn or corrupted write. Writable operation requires a
+qualified device/adapter that guarantees ordered flushes and atomic commit
+marker transitions, including clearing. Block protocol v1 does not certify
+those properties; refuse writable mount without that contract. Broader
+torn-write and corruption protection needs a separate integrity design.
+
+| Medium | Scheduling within each flush phase |
+|---|---|
+| Conventional HDD | Prefer contiguous allocation, sort independent requests by address, and batch small saves to reduce seeks. |
+| SSD | Coalesce changes per metadata page, batch commits, and measure write cost. Block v1 has no discard. |
+| USB, SD, eMMC | Require confirmed persistence, drain before removal, and invalidate state on media change. |
+| Virtual/persistent-memory adapter | Require the same durability, alignment, and failure guarantees through cache layers. |
+| Raw flash, sequential zones, write-once | Require a translation layer; fixed journal rewrites preclude direct writable use. |
+
+The current virtio-blk service supports bounded read, write, and flush, one
+request at a time. Flush may be unsupported. One 4 KiB OOFS block fits eight
+512-byte sectors or one 4 KiB sector. Split as required by block limits and
+never assume split writes are atomic. Timeout recovery, partition fencing, and
+the end-to-end OOFS mount are not implemented.
+
+## Atomic namespace changes and saves
+
+For `CreateDirectory(parent=17, name="maps")`, VFS validates folder 17, the
+name, and the route; it reserves a global mapping before asking the selected
+driver to persist the change. The driver verifies absence and policy, then
+creates the local record and parent index in one commit. After durable success
+VFS installs the reserved mapping, invalidates listings, and replies. A failed
+commit discards the mapping. A lost completion makes the route unavailable
+until reconciliation; if disk commit succeeded but cache install failed, VFS
+rebuilds from disk and does not claim rollback. Unmounted synthetic folders
+are volatile and must not shadow names inside a persistent mount.
+
+A multi-object save uses `Begin`, `Expect`, staged `Set`/`WriteRange`/`Move`/
+`Patch`, then `Commit`. All objects must belong to one volume. The driver
+checks all observed revisions, including name misses, at commit; each changed
+record advances once. Failure before the commit marker leaves all objects
+unchanged. The save is admitted only if all distinct metadata images fit in
+the journal.
+
+- One publishing transaction per volume. Optional batches have a defined
+  order and share one durability barrier; never split one save across commits.
+- Reserve conflicting names and guard mount topology during publication.
+  Block affected reads or serve the prior complete view. Invalidate parent
+  listings before releasing waiters. Unrelated volumes can progress.
+- Reject move cycles under serialization. Do not move/remove mount points or
+  their ancestors. Enumeration cursors carry parent revision and last key;
+  restart on revision change.
+- Commit a bounded receipt table with metadata, keyed by save ID and storing
+  request fingerprint and outcome. Identical retries return the saved outcome;
+  conflicting reuse is rejected. After uncertain reply recover and query.
+  Missing/evicted evidence returns `OutcomeUnknown`; do not replay blindly.
+- Reap unsubmitted work after verified exit/expiry. Submitted work must finish
+  or recover even if its client exits. The current process-event protocol
+  reaches selected bootstrap services only; ring-3 VFS lifecycle delivery or
+  equivalent lifetime tracking is needed before exit cleanup. Driver failure
+  invalidates routes/tokens and fences old I/O before remount. Never expose a
+  covered namespace as fallback.
+
+## Implementation sequence and review checks
+
+1. VFS front end: retain folder/file codecs; add shared object dispatcher and
+   mock storage interface. Test two senders reusing request IDs, reply-owner
+   mismatch, stale tokens, root traversal, and nested mounts.
+2. Namespace: add lazy native entries, pending mutations, revision
+   invalidation, and mount epochs. Check stable IDs on rename and bounded cache
+   behavior while preserving EROFS boot/read smoke.
+3. Storage engine: implement bounded codecs, host formatter/checker, and
+   simulated device. Test malformed metadata, full media, marker transitions,
+   interrupted replay, and duplicate save IDs. Generic serialization stays in
+   `core/`; OOFS policy stays in `module/`.
+4. Integration: load OOFS after EROFS, mount two partitions through the same
+   VFS and driver, and verify no cross-volume save, client-visible local ID,
+   or endpoint per folder.
+5. Release gate: on qualified storage, acknowledged saves survive restart;
+   interrupted saves expose complete old/new view; process and endpoint counts
+   do not grow with directory count; VFS rebuilds namespace after crash.
+
+The old two-generation allocator proposal is superseded by the journal
+admission model above. Tests in this section are acceptance criteria, not
+implemented coverage.

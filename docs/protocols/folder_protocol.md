@@ -13,7 +13,8 @@ Version 2 added path lookup. Version 3 adds opaque mount parameters.
 - The folder service sends a folder reply to the reply endpoint named in the
   request.
 
-The VFS is a ring-3 service process with a public listening endpoint. The
+The VFS is one ring-3 service process with a public listening endpoint. A
+folder is namespace data, not a process, mailbox, or endpoint. The
 requester learns its endpoint ID through discovery, creates a public reply
 endpoint, and puts its endpoint ID in the request. The VFS opens a send handle
 for that endpoint and verifies that the reply endpoint belongs to the sender.
@@ -124,3 +125,8 @@ registry. If the mounted service is not registered, the reply is
   rule. `.` and `..` are path syntax, not folder names.
 - Folder service errors are limited to `ServiceStatus`.
 - The prototype folder table holds at most 16 folders and 8 children per folder.
+- Folder v3 remains a compatibility protocol. The OOFS proposal adds a
+  separate object protocol v4 to the same VFS listener; its proposed request
+  envelope and operation semantics are documented in `oofs.md`. Native object
+  operations are not routed directly to the endpoint disclosed in a folder
+  reply.

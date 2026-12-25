@@ -349,6 +349,14 @@ selected driver process. Each filesystem type has one process that can serve
 multiple mount instances. Filesystem drivers parse their own formats and
 answer VFS messages; the kernel contains no per-format logic.
 
+For OOFS, all application operations target one VFS public endpoint. Folder
+and file records are passive dictionaries; creating one does not create a
+process, thread, endpoint, mailbox, discovery entry, or permanent IPC handle.
+The proposed object protocol v4 shares the VFS listener with the current
+folder v3 and VFS file v1 codecs without changing their wire formats. The
+current fixed namespace and eager mount enumeration are prototype behavior;
+native mounts are planned to load the root and page children on demand.
+
 The VFS separates the folder namespace (`vfs_namespace.h`), mount table
 (`mount_table.h`), and filesystem driver interface (`filesystem_driver.h`).
 The namespace and mount table implementation live under `module/` with the
@@ -366,12 +374,13 @@ EROFS adapter remains transitional. Requester
 capability tokens and per-driver namespaces are open work; see
 `docs/protocols/vfs.md` and `docs/protocols/filesystem_service.md`.
 
-OOFS is the proposed native durable filesystem: files and directories are
-typed dictionary objects, with large content held in extents and metadata
-updates protected by a small redo journal. The concrete proposal is in
-`docs/protocols/oofs.md` and is not implemented. Compatibility filesystems
-represent file contents as one byte-string field and may expose synthesized
-metadata. Permissions and their enforcement remain future work.
+OOFS is the proposed native durable filesystem. Its v1 design uses passive
+dictionary records, B+ tree indexes, 4 KiB blocks, and a 64 KiB redo journal
+with at most 14 replacement metadata blocks per transaction. Its full
+transaction, mount, and failure boundaries are in `docs/protocols/oofs.md`;
+none are implemented yet. Compatibility filesystems can project foreign file
+contents as one byte-string field. V1 fields are public; permission checks are
+single-user policy and do not provide application confidentiality.
 
 EROFS is mounted first and supplies executable bytes to the module loader.
 After it is available, the VFS can start filesystem modules and mount their
