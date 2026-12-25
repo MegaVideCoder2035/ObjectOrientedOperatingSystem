@@ -193,3 +193,7 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-25: added a protocol-level flush smoke between write and readback.
   Devices without the optional virtio flush feature return `kUnsupported`; the
   client checks that result without treating it as a service failure.
+- 2026-12-25: separated recoverable device completion errors from queue
+  corruption. Valid failed completions advance the used cursor; timeout,
+  notification failure, and malformed completion metadata quarantine further
+  I/O instead of reusing potentially live descriptors.

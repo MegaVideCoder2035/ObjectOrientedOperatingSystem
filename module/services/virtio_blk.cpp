@@ -90,6 +90,7 @@ uint16_t g_next_available = 0;
 uint16_t g_next_used = 0;
 bool g_flush_supported = false;
 bool g_read_only = false;
+bool g_queue_failed = false;
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
               uint64_t third = 0, uint64_t fourth = 0,
@@ -375,6 +376,7 @@ void WriteLe64(volatile uint8_t* bytes, uint64_t value) {
 bool SubmitBlockRequest(uint32_t device_handle, uint32_t operation,
                         uint64_t first_block, uint32_t block_count,
                         uint32_t data_length) {
+  if (g_queue_failed) return false;
   const bool is_flush = operation == kVirtioBlockFlush;
   const uint32_t transfer_bytes = block_count * 512;
   if (is_flush) {
@@ -444,8 +446,10 @@ bool SubmitBlockRequest(uint32_t device_handle, uint32_t operation,
   ++g_next_available;
   *available_index = g_next_available;
   __asm__ volatile("mfence" : : : "memory");
-  if (!MmioWrite(device_handle, kNotifyConfigRegion, g_notify_offset, 2, 0))
+  if (!MmioWrite(device_handle, kNotifyConfigRegion, g_notify_offset, 2, 0)) {
+    g_queue_failed = true;
     return false;
+  }
 
   volatile uint16_t* used_index =
       reinterpret_cast<volatile uint16_t*>(kUsedAddress + 2);
@@ -453,9 +457,13 @@ bool SubmitBlockRequest(uint32_t device_handle, uint32_t operation,
   while (*used_index == g_next_used &&
          spins < kCompletionPollLimit) {
     ++spins;
-    if ((spins & 0x3FFu) == 0 && Call(kYield) != 0) return false;
+    if ((spins & 0x3FFu) == 0 && Call(kYield) != 0) {
+      g_queue_failed = true;
+      return false;
+    }
   }
   if (*used_index != static_cast<uint16_t>(g_next_used + 1)) {
+    g_queue_failed = true;
     return false;
   }
   __asm__ volatile("mfence" : : : "memory");
@@ -466,11 +474,12 @@ bool SubmitBlockRequest(uint32_t device_handle, uint32_t operation,
       used_ring[g_next_used % kQueueSize].length;
   const uint32_t expected_length =
       operation == kVirtioBlockRead ? transfer_bytes + 1 : 1;
-  if (completed_id != 0 || completed_length != expected_length ||
-      *status != 0) {
+  if (completed_id != 0 || completed_length != expected_length) {
+    g_queue_failed = true;
     return false;
   }
   ++g_next_used;
+  if (*status != 0) return false;
   if (operation == kVirtioBlockRead) {
     volatile const uint8_t* data =
         reinterpret_cast<volatile const uint8_t*>(kRequestDataAddress);

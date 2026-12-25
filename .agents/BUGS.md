@@ -437,3 +437,14 @@ full are still open boundaries.
   yield before saving the context. The virtio-blk QEMU smoke completes a
   one-sector write and verifies its full readback; `make -C kernel check`
   passes.
+
+## Virtio-blk completion review (2026-12-25)
+
+- Finding 34 (fixed): after the used index advances, a nonzero device status returns
+  `kIoError` before incrementing the driver's used-ring cursor. The device has
+  consumed the descriptor, so a later request compares the new device index
+  against a stale cursor and cannot make progress. The following bug-fix
+  increments the cursor for valid failed completions and quarantines the queue
+  after timeout, notification failure, or malformed completion metadata. Host
+  and QEMU checks pass for the normal path; QEMU does not currently inject
+  device completion errors.
