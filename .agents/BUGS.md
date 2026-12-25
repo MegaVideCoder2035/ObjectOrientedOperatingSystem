@@ -371,3 +371,11 @@ full are still open boundaries.
   the RAM limit and adding separate `MapDevicePage` entry points for explicitly
   authorized MMIO mappings. The QEMU smoke verifies the generic mapping rejects
   a 4 GiB physical address while the device mapping accepts and translates it.
+
+## PCI discovery and deny-all review (2026-12-25)
+
+- Reviewed conventional config-space address construction, multifunction
+  scanning, capacity handling, the QEMU device match, and VT-d's empty-root
+  startup order. No new defects were found. QEMU confirms `00:03.0` is the
+  IOMMU-aware virtio-blk device and the kernel has not installed a context or
+  enabled its bus-master command bit.
