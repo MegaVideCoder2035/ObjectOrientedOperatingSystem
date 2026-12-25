@@ -143,8 +143,80 @@ int DecodeVtdCapabilities() {
   OOOS_CHECK(decoded.supports_48_bit_addressing);
   OOOS_CHECK(decoded.supports_queued_invalidation);
   OOOS_CHECK(decoded.supports_pass_through);
+  OOOS_CHECK(decoded.iotlb_register_offset_units == 0);
   OOOS_CHECK(!ooos::DecodeVtdCapabilities(0, capability, extended, &decoded));
   OOOS_CHECK(!ooos::DecodeVtdCapabilities(0x10, 1, extended, &decoded));
+  return 0;
+}
+
+struct VtdTestPages {
+  uint64_t physical[8]{};
+  uint64_t entries[8][512]{};
+  uint32_t count = 0;
+};
+
+uint64_t AllocateVtdPage(void* context) {
+  auto* pages = static_cast<VtdTestPages*>(context);
+  if (pages->count == 8) return 0;
+  const uint32_t index = pages->count++;
+  pages->physical[index] = 0x400000 + static_cast<uint64_t>(index) * 4096;
+  for (uint32_t entry = 0; entry < 512; ++entry) {
+    pages->entries[index][entry] = 0;
+  }
+  return pages->physical[index];
+}
+
+uint64_t* VtdPageEntries(void* context, uint64_t physical_address) {
+  auto* pages = static_cast<VtdTestPages*>(context);
+  for (uint32_t index = 0; index < pages->count; ++index) {
+    if (pages->physical[index] == physical_address) {
+      return pages->entries[index];
+    }
+  }
+  return nullptr;
+}
+
+int BuildLegacyContextEntries() {
+  uint64_t low = 0;
+  uint64_t high = 1;
+  OOOS_CHECK(ooos::BuildVtdRootEntry(0x200000, &low, &high));
+  OOOS_CHECK(low == 0x200001 && high == 0);
+  OOOS_CHECK(ooos::BuildVtdContextEntry(0x300000, 1, 1, &low, &high));
+  OOOS_CHECK(low == 0x300001 && high == 0x101);
+  OOOS_CHECK(!ooos::BuildVtdRootEntry(0x200001, &low, &high));
+  OOOS_CHECK(!ooos::BuildVtdContextEntry(0x300000, 0, 1, &low, &high));
+  OOOS_CHECK(!ooos::BuildVtdContextEntry(0x300000, 1, 2, &low, &high));
+  return 0;
+}
+
+int MapApprovedVtdPages() {
+  VtdTestPages pages{};
+  const ooos::VtdPageMemory memory{&pages, AllocateVtdPage, VtdPageEntries};
+  const uint64_t root = AllocateVtdPage(&pages);
+  constexpr uint64_t kIova = 0x12345000;
+  constexpr uint64_t kPhysical = 0x9000;
+  OOOS_CHECK(ooos::MapVtdSecondLevelPage(memory, root, kIova, kPhysical,
+                                         ooos::kVtdDmaReadWrite) ==
+             ooos::VtdMapStatus::kOk);
+  uint64_t* top = VtdPageEntries(&pages, root);
+  const uint64_t pdpt_address = top[(kIova >> 30) & 0x1FF] &
+                                0x000FFFFFFFFFF000ULL;
+  uint64_t* pdpt = VtdPageEntries(&pages, pdpt_address);
+  const uint64_t pd_address = pdpt[(kIova >> 21) & 0x1FF] &
+                              0x000FFFFFFFFFF000ULL;
+  uint64_t* pd = VtdPageEntries(&pages, pd_address);
+  OOOS_CHECK(pd[(kIova >> 12) & 0x1FF] == (kPhysical | 3));
+  OOOS_CHECK(ooos::MapVtdSecondLevelPage(memory, root, kIova, kPhysical,
+                                         ooos::kVtdDmaRead) ==
+             ooos::VtdMapStatus::kAlreadyMapped);
+  OOOS_CHECK(ooos::MapVtdSecondLevelPage(memory, root, 1ULL << 39, kPhysical,
+                                         ooos::kVtdDmaRead) ==
+             ooos::VtdMapStatus::kOutOfRange);
+  OOOS_CHECK(ooos::MapVtdSecondLevelPage(memory, root, kIova, kPhysical + 1,
+                                         ooos::kVtdDmaRead) ==
+             ooos::VtdMapStatus::kInvalidArgument);
+  OOOS_CHECK(ooos::MapVtdSecondLevelPage(memory, root, kIova, kPhysical, 0) ==
+             ooos::VtdMapStatus::kInvalidArgument);
   return 0;
 }
 
@@ -157,6 +229,8 @@ int main() {
       {"iommu.reject_unsupported_and_invalid", RejectUnsupportedAndInvalidArguments},
       {"iommu.discover_dmar_through_acpi_roots", DiscoverDmarThroughAcpiRoots},
       {"iommu.decode_vtd_capabilities", DecodeVtdCapabilities},
+      {"iommu.build_legacy_context_entries", BuildLegacyContextEntries},
+      {"iommu.map_approved_pages", MapApprovedVtdPages},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

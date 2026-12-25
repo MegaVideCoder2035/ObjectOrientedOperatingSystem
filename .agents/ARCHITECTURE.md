@@ -53,7 +53,9 @@ translation is enabled with empty root tables (deny-all); device domains and
 DMA mappings remain unimplemented. Ordinary RAM page mapping stays limited to
 allocator-managed memory; authorized device mappings use a separate API.
 Boot also scans conventional PCI config space and finds the QEMU virtio-blk at
-00:03.0, but does not install a context for it or enable bus mastering.
+00:03.0. Pure helpers now build legacy context entries and 39-bit second-level
+DMA page mappings, but boot has not installed a device context or enabled its
+bus-master command bit.
 
 Boot initializes minimum kernel mechanisms and uses the embedded EROFS image
 reader to load the VFS and essential filesystem driver modules. The VFS process

@@ -6,6 +6,9 @@
 namespace ooos {
 
 constexpr uint32_t kMaximumDmarUnits = 8;
+constexpr uint8_t kVtdDmaRead = 1u << 0;
+constexpr uint8_t kVtdDmaWrite = 1u << 1;
+constexpr uint8_t kVtdDmaReadWrite = kVtdDmaRead | kVtdDmaWrite;
 
 struct DmarUnit {
   uint64_t register_base;
@@ -29,6 +32,21 @@ struct VtdCapabilities {
   bool supports_48_bit_addressing;
   bool supports_queued_invalidation;
   bool supports_pass_through;
+  uint16_t iotlb_register_offset_units;
+};
+
+struct VtdPageMemory {
+  void* context;
+  uint64_t (*allocate_zeroed_page)(void* context);
+  uint64_t* (*page_entries)(void* context, uint64_t physical_address);
+};
+
+enum class VtdMapStatus : uint8_t {
+  kOk,
+  kInvalidArgument,
+  kOutOfRange,
+  kOutOfMemory,
+  kAlreadyMapped,
 };
 
 enum class DmarParseStatus : uint8_t {
@@ -57,6 +75,21 @@ DmarParseStatus DiscoverDmarTable(PhysicalRead read_physical, void* context,
 bool DecodeVtdCapabilities(uint32_t version, uint64_t capability,
                            uint64_t extended_capability,
                            VtdCapabilities* decoded);
+
+// Builds legacy-format root/context entries for 39-bit second-level
+// translation (AW=1). Context entries begin not-present and are intended to
+// have their present bit stored last by the caller.
+bool BuildVtdRootEntry(uint64_t context_table, uint64_t* low, uint64_t* high);
+bool BuildVtdContextEntry(uint64_t second_level_root, uint16_t domain_id,
+                          uint8_t address_width, uint64_t* low,
+                          uint64_t* high);
+
+// Maps one 4 KiB IOVA to one 4 KiB physical page using 39-bit (3-level)
+// second-level paging. New intermediate pages are zeroed by the allocator.
+VtdMapStatus MapVtdSecondLevelPage(const VtdPageMemory& memory,
+                                   uint64_t root_physical, uint64_t iova,
+                                   uint64_t physical_page,
+                                   uint8_t permissions);
 
 }  // namespace ooos
 

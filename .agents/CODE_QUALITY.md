@@ -126,3 +126,7 @@ This file tracks concrete readability and maintenance work. It complements
   a boot-only config-mechanism-1 adapter. The QEMU image attaches the modern
   IOMMU-aware virtio-blk device, and the boot check confirms its exact BDF
   without granting it a translation context.
+- 2026-12-25: VT-d table encoding and 39-bit page mapping are pure helpers
+  with fixed-width inputs and allocator callbacks. They reject misalignment,
+  unsupported permissions, duplicate leaves, and out-of-range IOVAs before
+  modifying an existing mapping.

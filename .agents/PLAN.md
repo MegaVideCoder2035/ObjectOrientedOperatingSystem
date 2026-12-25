@@ -1152,5 +1152,15 @@ single- and multifunction devices, absent functions, and output capacity. The
 kernel uses config mechanism 1 at boot. QEMU `check` attaches a modern
 virtio-blk device with `iommu_platform=on` and a generated 64 KiB disk image;
 the kernel discovers bus 0, device 3, function 0. No per-device context is
-present yet, so the device remains DMA-blocked. Next, install its context and
-map a kernel-approved DMA page into its domain.
+present yet, so the device remains DMA-blocked.
+
+## Completed increment: define bounded VT-d context and DMA mapping builders
+
+Added pure helpers for legacy-format root/context entries and 39-bit
+three-level second-level page mappings. The map helper accepts only aligned
+4 KiB IOVA/physical pages and explicit read/write permissions; intermediate
+pages come from a zeroing allocator callback. Host tests check entry encoding,
+range/permission rejection, successful mapping, and duplicate-map rejection.
+The builders are not connected to hardware yet. Next, install a context for
+QEMU `00:03.0`, invalidate context and IOTLB caches, and verify only an
+allocated page is mapped.

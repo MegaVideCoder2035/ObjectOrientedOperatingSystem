@@ -14,6 +14,10 @@ constexpr uint32_t kChecksumChunkBytes = 64;
 constexpr uint16_t kDrhdStructure = 0;
 constexpr uint32_t kDrhdBytes = 16;
 constexpr uint64_t kPageMask = 0xFFF;
+constexpr uint64_t kVtdPhysicalMask = 0x000FFFFFFFFFF000ULL;
+constexpr uint64_t kVtdMaximumPhysicalAddress = 1ULL << 52;
+constexpr uint64_t kVtdIovaLimit = 1ULL << 39;
+constexpr uint64_t kVtdPresentPermissions = kVtdDmaReadWrite;
 
 bool SignatureIsDmar(const uint8_t* bytes) {
   return bytes[0] == 'D' && bytes[1] == 'M' && bytes[2] == 'A' &&
@@ -232,11 +236,83 @@ bool DecodeVtdCapabilities(uint32_t version, uint64_t capability,
   result.max_guest_address_width = static_cast<uint8_t>((capability >> 16) & 0x3F);
   result.supports_queued_invalidation = (extended_capability & (1ULL << 1)) != 0;
   result.supports_pass_through = (extended_capability & (1ULL << 6)) != 0;
+  result.iotlb_register_offset_units =
+      static_cast<uint16_t>((extended_capability >> 8) & 0x3FF);
   if (result.version_major == 0 || !result.supports_39_bit_addressing) {
     return false;
   }
   *decoded = result;
   return true;
+}
+
+bool BuildVtdRootEntry(uint64_t context_table, uint64_t* low, uint64_t* high) {
+  if (low == nullptr || high == nullptr || context_table == 0 ||
+      (context_table & kPageMask) != 0 ||
+      context_table >= kVtdMaximumPhysicalAddress) {
+    return false;
+  }
+  *low = context_table | 1;
+  *high = 0;
+  return true;
+}
+
+bool BuildVtdContextEntry(uint64_t second_level_root, uint16_t domain_id,
+                          uint8_t address_width, uint64_t* low,
+                          uint64_t* high) {
+  if (low == nullptr || high == nullptr || second_level_root == 0 ||
+      (second_level_root & kPageMask) != 0 ||
+      second_level_root >= kVtdMaximumPhysicalAddress || domain_id == 0 ||
+      address_width != 1) {
+    return false;
+  }
+  *low = second_level_root | 1;
+  *high = (static_cast<uint64_t>(domain_id) << 8) | address_width;
+  return true;
+}
+
+VtdMapStatus MapVtdSecondLevelPage(const VtdPageMemory& memory,
+                                   uint64_t root_physical, uint64_t iova,
+                                   uint64_t physical_page,
+                                   uint8_t permissions) {
+  if (memory.allocate_zeroed_page == nullptr || memory.page_entries == nullptr ||
+      root_physical == 0 || (root_physical & kPageMask) != 0 ||
+      root_physical >= kVtdMaximumPhysicalAddress || (iova & kPageMask) != 0 ||
+      (physical_page & kPageMask) != 0 ||
+      permissions == 0 || (permissions & ~kVtdPresentPermissions) != 0) {
+    return VtdMapStatus::kInvalidArgument;
+  }
+  if (iova >= kVtdIovaLimit || physical_page >= kVtdMaximumPhysicalAddress) {
+    return VtdMapStatus::kOutOfRange;
+  }
+
+  uint64_t* table = memory.page_entries(memory.context, root_physical);
+  if (table == nullptr) return VtdMapStatus::kInvalidArgument;
+  constexpr uint32_t kParentShifts[] = {30, 21};
+  for (uint32_t shift : kParentShifts) {
+    const uint32_t index = static_cast<uint32_t>((iova >> shift) & 0x1FF);
+    uint64_t entry = table[index];
+    if ((entry & kVtdPresentPermissions) == 0) {
+      const uint64_t child =
+          memory.allocate_zeroed_page(memory.context);
+      if (child == 0) return VtdMapStatus::kOutOfMemory;
+      if ((child & kPageMask) != 0 || child >= kVtdMaximumPhysicalAddress) {
+        return VtdMapStatus::kInvalidArgument;
+      }
+      entry = child | kVtdPresentPermissions;
+      table[index] = entry;
+    } else if ((entry & kVtdPresentPermissions) != kVtdPresentPermissions ||
+               (entry & (1ULL << 7)) != 0) {
+      return VtdMapStatus::kInvalidArgument;
+    }
+    table = memory.page_entries(memory.context, entry & kVtdPhysicalMask);
+    if (table == nullptr) return VtdMapStatus::kInvalidArgument;
+  }
+  const uint32_t leaf_index = static_cast<uint32_t>((iova >> 12) & 0x1FF);
+  if ((table[leaf_index] & kVtdPresentPermissions) != 0) {
+    return VtdMapStatus::kAlreadyMapped;
+  }
+  table[leaf_index] = physical_page | permissions;
+  return VtdMapStatus::kOk;
 }
 
 }  // namespace ooos
