@@ -793,30 +793,26 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   constexpr char kExpectedNames[][6] = {"probe", "erofs", "maps"};
   constexpr uint8_t kExpectedNameLengths[] = {5, 5, 4};
   constexpr uint64_t kExpectedFolderIds[] = {2, 3, 6};
-  if (!VfsObjectListCall(vfs_send, reply_receive, reply_endpoint,
-                         0x4F4F5310u, 1, 0, 8, &object_reply) ||
-      object_reply.status != ooos::module::VfsObjectStatus::kOk ||
-      object_reply.payload_length <
-          ooos::module::kVfsObjectListResultHeaderBytes) {
-    Fail();
-  }
-  const uint16_t listed_count = ooos::wire::Read16(object_reply.payload);
-  list_cursor = ooos::wire::Read64(object_reply.payload + 2);
-  if (listed_count < 3 || listed_count > 8 ||
-      object_reply.payload_length <
-          ooos::module::kVfsObjectListResultHeaderBytes + 23 + 23 + 22) {
-    Fail();
-  }
-  const uint8_t* entries =
-      object_reply.payload + ooos::module::kVfsObjectListResultHeaderBytes;
-  uint32_t entry_offset = 0;
   for (uint32_t item = 0; item < 3; ++item) {
-    const uint8_t* entry = entries + entry_offset;
-    if (entry[0] != static_cast<uint8_t>(
+    if (!VfsObjectListCall(vfs_send, reply_receive, reply_endpoint,
+                           0x4F4F5310u + item, 1, list_cursor, 1,
+                           &object_reply) ||
+        object_reply.status != ooos::module::VfsObjectStatus::kOk ||
+        object_reply.payload_length <
+            ooos::module::kVfsObjectListResultHeaderBytes +
+                ooos::module::kVfsObjectListEntryHeaderBytes +
+                kExpectedNameLengths[item] ||
+        ooos::wire::Read16(object_reply.payload) != 1) {
+      Fail();
+    }
+    list_cursor = ooos::wire::Read64(object_reply.payload + 2);
+    const uint8_t* entry = object_reply.payload +
+                           ooos::module::kVfsObjectListResultHeaderBytes;
+    if (list_cursor == 0 ||
+        entry[0] != static_cast<uint8_t>(
                         ooos::module::VfsObjectTargetKind::kDirectory) ||
         entry[1] != kExpectedNameLengths[item] ||
-        ooos::wire::Read64(entry + 2) !=
-                            kExpectedFolderIds[item]) {
+        ooos::wire::Read64(entry + 2) != kExpectedFolderIds[item]) {
       Fail();
     }
     for (uint32_t index = 0; index < kExpectedNameLengths[item]; ++index) {
@@ -825,19 +821,15 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
         Fail();
       }
     }
-    entry_offset += ooos::module::kVfsObjectListEntryHeaderBytes +
-                    kExpectedNameLengths[item];
   }
-  if (list_cursor != 0) {
-    if (!VfsObjectListCall(vfs_send, reply_receive, reply_endpoint,
-                           0x4F4F5311u, 1, list_cursor, 8, &object_reply) ||
-        object_reply.status != ooos::module::VfsObjectStatus::kOk ||
-        object_reply.payload_length !=
-            ooos::module::kVfsObjectListResultHeaderBytes ||
-        ooos::wire::Read16(object_reply.payload) != 0 ||
-        ooos::wire::Read64(object_reply.payload + 2) != 0) {
-      Fail();
-    }
+  if (!VfsObjectListCall(vfs_send, reply_receive, reply_endpoint,
+                         0x4F4F5313u, 1, list_cursor, 1, &object_reply) ||
+      object_reply.status != ooos::module::VfsObjectStatus::kOk ||
+      object_reply.payload_length !=
+          ooos::module::kVfsObjectListResultHeaderBytes ||
+      ooos::wire::Read16(object_reply.payload) != 0 ||
+      ooos::wire::Read64(object_reply.payload + 2) != 0) {
+    Fail();
   }
 
   ooos::FolderRequestMessage lookup_erofs_path{};
