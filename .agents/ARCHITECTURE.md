@@ -10,16 +10,13 @@ processes, including device drivers, filesystems, the VFS, and window manager.
 This document describes the intended architecture and marks implemented
 prototype boundaries. The current repository is a bootable freestanding C++20
 kernel with GRUB/Multiboot boot, CPU exception dispatch, physical and virtual
-memory management, processes with a scheduler and saved user context,
-handle-based message endpoints with blocking send and receive, bounded
-serialization, versioned folder/file protocols, in-kernel folder and file
-service objects, a bounded reader for the OOOS EROFS boot image format, and a
-host EROFS image builder. The kernel embeds a generated boot EROFS image and
-mounts it at `/erofs`. A bounded ELF64 module image loader and initial module
-entry ABI are implemented. Boot starts the ring-3 discovery service and a
-short-lived ring-3 ABI smoke module. The smoke module registers a public
-endpoint through discovery, echoes one request, and exits through syscall 7.
-General module process supervision is not yet wired into boot.
+memory management, ring-3 processes, handle-based message endpoints, bounded
+serialization, versioned service protocols, a ring-3 VFS, ring-3 filesystem
+and device services, a bounded EROFS reader, and a host EROFS image builder.
+The kernel embeds EROFS for boot modules. A bounded ELF64 module loader and
+module entry ABI are implemented. QEMU smoke covers discovery, VFS mount and
+path reads, and virtio-blk geometry/read/write/flush. General module process
+supervision is not yet wired into boot.
 
 ## Architectural boundaries
 
@@ -51,13 +48,12 @@ device capability may be granted.
 The process handle table can carry opaque kernel-assigned device capabilities
 alongside endpoint handles. The launcher writes both kinds into the existing
 ordered startup handle list; endpoint operations reject a device handle. The
-The kernel passes the QEMU capability to the dedicated ring-3
-`module/services/virtio_blk.cpp` process. The driver allocates three
-kernel-owned DMA pages for its split queue, selects required virtio features,
-configures an eight-entry queue, reads device capacity, and registers a
-`virtio-blk` endpoint through discovery. Its initial block-protocol handler
-answers geometry requests; read, write, and flush are not implemented yet.
-The ABI smoke discovers the service and checks the reported geometry. Syscall
+kernel passes the QEMU capability to the dedicated ring-3
+`module/services/virtio_blk.cpp` process. The driver allocates kernel-owned DMA
+pages for its split queue, configures the queue, reads device capacity, and
+registers a `virtio-blk` endpoint through discovery. It serves bounded block
+geometry, read, write, and flush requests. QEMU smoke checks geometry,
+one-sector write/readback, and flush or explicit unsupported status. Syscall
 14 reads aligned values only from the assigned function's PCI configuration
 space; syscalls 15 and 16 read and write aligned 1, 2, or 4-byte values in the
 validated virtio capability regions. The kernel keeps PCI bus mastering
@@ -161,19 +157,19 @@ The kernel is a small mechanism layer. Its responsibilities are:
 - Basic synchronization objects needed to coordinate processes.
 - The discovery service endpoint and kernel-supplied registrations for
   bootstrap services.
-- A minimal boot service manager that starts and supervises kernel-resident
-  bootstrap services, including the VFS folder service and the VFS file
-  service. Boot mounts the embedded read-only EROFS image at `/erofs` first.
+- A minimal boot service manager that starts bootstrap services. Discovery,
+  VFS, and EROFS filesystem service run at ring 3; legacy kernel folder/file
+  services are transitional. VFS mounts embedded read-only EROFS at `/erofs`.
 - A minimal boot-time system process launcher and fatal-error reporting.
 
 The kernel should not own filesystem namespace or mount policy, parse ordinary
 filesystem formats, implement window policy, or expose a growing collection
 of operation-specific system calls. Those belong in separately loaded service
 modules and are reached through messages. The ring-3 VFS service owns folder
-and mount state. The kernel retains EROFS reading only to load the first boot
+and mount state. The kernel retains EROFS reading only to load essential boot
 modules; its built-in folder and file services are transitional implementations
-to remove during the migration. The in-memory native dictionary driver exists
-only for host tests.
+to remove. The in-memory dictionary driver exists only for host tests. No
+durable OOFS implementation exists yet.
 Format parsing for compatibility filesystems and optional drivers belongs in
 modules. The reusable EROFS parser lives in `core/`; the kernel uses it only to
 load essential boot modules and a ring-3 EROFS service exposes the embedded
@@ -311,11 +307,9 @@ wake waiting clients, unregister the service name, mark mounts unavailable,
 and emit one bounded line through a log sink. The service clock reads the PIT
 timer tick count.
 
-The folder and file bootstrap services run as ring-0 kernel processes with
-their own address spaces and kernel-compiled code. This is transitional; the
-intended service boundary is a ring-3 process. Their service loops run in
-kernel threads and yield cooperatively to the scheduler. Discovery runs as a
-ring-3 process loaded from EROFS. The timer interrupt calls
+Discovery, VFS, EROFS, and virtio-blk run as ring-3 processes loaded from
+embedded EROFS. Legacy kernel folder and file services remain transitional.
+The timer interrupt calls
 `ServiceProcessManager::Poll` to restart failed `ensure_alive` services. User
 processes receive the discovery endpoint ID in startup info version 2, open a
 send handle, create a public reply endpoint, and receive the discovery reply.
@@ -372,13 +366,12 @@ EROFS adapter remains transitional. Requester
 capability tokens and per-driver namespaces are open work; see
 `docs/protocols/vfs.md` and `docs/protocols/filesystem_service.md`.
 
-The native filesystem stores files as JSON-like binary dictionaries, allowing
-metadata and content to coexist as fields. Compatibility filesystems represent
-their file contents as one byte-string field and may expose synthesized
-metadata. File size and contents are mutable fields subject to permissions.
-Permissions are stored as fields on file objects and interpreted by the
-filesystem/VFS service, with the kernel enforcing the access-control boundary
-where required.
+OOFS is the proposed native durable filesystem: files and directories are
+typed dictionary objects, with large content held in extents and metadata
+updates protected by a small redo journal. The concrete proposal is in
+`docs/protocols/oofs.md` and is not implemented. Compatibility filesystems
+represent file contents as one byte-string field and may expose synthesized
+metadata. Permissions and their enforcement remain future work.
 
 EROFS is mounted first and supplies executable bytes to the module loader.
 After it is available, the VFS can start filesystem modules and mount their

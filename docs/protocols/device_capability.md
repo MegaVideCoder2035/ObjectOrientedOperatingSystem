@@ -47,9 +47,11 @@ are not forwarded to the device. The smoke confirms that bus-master enable is
 denied before queue validation and that the PCI command bit remains clear. It
 then configures an eight-entry split queue from three approved pages and
 enables bus mastering. The driver reads capacity from the virtio device config,
-registers its block endpoint, and answers geometry requests. The queue remains
-active for the next increment, which will add descriptor submission and
-completion.
+registers its block endpoint, and answers bounded geometry, read, write, and
+flush requests. Each request uses a descriptor chain and validates the
+used-ring completion. The QEMU smoke writes one sector, verifies the full
+readback, and requests a flush (accepting an explicit unsupported result when
+the device lacks it).
 
 Syscall 17 changes only bit 2 (bus master) in the assigned PCI function's
 command register. Enable requires a validated queue owned by the calling
@@ -84,5 +86,5 @@ scopes, range checks, and syscall dispatch. QEMU confirms context setup,
 driver-visible approved DMA allocation/release, PCI config reads, bounded MMIO,
 rejection of unowned queue rings, and an active split queue with bus mastering
 gated by its DMA ranges. The QEMU smoke discovers the service and checks block
-geometry. Queue notification and block request completion are not yet
-implemented.
+geometry, data transfer, and flush behavior. Hardware error injection and
+recovery under real device failure remain future work.

@@ -85,8 +85,12 @@ Example: file contents and size are mutable fields, driver's type - an immutable
 
 15. Basic synchronizations primitives as objects should be accessible to allow for coordination between processes.
 
-16. Native filesystem format which treats files as JSON-like binary dicts is to be used as main filesystem.
-    Yet compatibility with other filesystem is also to be achieved through putting whole file content in single field.
+16. The native filesystem is OOFS (Object Oriented File System), a durable
+    dictionary/object format with a small write-ahead journal. This is the
+    selected design direction; its v1 disk layout is still a proposal in
+    `docs/protocols/oofs.md`, not an implemented format. Compatibility
+    filesystems represent foreign file contents as one byte-string field. The
+    native format must not impose a build-time fixed file-count limit.
 
 17. Access permission system is to store permissions in fields of files as objects.
 

@@ -1,49 +1,42 @@
 # OOOS EROFS Boot Image Format (version 1)
 
-Status: version 1 format and shared core reader implemented. This is an
-OOOS-defined minimal read-only format, not the Linux EROFS format. The format
-is chosen by the project owner so the kernel can validate and read essential
-boot files without a large parser or host tool dependency.
+Status: implemented read-only boot image format and ring-3 filesystem service.
+This is an OOOS-defined format, not the Linux EROFS format. It is used for
+essential boot files and is structurally validated; image checksums and
+cryptographic digests are deferred.
 
 The reusable reader lives in `core/include/ooos/erofs.h` and
 `core/erofs_image.cpp`. Kernel boot-image access remains in `kernel/`; the
-ring-3 filesystem service is implemented in `module/services/erofs.cpp`. The
-image itself holds files only in this version; folders are implied by the path
-strings. A transitional kernel EROFS adapter remains for existing boot tests,
-while the ring-3 VFS-to-filesystem routing is being connected.
+ring-3 filesystem service is `module/services/erofs.cpp`. The image holds files
+only; folders are implied by path strings. A transitional kernel EROFS adapter
+remains for old boot tests.
 
 ## Participants
 
-- The core EROFS reader validates a read-only image and answers path lookup,
-  entry enumeration, and bounded reads.
-- A private kernel endpoint can return bounded raw boot-image byte ranges to a
-  ring-3 filesystem process holding its send capability. The byte protocol is
-  specified in `docs/protocols/boot_image_capability.md`.
-- The ring-3 EROFS process reads the embedded image through its private kernel
-  capability and serves filesystem protocol v1 mount, enumerate, lookup, and
-  read requests. It accepts empty mount parameters and images up to 8 MiB;
-  create, write, and create-directory return `kReadOnly`.
-- The boot smoke test reads `boot/abi_smoke.elf` from the image and maps its
-  validated ELF segments into a temporary address space.
-- The host image builder `tools/mkerois.cpp` creates the image at build time
-  from `boot/etc/boot.conf` and the generated `module/` ABI smoke executable.
-  The kernel build embeds the image as read-only data.
-
-The ring-3 EROFS service is launched from the embedded image and is registered
-with discovery. The ring-3 VFS does not yet issue filesystem protocol requests,
-so mounting EROFS into the live VFS namespace remains the next integration
-step. The kernel loader continues to use the core reader directly to load
-essential boot modules.
+- The core reader validates a read-only image and answers path lookup, entry
+  enumeration, and bounded reads.
+- A private kernel endpoint returns bounded raw boot-image byte ranges to a
+  ring-3 filesystem process holding its send capability. See
+  `boot_image_capability.md`.
+- The ring-3 EROFS process stages the embedded image (up to 8 MiB) and serves
+  filesystem protocol v1 mount, unmount, enumerate, lookup, and read requests.
+  Create, write, and create-directory return `kReadOnly`; flush is a no-op.
+- The ring-3 VFS mounts the service, enumerates its directories into the
+  global namespace, and routes path reads through filesystem lookup/read.
+- The kernel loader also uses the core reader directly to load essential boot
+  modules.
+- `tools/mkerois.cpp` creates the image from `boot/etc/boot.conf` and generated
+  module images; the kernel embeds it as read-only data.
 
 ## Common rules
 
 - All multi-byte integers are unsigned 32-bit little-endian values.
 - The image is read-only. Host code must not change its bytes while an
   `ErofsImage` reader uses it.
-- The image size includes the superblock, entry table, and file data. Bytes in
-  the supplied buffer beyond `image_size` are ignored.
-- Offsets and sizes are 32-bit values. All offset-plus-size checks use 64-bit
-  arithmetic so they cannot overflow.
+- Image size includes the superblock, entry table, and file data. Bytes beyond
+  `image_size` are ignored.
+- Offsets and sizes are 32-bit values. Offset-plus-size checks use 64-bit
+  arithmetic to prevent overflow.
 
 ## Superblock
 
@@ -54,41 +47,33 @@ The superblock is 64 bytes at offset 0.
 | 0 | 8 | magic | ASCII `OOOEROFS` |
 | 8 | 4 | version | must be 1 |
 | 12 | 4 | header size | must be 64 |
-| 16 | 4 | image size | total image bytes; must be <= supplied buffer size |
+| 16 | 4 | image size | total image bytes; <= supplied buffer size |
 | 20 | 4 | entry count | 0 to 128 |
 | 24 | 4 | entry table offset | >= 64 |
 | 28 | 4 | data offset | >= end of entry table |
 | 32 | 4 | flags | must be 1 (read-only) |
-| 36 | 28 | reserved | every byte must be zero |
+| 36 | 28 | reserved | all zero |
 
-The version is checked before the other fields. A different version returns
-`kUnsupportedVersion`. All other superblock checks return `kInvalidImage`.
+The version is checked first. A different version returns
+`kUnsupportedVersion`; other superblock failures return `kInvalidImage`.
 
 ## Entry table
 
-The entry table starts at `entry table offset` and holds `entry count` entries.
-Each entry is 80 bytes.
+The table starts at `entry table offset` and holds 80-byte entries.
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 64 | path: null-terminated relative path, at most 63 characters |
-| 64 | 4 | file data offset in the image |
+| 0 | 64 | null-terminated relative path, at most 63 characters |
+| 64 | 4 | file data offset |
 | 68 | 4 | file size in bytes |
-| 72 | 8 | reserved; every byte must be zero |
+| 72 | 8 | reserved; all zero |
 
-Entry rules:
-
-- Paths use `/` between components. A path has no leading or trailing slash,
-  no empty component, no `.` or `..` component, and no `\` or control byte
-  (`0x00`-`0x1F`, `0x7F`).
-- A path must have a null terminator within its 64 bytes.
-- Paths must be unique. A duplicate path makes the image invalid.
-- `file data offset` must be at or after `data offset`.
-- `file data offset + file size` must not pass `image size`.
-- File sizes are at most 4 MiB (`kErofsMaximumFileSize`).
-- The entry table must not overlap the superblock, and it must fit in the
-  image. The data offset must not point inside the entry table.
-- An empty file has size 0. Its offset still must be within the data region.
+Paths use `/` between components. They have no leading/trailing slash, empty,
+`.` or `..` component, backslash, or control byte (`0x00`-`0x1F`, `0x7F`).
+Paths must be unique and null-terminated within 64 bytes. File data begins at
+or after `data offset` and ends within `image_size`. Files are at most 4 MiB.
+The entry table cannot overlap the superblock and must fit in the image. An
+empty file has size zero and an offset within the data region.
 
 ## Limits
 
@@ -102,54 +87,32 @@ Entry rules:
 | `kErofsMaximumPath` | 63 characters |
 | `kErofsMaximumFileSize` | 4 MiB |
 
+The module staging limit is 8 MiB, smaller than the core reader's 16 MiB
+validation limit.
+
 ## Reader API
 
-`ErofsImage::Initialize(image, size)` validates the complete image before the
-reader becomes usable. It returns:
+`ErofsImage::Initialize(image, size)` validates the whole image before use.
+It returns `kUnsupportedVersion` for a valid magic with another version and
+`kInvalidImage` for invalid buffer/layout, duplicate or malformed paths, bad
+flags/reserved bytes, or out-of-range data. `IsInitialized()` reports reader
+state. `EntryAt` copies an indexed record and normalized path;
+`Lookup` accepts a normalized relative path; `Read` copies at most the supplied
+capacity from a file and returns zero bytes at or past end. Null or undersized
+arguments return the documented argument/buffer status from the core API.
 
-| Status | Meaning |
-|---|---|
-| `kOk` | Image is valid. |
-| `kInvalidImage` | Null or wrong-sized buffer, bad magic or layout, duplicate path, malformed entry path, bad flags or reserved bytes, or out-of-range file data. |
-| `kUnsupportedVersion` | Magic is valid but the version is not 1. |
+## Build and current route
 
-`ErofsImage::IsInitialized()` reports whether a valid image is loaded.
-`ErofsImage::EntryAt(index, file, path, capacity, path_length)` copies one
-entry's file offset, size, and null-terminated normalized path. It returns
-`kNotFound` for an out-of-range index and `kInvalidArgument` for a null
-argument or a path buffer that is too small.
-
-`ErofsImage::Lookup(path, file)` accepts only a normalized relative path that
-follows the path rules above. It returns `kInvalidArgument` for a null path or
-null output, `kInvalidPath` for a malformed path, `kNotFound` if no entry
-matches, and `kOk` with the file offset and size.
-
-`ErofsImage::Read(file, offset, output, capacity, length)` copies up to
-`capacity` bytes from `offset`. A read at or past the end returns `kOk` with
-zero bytes. It rejects a null length, a null output with non-zero capacity, and
-a file record outside the image with `kInvalidArgument`.
-
-## Build step
-
-The host tool `tools/mkerois.cpp` is documented as follows:
-
-```
-mkerois --output <image> [--file <image-path>=<host-path>]...
-```
-
-It reads each host file, validates image paths and limits, sorts entries by
-path, and writes a deterministic version 1 image. It rejects missing arguments,
-unreadable host files, invalid or duplicate image paths, too many entries,
-files over 4 MiB, and images over 16 MiB.
-
-The kernel Makefile builds `build/kernel/mkerois`, creates
-`build/kernel/boot.erofs` from `boot/etc/boot.conf` and
-`build/module/abi_smoke.elf`, and includes the image in `.rodata` through a
-generated assembly object. `kernel/erofs/boot_image.cpp` exposes the image
-bytes to the kernel.
+The host command is `mkerois --output <image> [--file <image-path>=<host-path>]...`.
+It sorts entries and writes deterministic version 1 images. The build embeds
+`build/kernel/boot.erofs` in kernel read-only data. At boot, the kernel loader
+reads essential module bytes directly, while the VFS separately mounts the
+ring-3 EROFS service at `/erofs` and routes the smoke client's path read through
+the normal VFS and filesystem protocols.
 
 ## Future work
 
-- Starting ELF modules read from EROFS as kernel-level service processes.
-- Multiple or larger EROFS mounts if boot modules outgrow the single embedded
-  image.
+- Larger or multiple EROFS mounts if essential boot modules outgrow the
+  embedded image.
+- Checksums and SHA-256 validation, deferred in favor of structural validation
+  for version 1.

@@ -3,8 +3,9 @@
 Status: version 1 defines the message boundary between the ring-3 VFS and one
 ring-3 process for each filesystem type. The VFS owns global folder IDs and
 mount points. A filesystem service owns format-specific state for each mount
-instance. The VFS asks the service to enumerate directories and inserts those
-results into its global folder tree.
+instance. The current VFS uses mount, enumerate, lookup, and read; other
+operations are protocol-defined but are not all reachable from the client VFS
+API yet.
 
 Each operation is one request and one reply on the filesystem service's public
 endpoint. The requester creates a reply endpoint and includes its ID in the
@@ -130,11 +131,20 @@ flush succeeds because there is no dirty state. The QEMU ABI smoke client
 discovers the EROFS service, mounts an instance, enumerates the `boot`
 directory, looks up `etc/boot.conf`, and reads its contents.
 
-The ring-3 VFS now calls `kMount` and `kEnumerate` when a folder mount request
-selects a filesystem endpoint. It recursively copies directory entries into a
-staged copy of its global folder tree and commits the copy after successful
-enumeration. File entries and object IDs remain in the filesystem service.
-VFS file lookup/read routing and the legacy kernel folder/file paths remain
-unfinished. The EROFS process currently loads the embedded image through the
-private boot-image capability; other storage devices and block I/O are not
-implemented.
+The ring-3 VFS calls `kMount` and recursively calls `kEnumerate` when a folder
+mount request selects a filesystem endpoint. It stages directory entries in a
+copy of its global folder tree and publishes that copy only after enumeration
+succeeds. File entries and object IDs remain in the filesystem service. For a
+path-based client read, VFS derives a mount-relative directory path and calls
+`kLookup` then `kRead`. The QEMU smoke mounts embedded EROFS and verifies a
+complete path-based read through VFS.
+
+The ring-3 EROFS process obtains the embedded image through the private
+boot-image capability, stages it in its address space, and serves read-only
+operations. It returns `kReadOnly` for create, write, and create-directory;
+flush succeeds as a no-op. The separate ring-3 `virtio-blk` service implements
+the block-device protocol, including read, write, and flush, but no
+filesystem service currently uses it. OOFS is a proposed native filesystem
+format documented in `oofs.md`; its module, disk layout, and block-backed
+mount path are not implemented. The older kernel folder and file services
+remain transitional and are not the current ring-3 VFS route.

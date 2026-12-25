@@ -439,14 +439,18 @@ other mounted filesystems. Application and library sources belong in
    read/write descriptor chains, validates used-ring completion and device
    status, and the ABI smoke writes one sector, verifies a full readback, and
    exercises flush when supported (accepting an explicit unsupported result
-   otherwise). Still needed: stronger timeout/recovery behavior and block-backed
-   VFS integration. Keep virtqueue policy in the ring-3 module.
+   otherwise). Queue failure states are quarantined and valid device-error
+   completions advance the request cursor. Still needed: hardware error
+   injection and block-backed VFS integration. Keep virtqueue policy in the
+   ring-3 module.
    Then add SATA support through ATA PIO or
    AHCI, NVMe over PCIe, and a floppy controller with geometry and media-change
    behavior. Define the exact handle operations and transport with the first
    hardware driver.
-5. Define an on-disk native dictionary format with superblock, allocation,
-   object metadata, content fields, recovery rules, and versioning.
+5. [design proposed] Define OOFS (Object Oriented File System), a native
+   dictionary/object format with a small redo journal. The review draft is
+   `docs/protocols/oofs.md`; its binary layout and crash assumptions need owner
+   approval before implementation. Checksums and SHA-256 remain deferred.
 6. Move native filesystem behavior into a filesystem module process and add
    persistence/reload tests.
 7. Define a compatibility filesystem-module interface whose files expose

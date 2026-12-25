@@ -1,6 +1,7 @@
-# File Service Protocol (prototype)
+# Transitional Kernel File Service Protocol (prototype)
 
-Status: prototype. The format matches `kernel/include/ooos/file_protocol.h`
+Status: legacy transitional protocol. This format matches
+`kernel/include/ooos/file_protocol.h`
 and `kernel/file_protocol.cpp`. The current wire version is
 `kFileProtocolVersion` = 2. Every request and reply carries a version byte and
 a 32-bit request ID. The service copies the request ID into its reply.
@@ -71,6 +72,11 @@ over 64 with `kBufferTooSmall`.
 length below 19 or above 64, an unsupported version, an unknown opcode, a
 payload length over 45, and a length that does not equal
 `19 + payload_length` with `kMalformed`.
+
+This protocol is not the current client-to-VFS path-read protocol. New path
+reads use `docs/protocols/vfs_file_service.md`; VFS-to-filesystem operations
+use `docs/protocols/filesystem_service.md`. The kernel file service and this
+protocol remain for transitional boot clients and are scheduled for removal.
 
 For create and lookup, the service accepts the parent folder only when the
 folder's nearest mounted service matches this file service. Otherwise the
