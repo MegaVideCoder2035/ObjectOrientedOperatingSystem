@@ -342,6 +342,8 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE)
 	grep -F "OOOS: VT-d deny-all translation enabled" "$$serial_log"; \
 	grep -F "OOOS: PCI virtio block device discovered" "$$serial_log"; \
 	grep -F "0x0000000000000300" "$$serial_log"; \
+	grep -F "OOOS: virtio block DMA context installed" "$$serial_log"; \
+	grep -F "0x0000000000100000" "$$serial_log"; \
 	grep -F "OOOS: boot information smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: memory mapping smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: address space teardown smoke test passed" "$$serial_log"; \

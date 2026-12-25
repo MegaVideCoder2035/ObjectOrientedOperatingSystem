@@ -6,6 +6,7 @@
 namespace ooos {
 
 constexpr uint32_t kMaximumDmarUnits = 8;
+constexpr uint32_t kMaximumDmarScopes = 64;
 constexpr uint8_t kVtdDmaRead = 1u << 0;
 constexpr uint8_t kVtdDmaWrite = 1u << 1;
 constexpr uint8_t kVtdDmaReadWrite = kVtdDmaRead | kVtdDmaWrite;
@@ -13,7 +14,17 @@ constexpr uint8_t kVtdDmaReadWrite = kVtdDmaRead | kVtdDmaWrite;
 struct DmarUnit {
   uint64_t register_base;
   uint16_t segment;
+  uint16_t first_scope;
+  uint16_t scope_count;
   bool include_all_devices;
+};
+
+struct DmarDeviceScope {
+  uint8_t type;
+  uint8_t start_bus;
+  uint8_t path_length;
+  uint8_t device;
+  uint8_t function;
 };
 
 struct DmarInfo {
@@ -21,6 +32,8 @@ struct DmarInfo {
   uint8_t flags;
   uint32_t unit_count;
   DmarUnit units[kMaximumDmarUnits];
+  uint32_t scope_count;
+  DmarDeviceScope scopes[kMaximumDmarScopes];
 };
 
 struct VtdCapabilities {

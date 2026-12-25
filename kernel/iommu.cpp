@@ -163,8 +163,36 @@ DmarParseStatus ParseDmarTable(const uint8_t* bytes, uint32_t available_bytes,
       if (register_base == 0 || (register_base & kPageMask) != 0) {
         return DmarParseStatus::kMalformed;
       }
-      parsed.units[parsed.unit_count++] = DmarUnit{
-          register_base, wire::Read16(drhd + 6), (drhd[4] & 1u) != 0};
+      DmarUnit& unit = parsed.units[parsed.unit_count++];
+      unit.register_base = register_base;
+      unit.segment = wire::Read16(drhd + 6);
+      unit.first_scope = static_cast<uint16_t>(parsed.scope_count);
+      unit.scope_count = 0;
+      unit.include_all_devices = (drhd[4] & 1u) != 0;
+      uint32_t scope_offset = kDrhdBytes;
+      while (scope_offset < structure_bytes) {
+        if (structure_bytes - scope_offset < 6) {
+          return DmarParseStatus::kMalformed;
+        }
+        const uint8_t* scope = drhd + scope_offset;
+        const uint8_t scope_bytes = scope[1];
+        if (scope_bytes < 8 || scope_bytes > structure_bytes - scope_offset ||
+            ((scope_bytes - 6) & 1u) != 0) {
+          return DmarParseStatus::kMalformed;
+        }
+        const uint8_t path_length = (scope_bytes - 6) / 2;
+        if (path_length == 0 || parsed.scope_count == kMaximumDmarScopes) {
+          return DmarParseStatus::kUnsupported;
+        }
+        const uint8_t* last_path = scope + 6 + (path_length - 1) * 2;
+        if (last_path[0] > 31 || last_path[1] > 7) {
+          return DmarParseStatus::kMalformed;
+        }
+        parsed.scopes[parsed.scope_count++] = DmarDeviceScope{
+            scope[0], scope[5], path_length, last_path[0], last_path[1]};
+        ++unit.scope_count;
+        scope_offset += scope_bytes;
+      }
     }
     offset += structure_bytes;
   }

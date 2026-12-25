@@ -49,13 +49,14 @@ through the block protocol. Until IOMMU translation is active, no bus-mastering
 device capability may be granted.
 The kernel can now parse ACPI DMAR through the firmware RSDP and RSDT/XSDT
 tables and map/read the remapping-unit version and capabilities. VT-d
-translation is enabled with empty root tables (deny-all); device domains and
-DMA mappings remain unimplemented. Ordinary RAM page mapping stays limited to
-allocator-managed memory; authorized device mappings use a separate API.
-Boot also scans conventional PCI config space and finds the QEMU virtio-blk at
-00:03.0. Pure helpers now build legacy context entries and 39-bit second-level
-DMA page mappings, but boot has not installed a device context or enabled its
-bus-master command bit.
+translation starts with empty root tables (deny-all). Boot scans conventional
+PCI config space, finds QEMU virtio-blk at 00:03.0, and matches it to its
+bounded direct endpoint scope in DMAR. It installs that device's context and
+maps one kernel-allocated page at IOVA 0x100000, then invalidates context and
+IOTLB caches. Ordinary RAM mapping remains limited to allocator-managed
+memory; authorized device mappings use a separate API. The page is not mapped
+into a driver process, and PCI bus mastering remains disabled. The next step
+is a scoped kernel capability and DMA-buffer syscall interface.
 
 Boot initializes minimum kernel mechanisms and uses the embedded EROFS image
 reader to load the VFS and essential filesystem driver modules. The VFS process

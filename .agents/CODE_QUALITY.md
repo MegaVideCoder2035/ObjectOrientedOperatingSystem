@@ -130,3 +130,8 @@ This file tracks concrete readability and maintenance work. It complements
   with fixed-width inputs and allocator callbacks. They reject misalignment,
   unsupported permissions, duplicate leaves, and out-of-range IOVAs before
   modifying an existing mapping.
+- 2026-12-25: DMAR device scopes are parsed with per-table capacity and
+  structure-bound checks. QEMU context setup matches the exact direct endpoint
+  BDF instead of treating a non-include-all remapping unit as global. The IOTLB
+  register offset is accepted from its architectural unit encoding rather than
+  assuming QEMU places it at or above 0x100.

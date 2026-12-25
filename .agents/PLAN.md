@@ -420,11 +420,12 @@ other mounted filesystems. Application and library sources belong in
    endpoint per device service. `module/services/ram_block.cpp` implements a
    ring-3 128-block RAM device; the QEMU smoke discovers it, checks geometry,
    writes a block, then reads and compares all 512 bytes.
-4. [partial] Add ACPI DMAR discovery and QEMU Intel VT-d initialization. Grant a
-   per-device capability only after translation is active; it bounds PCI
-   configuration and port/MMIO access and maps kernel-approved DMA pages only
-   into that device's domain. Keep virtqueue policy in a ring-3 `virtio-blk`
-   module. Then add SATA support through ATA PIO or
+4. [partial] Add QEMU Intel VT-d per-device capability and ring-3 driver. DMAR
+   discovery, deny-all translation, PCI discovery, scoped `00:03.0` context
+   installation, and a single approved DMA-page mapping are implemented. Still
+   needed: capability syscalls/handle, buffer mapping into the driver, bus
+   mastering, virtqueue policy, and block protocol integration. Keep virtqueue
+   policy in a ring-3 `virtio-blk` module. Then add SATA support through ATA PIO or
    AHCI, NVMe over PCIe, and a floppy controller with geometry and media-change
    behavior. Define the exact handle operations and transport with the first
    hardware driver.
@@ -1161,6 +1162,22 @@ three-level second-level page mappings. The map helper accepts only aligned
 4 KiB IOVA/physical pages and explicit read/write permissions; intermediate
 pages come from a zeroing allocator callback. Host tests check entry encoding,
 range/permission rejection, successful mapping, and duplicate-map rejection.
-The builders are not connected to hardware yet. Next, install a context for
-QEMU `00:03.0`, invalidate context and IOTLB caches, and verify only an
-allocated page is mapped.
+The builders are connected to QEMU hardware. The bounded DMAR parser retains
+device scopes and selects only a unit that explicitly includes `00:03.0` (or
+is include-all). Boot installs its context, invalidates context and IOTLB
+caches, and maps one allocator-owned page at IOVA `0x100000`. QEMU passes this
+setup check; PCI bus mastering remains disabled and the page is not exposed to
+a driver yet.
+
+## Completed increment: install a scoped QEMU virtio DMA context
+
+Extended DMAR parsing to retain bounded device scopes and reject malformed
+scope paths. Context setup requires a unique segment-zero unit whose direct
+endpoint scope matches the discovered BDF, or an include-all unit. The kernel
+installs the per-device context and a 39-bit second-level mapping for one
+kernel-allocated page, then completes context-cache and IOTLB invalidation.
+QEMU q35 with Intel VT-d confirms the BDF `00:03.0`, domain 1, IOVA
+`0x100000`, and mapped physical page. The device still has bus mastering off;
+no ring-3 process receives the allocation. Next define and implement the
+kernel operations that allocate a DMA buffer, map it into a caller's address
+space, and return a scoped device handle before enabling the virtio queue.

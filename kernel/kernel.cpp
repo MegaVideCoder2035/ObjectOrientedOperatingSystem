@@ -89,6 +89,9 @@ PciDeviceInfo g_pci_devices[kMaximumPciDevices]{};
 uint32_t g_pci_device_count = 0;
 PciDeviceInfo g_virtio_block_device{};
 bool g_virtio_block_found = false;
+uint64_t g_virtio_dma_page = 0;
+uint64_t g_virtio_dma_iova = 0;
+uint16_t g_virtio_domain_id = 0;
 
 uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
 uint32_t g_module_smoke_image_size = 0;
@@ -153,6 +156,168 @@ bool DiscoverPciDevices() {
   if (!g_virtio_block_found) {
     WriteSerialLine("OOOS: PCI virtio block device not present");
   }
+  return true;
+}
+
+uint64_t* VtdPageEntries(void* context, uint64_t physical_address) {
+  (void)context;
+  if ((physical_address & (kPageSize - 1)) != 0 ||
+      physical_address >= kPhysicalReadLimit) {
+    return nullptr;
+  }
+  return reinterpret_cast<uint64_t*>(physical_address);
+}
+
+uint64_t AllocateVtdPage(void* context) {
+  (void)context;
+  return AllocatePageTable();
+}
+
+bool MapVtdRegisterPage(uint64_t physical_address) {
+  const uint64_t page = physical_address & ~(kPageSize - 1);
+  const MemoryStatus map = MapDevicePage(page, page, kPageWritable);
+  return map == MemoryStatus::kOk || map == MemoryStatus::kAlreadyMapped;
+}
+
+bool InvalidateVtdCaches(uint32_t unit_index) {
+  if (unit_index >= g_dmar_info.unit_count ||
+      g_vtd_capabilities[unit_index].version_major >= 6) {
+    return false;
+  }
+  const uint64_t base = g_dmar_info.units[unit_index].register_base;
+  const uint64_t iotlb_offset =
+      static_cast<uint64_t>(
+          g_vtd_capabilities[unit_index].iotlb_register_offset_units) *
+      16;
+  if (iotlb_offset < 0x20 || iotlb_offset > 0x10000 - 16 ||
+      base > (1ULL << 52) - iotlb_offset - 16) {
+    WriteSerialLine("OOOS: VT-d IOTLB register offset is unsupported");
+    WriteSerialHex(iotlb_offset);
+    return false;
+  }
+  const uint64_t iotlb_page = (base + iotlb_offset) & ~(kPageSize - 1);
+  if (!MapVtdRegisterPage(iotlb_page)) {
+    WriteSerialLine("OOOS: VT-d IOTLB register mapping failed");
+    return false;
+  }
+
+  volatile uint64_t* context_command =
+      reinterpret_cast<volatile uint64_t*>(base + 0x28);
+  *context_command = (1ULL << 63) | (1ULL << 61);
+  bool context_done = false;
+  for (uint32_t spin = 0; spin < kVtdCommandWaitSpins; ++spin) {
+    const uint64_t command = *context_command;
+    if ((command & (1ULL << 63)) == 0) {
+      context_done = ((command >> 59) & 0x3) != 0;
+      break;
+    }
+  }
+  if (!context_done) {
+    WriteSerialLine("OOOS: VT-d context-cache invalidation did not complete");
+    return false;
+  }
+
+  volatile uint64_t* iotlb_command =
+      reinterpret_cast<volatile uint64_t*>(base + iotlb_offset + 8);
+  *iotlb_command = (1ULL << 63) | (1ULL << 60);
+  for (uint32_t spin = 0; spin < kVtdCommandWaitSpins; ++spin) {
+    const uint64_t command = *iotlb_command;
+    if ((command & (1ULL << 63)) == 0) {
+      const bool completed = ((command >> 57) & 0x3) != 0;
+      if (!completed) {
+        WriteSerialLine("OOOS: VT-d IOTLB invalidation was rejected");
+      }
+      return completed;
+    }
+  }
+  WriteSerialLine("OOOS: VT-d IOTLB invalidation did not complete");
+  return false;
+}
+
+bool InstallVirtioDmaContext() {
+  if (!g_virtio_block_found) return false;
+  uint32_t unit_index = g_dmar_info.unit_count;
+  for (uint32_t index = 0; index < g_dmar_info.unit_count; ++index) {
+    const DmarUnit& unit = g_dmar_info.units[index];
+    bool covers_device = unit.include_all_devices;
+    for (uint32_t scope_index = unit.first_scope;
+         !covers_device && scope_index < unit.first_scope + unit.scope_count;
+         ++scope_index) {
+      const DmarDeviceScope& scope = g_dmar_info.scopes[scope_index];
+      covers_device = scope.type == 1 && scope.path_length == 1 &&
+                      scope.start_bus == g_virtio_block_device.bus &&
+                      scope.device == g_virtio_block_device.device &&
+                      scope.function == g_virtio_block_device.function;
+    }
+    if (unit.segment == 0 && covers_device) {
+      if (unit_index != g_dmar_info.unit_count) return false;
+      unit_index = index;
+    }
+  }
+  if (unit_index == g_dmar_info.unit_count) {
+    WriteSerialLine("OOOS: virtio DMA context has no matching DMAR scope");
+    return false;
+  }
+  if (g_vtd_capabilities[unit_index].version_major >= 6) {
+    WriteSerialLine("OOOS: virtio DMA context needs unsupported invalidation");
+    return false;
+  }
+
+  const uint64_t context_table = AllocatePageTable();
+  const uint64_t second_level_root = AllocatePageTable();
+  const uint64_t dma_page = AllocatePage();
+  if (context_table == 0 || second_level_root == 0 || dma_page == 0) {
+    WriteSerialLine("OOOS: virtio DMA page allocation failed");
+    return false;
+  }
+  VtdPageMemory page_memory{nullptr, AllocateVtdPage, VtdPageEntries};
+  constexpr uint64_t kDmaIova = 0x100000;
+  if (MapVtdSecondLevelPage(page_memory, second_level_root, kDmaIova,
+                            dma_page, kVtdDmaReadWrite) != VtdMapStatus::kOk) {
+    WriteSerialLine("OOOS: virtio DMA page-table mapping failed");
+    return false;
+  }
+
+  uint64_t* root = VtdPageEntries(nullptr, g_vtd_root_tables[unit_index]);
+  uint64_t* context = VtdPageEntries(nullptr, context_table);
+  if (root == nullptr || context == nullptr) {
+    WriteSerialLine("OOOS: virtio DMA table access failed");
+    return false;
+  }
+  const uint32_t device_function =
+      (static_cast<uint32_t>(g_virtio_block_device.device) << 3) |
+      g_virtio_block_device.function;
+  const uint32_t context_index = device_function * 2;
+  uint64_t context_low = 0;
+  uint64_t context_high = 0;
+  uint64_t root_low = 0;
+  uint64_t root_high = 0;
+  constexpr uint16_t kVirtioDomainId = 1;
+  if (!BuildVtdContextEntry(second_level_root, kVirtioDomainId, 1,
+                            &context_low, &context_high) ||
+      !BuildVtdRootEntry(context_table, &root_low, &root_high)) {
+    WriteSerialLine("OOOS: virtio DMA entry construction failed");
+    return false;
+  }
+  context[context_index] = context_low & ~1ULL;
+  context[context_index + 1] = context_high;
+  __asm__ volatile("mfence" : : : "memory");
+  context[context_index] = context_low;
+
+  const uint32_t bus_root_index =
+      static_cast<uint32_t>(g_virtio_block_device.bus) * 2;
+  root[bus_root_index] = root_low & ~1ULL;
+  root[bus_root_index + 1] = root_high;
+  __asm__ volatile("mfence" : : : "memory");
+  root[bus_root_index] = root_low;
+  if (!InvalidateVtdCaches(unit_index)) {
+    WriteSerialLine("OOOS: virtio DMA cache invalidation failed");
+    return false;
+  }
+
+  g_virtio_dma_page = dma_page;
+  g_virtio_dma_iova = kDmaIova;
+  g_virtio_domain_id = kVirtioDomainId;
   return true;
 }
 
@@ -3161,6 +3326,15 @@ extern "C" void kmain(uint32_t multiboot_magic,
       WriteSerialLine("OOOS: VT-d deny-all translation enabled");
       if (!DiscoverPciDevices()) {
         WriteSerialLine("OOOS: PCI scan failed");
+      } else if (g_virtio_block_found) {
+        if (InstallVirtioDmaContext()) {
+          WriteSerialLine("OOOS: virtio block DMA context installed");
+          WriteSerialHex(g_virtio_domain_id);
+          WriteSerialHex(g_virtio_dma_iova);
+          WriteSerialHex(g_virtio_dma_page);
+        } else {
+          WriteSerialLine("OOOS: virtio block DMA context setup failed");
+        }
       }
     } else {
       WriteSerialLine("OOOS: VT-d register probe failed; device DMA disabled");

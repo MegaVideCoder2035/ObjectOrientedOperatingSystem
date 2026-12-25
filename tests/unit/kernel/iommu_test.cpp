@@ -78,6 +78,31 @@ int RejectBadLengthChecksumAndUnit() {
   return 0;
 }
 
+int ParseDirectDeviceScope() {
+  std::vector<uint8_t> image = DmarImage();
+  image.resize(72, 0);
+  ooos::wire::Write32(image.data() + 4, image.size());
+  ooos::wire::Write16(image.data() + 50, 24);
+  image[52] = 0;
+  image[64] = 1;
+  image[65] = 8;
+  image[69] = 0;
+  image[70] = 3;
+  image[71] = 0;
+  FixChecksum(&image, 0, image.size(), 9);
+
+  ooos::DmarInfo info{};
+  OOOS_CHECK(ooos::ParseDmarTable(image.data(), image.size(), &info) ==
+             ooos::DmarParseStatus::kOk);
+  OOOS_CHECK(info.unit_count == 1);
+  OOOS_CHECK(info.units[0].scope_count == 1);
+  OOOS_CHECK(info.scopes[0].type == 1);
+  OOOS_CHECK(info.scopes[0].start_bus == 0);
+  OOOS_CHECK(info.scopes[0].device == 3);
+  OOOS_CHECK(info.scopes[0].function == 0);
+  return 0;
+}
+
 int RejectUnsupportedAndInvalidArguments() {
   std::vector<uint8_t> image = DmarImage();
   ooos::DmarInfo info{};
@@ -226,6 +251,7 @@ int main() {
   const TestCase tests[] = {
       {"iommu.parse_valid_remapping_unit", ParseValidRemappingUnit},
       {"iommu.reject_bad_length_checksum_unit", RejectBadLengthChecksumAndUnit},
+      {"iommu.parse_direct_device_scope", ParseDirectDeviceScope},
       {"iommu.reject_unsupported_and_invalid", RejectUnsupportedAndInvalidArguments},
       {"iommu.discover_dmar_through_acpi_roots", DiscoverDmarThroughAcpiRoots},
       {"iommu.decode_vtd_capabilities", DecodeVtdCapabilities},
