@@ -427,3 +427,13 @@ full are still open boundaries.
   commands without an explicit memory fence. Fixed by issuing `mfence` before
   context-cache invalidation; both map and teardown use this path. QEMU
   allocation/write/free smoke and host tests pass.
+
+## Virtio-blk request review (2026-12-25)
+
+- Finding 33 (fixed): `kYield` switched to another user process without
+  replacing the syscall number in `RAX` with a success result. A ring-3 block
+  driver checking the yield result therefore abandoned a submitted request
+  after its first cooperative yield. `SyscallDispatch` now returns `kOk` for
+  yield before saving the context. The virtio-blk QEMU smoke completes a
+  one-sector write and verifies its full readback; `make -C kernel check`
+  passes.

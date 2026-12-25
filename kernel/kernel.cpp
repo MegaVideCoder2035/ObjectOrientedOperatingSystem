@@ -3993,6 +3993,7 @@ extern "C" void SyscallDispatch(uint64_t* registers, uint64_t* frame) {
   const NativeSyscall call = static_cast<NativeSyscall>(registers[14]);
   const ProcessId caller = g_current_process;
   if (call == NativeSyscall::kYield) {
+    registers[14] = MessageStatusValue(MessageStatus::kOk);
     SwitchUserProcess(registers, frame, caller);
     return;
   }

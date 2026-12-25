@@ -492,6 +492,39 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       g_block_reply.block_size != 512 || g_block_reply.total_blocks != 128) {
     Fail();
   }
+  g_block_request = ooos::module::BlockRequest{};
+  g_block_request.version = ooos::module::kBlockProtocolVersion;
+  g_block_request.request_id = 0x56424c21u;
+  g_block_request.operation = ooos::module::BlockOperation::kWrite;
+  g_block_request.reply_endpoint = reply_endpoint;
+  g_block_request.first_block = 7;
+  g_block_request.block_count = 1;
+  g_block_request.data_length = 512;
+  for (uint32_t index = 0; index < g_block_request.data_length; ++index)
+    g_block_request.data[index] = static_cast<uint8_t>(index ^ 0xA5);
+  if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
+                 &g_block_reply) ||
+      g_block_reply.status != ooos::module::BlockStatus::kOk ||
+      g_block_reply.transferred_bytes != 0) {
+    Fail();
+  }
+  g_block_request = ooos::module::BlockRequest{};
+  g_block_request.version = ooos::module::kBlockProtocolVersion;
+  g_block_request.request_id = 0x56424c22u;
+  g_block_request.operation = ooos::module::BlockOperation::kRead;
+  g_block_request.reply_endpoint = reply_endpoint;
+  g_block_request.first_block = 7;
+  g_block_request.block_count = 1;
+  if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
+                 &g_block_reply) ||
+      g_block_reply.status != ooos::module::BlockStatus::kOk ||
+      g_block_reply.transferred_bytes != 512) {
+    Fail();
+  }
+  for (uint32_t index = 0; index < 512; ++index) {
+    if (g_block_reply.data[index] != static_cast<uint8_t>(index ^ 0xA5))
+      Fail();
+  }
   (void)Call(kClose, virtio_block_send);
 
   // Bad client input must not take down the long-lived VFS process.

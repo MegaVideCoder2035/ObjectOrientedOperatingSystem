@@ -61,7 +61,9 @@ through status.
 The codec and host tests cover geometry, read, write, 64-bit block numbers,
 reply geometry, malformed lengths, invalid operations, and request limits. A
 ring-3 RAM service consumes the protocol and the QEMU smoke checks discovery,
-geometry, a write, and a full-block readback. A ring-3 QEMU `virtio-blk`
-service now consumes geometry requests and reports device capacity. It
-currently returns `kUnsupported` for read, write, and flush; virtqueue
-descriptor submission and completion are the next implementation boundary.
+geometry, a write, and a full-block readback. The ring-3 QEMU `virtio-blk`
+service also reports geometry and completes bounded one-at-a-time read/write
+requests through descriptor chains. The smoke writes a deterministic sector
+pattern and verifies a full readback. Used-ring ID and length plus device
+status are checked. Flush, timeout recovery, and VFS block-backed integration
+remain future work.

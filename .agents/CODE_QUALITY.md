@@ -183,7 +183,10 @@ This file tracks concrete readability and maintenance work. It complements
   allocator-owned until its IOMMU mapping is removed; failed CPU unmaps retain
   the whole address space.
 - 2026-12-25: moved virtio queue ownership out of the general ABI smoke process
-  into `module/services/virtio_blk.cpp`. The module receives the device handle,
-  validates queue ownership through the kernel, reads capacity, and publishes
-  geometry over the existing block protocol. The QEMU smoke checks discovery
-  and geometry; descriptor I/O remains the next step.
+  into `module/services/virtio_blk.cpp`. The driver owns request descriptor
+  submission and completion checks while the kernel validates ring authority
+  and maps approved pages. The smoke covers a write/readback pair.
+- 2026-12-25: normalized the `Yield` syscall return value before switching
+  user processes. This keeps callers from mistaking the syscall number for an
+  error result after they resume, and lets long-running ring-3 services yield
+  while polling hardware completion.

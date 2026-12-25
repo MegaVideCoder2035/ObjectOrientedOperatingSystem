@@ -16,6 +16,8 @@ constexpr uint64_t kClose =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kClose);
 constexpr uint64_t kExit =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kExit);
+constexpr uint64_t kYield =
+    static_cast<uint64_t>(ooos::module::NativeSyscall::kYield);
 constexpr uint64_t kCreateEndpoint =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kCreateEndpoint);
 constexpr uint64_t kOpenSendHandle =
@@ -41,14 +43,53 @@ constexpr uint64_t kDescriptorAddress = 0x803FFF6000ULL;
 constexpr uint64_t kAvailableAddress = 0x803FFF7000ULL;
 constexpr uint64_t kUsedAddress = 0x803FFF8000ULL;
 constexpr uint64_t kScratchAddress = 0x803FFF9000ULL;
+constexpr uint64_t kRequestHeaderAddress = 0x803FFFA000ULL;
+constexpr uint64_t kRequestDataAddress = 0x803FFFB000ULL;
+constexpr uint64_t kRequestStatusAddress = 0x803FFFC000ULL;
 constexpr uint8_t kDeviceConfigRegion = 4;
 constexpr uint8_t kCommonConfigRegion = 1;
+constexpr uint8_t kNotifyConfigRegion = 2;
+constexpr uint16_t kDescriptorNext = 1;
+constexpr uint16_t kDescriptorDeviceWrites = 2;
+constexpr uint32_t kVirtioBlockRead = 0;
+constexpr uint32_t kVirtioBlockWrite = 1;
+constexpr uint32_t kVirtioBlockFlush = 4;
+constexpr uint32_t kVirtioBlockFlushFeature = 1u << 9;
+constexpr uint32_t kVirtioBlockReadOnlyFeature = 1u << 5;
+constexpr uint32_t kCompletionPollLimit = 10'000'000;
+
+struct VirtqueueDescriptor {
+  uint64_t address;
+  uint32_t length;
+  uint16_t flags;
+  uint16_t next;
+};
+
+struct VirtqueueUsedElement {
+  uint32_t id;
+  uint32_t length;
+};
+
+static_assert(sizeof(VirtqueueDescriptor) == 16);
+static_assert(sizeof(VirtqueueUsedElement) == 8);
 
 uint8_t g_request_wire[ooos::module::kBlockMaximumMessageBytes]{};
 uint8_t g_reply_wire[ooos::module::kBlockMaximumMessageBytes]{};
 ooos::module::BlockRequest g_request{};
 ooos::module::BlockReply g_reply{};
 uint64_t g_total_blocks = 0;
+uint64_t g_descriptor_iova = 0;
+uint64_t g_available_iova = 0;
+uint64_t g_used_iova = 0;
+uint64_t g_header_iova = 0;
+uint64_t g_data_iova = 0;
+uint64_t g_status_iova = 0;
+uint32_t g_notify_multiplier = 0;
+uint32_t g_notify_offset = 0;
+uint16_t g_next_available = 0;
+uint16_t g_next_used = 0;
+bool g_flush_supported = false;
+bool g_read_only = false;
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
               uint64_t third = 0, uint64_t fourth = 0,
@@ -154,6 +195,48 @@ bool RegisterService(uint32_t discovery_endpoint, uint32_t service_endpoint) {
   return registered;
 }
 
+bool ReadPciConfig(uint32_t device_handle, uint16_t offset, uint8_t width,
+                   uint32_t* value) {
+  return Call(kDevicePciConfigRead, device_handle, offset, width,
+              reinterpret_cast<uint64_t>(value)) == 0;
+}
+
+bool ReadNotifyMultiplier(uint32_t device_handle, uint32_t* multiplier) {
+  uint32_t status = 0;
+  uint32_t capability = 0;
+  if (multiplier == nullptr || !ReadPciConfig(device_handle, 6, 2, &status) ||
+      (status & (1u << 4)) == 0 ||
+      !ReadPciConfig(device_handle, 0x34, 1, &capability)) {
+    return false;
+  }
+  capability &= 0xFFu;
+  for (uint32_t visited = 0; capability != 0 && visited < 48; ++visited) {
+    if (capability < 0x40 || capability > 0xFC || (capability & 3u) != 0)
+      return false;
+    uint32_t id = 0;
+    uint32_t next = 0;
+    uint32_t length = 0;
+    uint32_t type = 0;
+    if (!ReadPciConfig(device_handle, capability, 1, &id) ||
+        !ReadPciConfig(device_handle, capability + 1, 1, &next) ||
+        !ReadPciConfig(device_handle, capability + 2, 1, &length) ||
+        !ReadPciConfig(device_handle, capability + 3, 1, &type)) {
+      return false;
+    }
+    if (id == 0x09 && type == kNotifyConfigRegion) {
+      if (length < 20 ||
+          !ReadPciConfig(device_handle, capability + 16, 4, multiplier) ||
+          *multiplier == 0) {
+        return false;
+      }
+      return true;
+    }
+    if (next == capability) return false;
+    capability = next & 0xFFu;
+  }
+  return false;
+}
+
 bool InitializeDevice(uint32_t device_handle) {
   uint32_t identity = 0;
   uint32_t feature_selector = 0;
@@ -199,13 +282,18 @@ bool InitializeDevice(uint32_t device_handle) {
 
   uint32_t status = 0;
   uint32_t feature_high = 0;
+  uint32_t feature_low = 0;
   if (!MmioWrite(device_handle, kCommonConfigRegion, 20, 1, 1) ||
       !MmioWrite(device_handle, kCommonConfigRegion, 20, 1, 3) ||
+      !MmioWrite(device_handle, kCommonConfigRegion, 0, 4, 0) ||
+      !MmioRead(device_handle, kCommonConfigRegion, 4, 4, &feature_low) ||
       !MmioWrite(device_handle, kCommonConfigRegion, 0, 4, 1) ||
       !MmioRead(device_handle, kCommonConfigRegion, 4, 4, &feature_high) ||
       (feature_high & 3u) != 3u ||
       !MmioWrite(device_handle, kCommonConfigRegion, 8, 4, 0) ||
-      !MmioWrite(device_handle, kCommonConfigRegion, 12, 4, 0) ||
+      !MmioWrite(device_handle, kCommonConfigRegion, 12, 4,
+                 feature_low & (kVirtioBlockFlushFeature |
+                                kVirtioBlockReadOnlyFeature)) ||
       !MmioWrite(device_handle, kCommonConfigRegion, 8, 4, 1) ||
       !MmioWrite(device_handle, kCommonConfigRegion, 12, 4, 3) ||
       !MmioWrite(device_handle, kCommonConfigRegion, 20, 1, 11) ||
@@ -213,29 +301,43 @@ bool InitializeDevice(uint32_t device_handle) {
       (status & 8u) == 0) {
     return false;
   }
+  g_flush_supported = (feature_low & kVirtioBlockFlushFeature) != 0;
+  g_read_only = (feature_low & kVirtioBlockReadOnlyFeature) != 0;
 
-  uint64_t descriptor_iova = 0;
-  uint64_t available_iova = 0;
-  uint64_t used_iova = 0;
-  if (!AllocateDma(device_handle, kDescriptorAddress, &descriptor_iova) ||
-      !AllocateDma(device_handle, kAvailableAddress, &available_iova) ||
-      !AllocateDma(device_handle, kUsedAddress, &used_iova)) {
+  if (!AllocateDma(device_handle, kDescriptorAddress, &g_descriptor_iova) ||
+      !AllocateDma(device_handle, kAvailableAddress, &g_available_iova) ||
+      !AllocateDma(device_handle, kUsedAddress, &g_used_iova) ||
+      !AllocateDma(device_handle, kRequestHeaderAddress, &g_header_iova) ||
+      !AllocateDma(device_handle, kRequestDataAddress, &g_data_iova) ||
+      !AllocateDma(device_handle, kRequestStatusAddress, &g_status_iova)) {
     return false;
   }
   ClearPage(kDescriptorAddress);
   ClearPage(kAvailableAddress);
   ClearPage(kUsedAddress);
+  ClearPage(kRequestHeaderAddress);
+  ClearPage(kRequestDataAddress);
+  ClearPage(kRequestStatusAddress);
   // Exercise allocation and revocation while bus mastering is still off.
   uint64_t scratch_iova = 0;
   if (!AllocateDma(device_handle, kScratchAddress, &scratch_iova) ||
       scratch_iova == 0 || !FreeDma(device_handle, kScratchAddress)) {
     return false;
   }
+  uint32_t queue_notify_offset = 0;
+  if (!MmioRead(device_handle, kCommonConfigRegion, 30, 2,
+                &queue_notify_offset) ||
+      !ReadNotifyMultiplier(device_handle, &g_notify_multiplier) ||
+      (queue_notify_offset != 0 &&
+       g_notify_multiplier > UINT32_MAX / queue_notify_offset)) {
+    return false;
+  }
+  g_notify_offset = queue_notify_offset * g_notify_multiplier;
   if (!MmioWrite(device_handle, kCommonConfigRegion, 22, 2, 0) ||
       !MmioWrite(device_handle, kCommonConfigRegion, 24, 2, kQueueSize) ||
-      !WriteCommon64(device_handle, 32, descriptor_iova) ||
-      !WriteCommon64(device_handle, 40, available_iova) ||
-      !WriteCommon64(device_handle, 48, used_iova) ||
+      !WriteCommon64(device_handle, 32, g_descriptor_iova) ||
+      !WriteCommon64(device_handle, 40, g_available_iova) ||
+      !WriteCommon64(device_handle, 48, g_used_iova) ||
       !MmioWrite(device_handle, kCommonConfigRegion, 28, 2, 1) ||
       !MmioWrite(device_handle, kCommonConfigRegion, 20, 1, 15) ||
       Call(kDevicePciSetBusMaster, device_handle, 1) != 0) {
@@ -258,7 +360,130 @@ bool InitializeDevice(uint32_t device_handle) {
   return true;
 }
 
-void HandleRequest(const uint8_t* wire, uint32_t length, uint64_t sender) {
+void WriteLe32(volatile uint8_t* bytes, uint32_t value) {
+  bytes[0] = static_cast<uint8_t>(value);
+  bytes[1] = static_cast<uint8_t>(value >> 8);
+  bytes[2] = static_cast<uint8_t>(value >> 16);
+  bytes[3] = static_cast<uint8_t>(value >> 24);
+}
+
+void WriteLe64(volatile uint8_t* bytes, uint64_t value) {
+  WriteLe32(bytes, static_cast<uint32_t>(value));
+  WriteLe32(bytes + 4, static_cast<uint32_t>(value >> 32));
+}
+
+bool SubmitBlockRequest(uint32_t device_handle, uint32_t operation,
+                        uint64_t first_block, uint32_t block_count,
+                        uint32_t data_length) {
+  const bool is_flush = operation == kVirtioBlockFlush;
+  const uint32_t transfer_bytes = block_count * 512;
+  if (is_flush) {
+    if (!g_flush_supported || block_count != 0 || data_length != 0)
+      return false;
+  } else if (block_count == 0 ||
+             block_count > ooos::module::kBlockMaximumBlocksPerRequest ||
+             first_block > g_total_blocks ||
+             block_count > g_total_blocks - first_block ||
+             transfer_bytes > ooos::module::kBlockMaximumTransferBytes) {
+    return false;
+  }
+  if (operation == kVirtioBlockWrite) {
+    if (g_read_only) return false;
+    if (data_length != transfer_bytes) return false;
+  } else if (operation == kVirtioBlockRead) {
+    if (data_length != 0) return false;
+  } else if (!is_flush) {
+    return false;
+  }
+
+  volatile uint8_t* header =
+      reinterpret_cast<volatile uint8_t*>(kRequestHeaderAddress);
+  WriteLe32(header, operation);
+  WriteLe32(header + 4, 0);
+  WriteLe64(header + 8, first_block);
+  volatile uint8_t* status =
+      reinterpret_cast<volatile uint8_t*>(kRequestStatusAddress);
+  *status = 0xFF;
+  if (operation == kVirtioBlockWrite) {
+    volatile uint8_t* data =
+        reinterpret_cast<volatile uint8_t*>(kRequestDataAddress);
+    for (uint32_t index = 0; index < data_length; ++index)
+      data[index] = g_request.data[index];
+  }
+
+  volatile VirtqueueDescriptor* descriptors =
+      reinterpret_cast<volatile VirtqueueDescriptor*>(kDescriptorAddress);
+  descriptors[0].address = g_header_iova;
+  descriptors[0].length = 16;
+  descriptors[0].flags = kDescriptorNext;
+  descriptors[0].next = 1;
+  if (is_flush) {
+    descriptors[1].address = g_status_iova;
+    descriptors[1].length = 1;
+    descriptors[1].flags = kDescriptorDeviceWrites;
+    descriptors[1].next = 0;
+  } else {
+    descriptors[1].address = g_data_iova;
+    descriptors[1].length = transfer_bytes;
+    descriptors[1].flags =
+        kDescriptorNext |
+        (operation == kVirtioBlockRead ? kDescriptorDeviceWrites : 0);
+    descriptors[1].next = 2;
+    descriptors[2].address = g_status_iova;
+    descriptors[2].length = 1;
+    descriptors[2].flags = kDescriptorDeviceWrites;
+    descriptors[2].next = 0;
+  }
+
+  volatile uint16_t* available_index =
+      reinterpret_cast<volatile uint16_t*>(kAvailableAddress + 2);
+  volatile uint16_t* available_ring =
+      reinterpret_cast<volatile uint16_t*>(kAvailableAddress + 4);
+  available_ring[g_next_available % kQueueSize] = 0;
+  __asm__ volatile("mfence" : : : "memory");
+  ++g_next_available;
+  *available_index = g_next_available;
+  __asm__ volatile("mfence" : : : "memory");
+  if (!MmioWrite(device_handle, kNotifyConfigRegion, g_notify_offset, 2, 0))
+    return false;
+
+  volatile uint16_t* used_index =
+      reinterpret_cast<volatile uint16_t*>(kUsedAddress + 2);
+  uint32_t spins = 0;
+  while (*used_index == g_next_used &&
+         spins < kCompletionPollLimit) {
+    ++spins;
+    if ((spins & 0x3FFu) == 0 && Call(kYield) != 0) return false;
+  }
+  if (*used_index != static_cast<uint16_t>(g_next_used + 1)) {
+    return false;
+  }
+  __asm__ volatile("mfence" : : : "memory");
+  volatile const VirtqueueUsedElement* used_ring =
+      reinterpret_cast<volatile const VirtqueueUsedElement*>(kUsedAddress + 4);
+  const uint32_t completed_id = used_ring[g_next_used % kQueueSize].id;
+  const uint32_t completed_length =
+      used_ring[g_next_used % kQueueSize].length;
+  const uint32_t expected_length =
+      operation == kVirtioBlockRead ? transfer_bytes + 1 : 1;
+  if (completed_id != 0 || completed_length != expected_length ||
+      *status != 0) {
+    return false;
+  }
+  ++g_next_used;
+  if (operation == kVirtioBlockRead) {
+    volatile const uint8_t* data =
+        reinterpret_cast<volatile const uint8_t*>(kRequestDataAddress);
+    for (uint32_t index = 0; index < transfer_bytes; ++index)
+      g_reply.data[index] = data[index];
+  }
+  g_reply.transferred_bytes =
+      operation == kVirtioBlockRead ? transfer_bytes : 0;
+  return true;
+}
+
+void HandleRequest(uint32_t device_handle, const uint8_t* wire,
+                   uint32_t length, uint64_t sender) {
   if (ooos::module::DecodeBlockRequest(wire, length, &g_request) !=
       ooos::module::BlockProtocolStatus::kOk) {
     return;
@@ -276,11 +501,45 @@ void HandleRequest(const uint8_t* wire, uint32_t length, uint64_t sender) {
   g_reply = ooos::module::BlockReply{};
   g_reply.version = ooos::module::kBlockProtocolVersion;
   g_reply.request_id = g_request.request_id;
-  g_reply.status = ooos::module::BlockStatus::kUnsupported;
+  g_reply.status = ooos::module::BlockStatus::kIoError;
   if (g_request.operation == ooos::module::BlockOperation::kGeometry) {
     g_reply.status = ooos::module::BlockStatus::kOk;
     g_reply.block_size = 512;
     g_reply.total_blocks = g_total_blocks;
+  } else if (g_request.operation == ooos::module::BlockOperation::kRead ||
+             g_request.operation == ooos::module::BlockOperation::kWrite ||
+             g_request.operation == ooos::module::BlockOperation::kFlush) {
+    uint32_t operation = kVirtioBlockRead;
+    if (g_request.operation == ooos::module::BlockOperation::kWrite)
+      operation = kVirtioBlockWrite;
+    else if (g_request.operation == ooos::module::BlockOperation::kFlush)
+      operation = kVirtioBlockFlush;
+    if (operation == kVirtioBlockWrite && g_read_only) {
+      g_reply.status = ooos::module::BlockStatus::kReadOnly;
+    } else if (operation == kVirtioBlockFlush && !g_flush_supported) {
+      g_reply.status = ooos::module::BlockStatus::kUnsupported;
+    } else if (operation != kVirtioBlockFlush &&
+               (g_request.block_count == 0 ||
+                g_request.block_count >
+                    ooos::module::kBlockMaximumBlocksPerRequest)) {
+      g_reply.status = ooos::module::BlockStatus::kInvalidRequest;
+    } else if (operation != kVirtioBlockFlush &&
+               (g_request.first_block > g_total_blocks ||
+                g_request.block_count >
+                    g_total_blocks - g_request.first_block)) {
+      g_reply.status = ooos::module::BlockStatus::kOutOfRange;
+    } else if ((operation == kVirtioBlockWrite &&
+                g_request.data_length != g_request.block_count * 512) ||
+               (operation == kVirtioBlockRead &&
+                g_request.data_length != 0)) {
+      g_reply.status = ooos::module::BlockStatus::kInvalidRequest;
+    } else if (SubmitBlockRequest(device_handle, operation,
+                                  g_request.first_block, g_request.block_count,
+                                  g_request.data_length)) {
+      g_reply.status = ooos::module::BlockStatus::kOk;
+      g_reply.block_size = 512;
+      g_reply.total_blocks = g_total_blocks;
+    }
   }
   uint32_t reply_length = 0;
   if (ooos::module::EncodeBlockReply(g_reply, g_reply_wire,
@@ -325,6 +584,6 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
              reinterpret_cast<uint64_t>(&sender)) != 0) {
       Fail();
     }
-    HandleRequest(g_request_wire, request_length, sender);
+    HandleRequest(device_handle, g_request_wire, request_length, sender);
   }
 }
