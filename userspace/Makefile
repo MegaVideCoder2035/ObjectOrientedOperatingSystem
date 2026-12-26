@@ -1,6 +1,7 @@
 ROOT := $(abspath ..)
 TOOLCHAIN ?= $(ROOT)/toolchain/install
 CC := $(TOOLCHAIN)/bin/clang
+AR := $(TOOLCHAIN)/bin/llvm-ar
 BUILD := $(ROOT)/build/userspace
 
 CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding \
@@ -12,7 +13,7 @@ CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding \
 
 .PHONY: all
 
-all: $(BUILD)/stdlib.o $(BUILD)/runtime.o $(BUILD)/allocator.o
+all: $(BUILD)/libooos_userspace.a
 
 $(BUILD):
 	mkdir -p $@
@@ -31,3 +32,7 @@ $(BUILD)/runtime.o: $(ROOT)/core/runtime.cpp \
 $(BUILD)/allocator.o: $(ROOT)/core/allocator.cpp \
 	$(ROOT)/core/include/core/allocator.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/libooos_userspace.a: $(BUILD)/stdlib.o $(BUILD)/runtime.o \
+	$(BUILD)/allocator.o
+	$(AR) rcs $@ $^

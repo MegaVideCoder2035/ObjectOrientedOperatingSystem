@@ -152,7 +152,9 @@ processes have a separate contiguous heap range below their reserved stack.
 Syscall 18 maps page-rounded growth only into the caller's address space.
 `userspace/libc/stdlib.cpp` uses `core::Allocator` to manage MiB-sized arenas
 inside that range and implements `malloc`, `calloc`, `realloc`, `free`, and the
-in-place `qsort`/`bsearch` routines. Each arena has a userspace-resident
+in-place `qsort`/`bsearch` routines. `make -C userspace` packages the shared
+runtime and allocator objects in `build/userspace/libooos_userspace.a`. Each
+arena has a userspace-resident
 allocator control page; the kernel knows only the process heap break and
 mapped pages.
 
