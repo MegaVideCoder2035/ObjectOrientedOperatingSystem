@@ -30,6 +30,7 @@ enum class ErofsStatus {
 struct ErofsFile {
   uint32_t offset;
   uint32_t size;
+  uint32_t index;
 };
 
 // Bounded reader for the OOOS EROFS boot image. The image bytes must stay
@@ -44,8 +45,9 @@ class ErofsImage {
   bool IsInitialized() const { return image_ != nullptr; }
   uint32_t FileCount() const { return entry_count_; }
 
-  // Copies entry `index` file data location and its null-terminated normalized
-  // path. `capacity` must hold the path plus its null byte.
+  // Copies entry `index` file data location, table index, and its null-
+  // terminated normalized path. `capacity` must hold the path plus its null
+  // byte.
   ErofsStatus EntryAt(uint32_t index, ErofsFile* file, char* path,
                       uint32_t capacity, uint32_t* path_length) const;
 

@@ -184,6 +184,7 @@ ErofsStatus ErofsImage::EntryAt(uint32_t index, ErofsFile* file, char* path,
     path[position] = entry_path[position];
   file->offset = wire::Read32(entry + kEntryDataOffsetOffset);
   file->size = wire::Read32(entry + kEntrySizeOffset);
+  file->index = index;
   *path_length = length;
   return ErofsStatus::kOk;
 }
@@ -208,6 +209,7 @@ ErofsStatus ErofsImage::Lookup(const char* path, ErofsFile* file) const {
     if (!same) continue;
     file->offset = wire::Read32(entry + kEntryDataOffsetOffset);
     file->size = wire::Read32(entry + kEntrySizeOffset);
+    file->index = index;
     return ErofsStatus::kOk;
   }
   return ErofsStatus::kNotFound;

@@ -250,22 +250,13 @@ bool Handle(const uint8_t* input, uint32_t input_length, uint8_t* output,
       path[cursor] = '\0';
       ooos::ErofsFile file{};
       if (g_image.Lookup(path, &file) == ooos::ErofsStatus::kOk) {
-        for (uint32_t entry = 0; entry < g_image.FileCount(); ++entry) {
-          char entry_path[ooos::kErofsMaximumPath + 1]{};
-          uint32_t entry_path_length = 0;
-          ooos::ErofsFile entry_file{};
-          if (EntryAt(entry, entry_path, &entry_path_length, &entry_file) &&
-              entry_file.offset == file.offset && entry_file.size == file.size) {
-            reply.status = ooos::module::FilesystemStatus::kOk;
-            reply.object = entry + 1;
-            reply.total_length = file.size;
-            reply.entry_type = ooos::module::FilesystemEntryType::kFile;
-            reply.name_length = request.name_length;
-            for (uint32_t index = 0; index < request.name_length; ++index)
-              reply.name[index] = request.name[index];
-            break;
-          }
-        }
+        reply.status = ooos::module::FilesystemStatus::kOk;
+        reply.object = file.index + 1;
+        reply.total_length = file.size;
+        reply.entry_type = ooos::module::FilesystemEntryType::kFile;
+        reply.name_length = request.name_length;
+        for (uint32_t index = 0; index < request.name_length; ++index)
+          reply.name[index] = request.name[index];
       } else {
         reply.status = ooos::module::FilesystemStatus::kNotFound;
       }
