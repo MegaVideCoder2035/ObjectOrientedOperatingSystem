@@ -571,3 +571,12 @@ full are still open boundaries.
   handle ownership, endpoint ownership, kernel-derived device identity, and
   VFS invalidation on owner exit. No additional correctness issue was found.
 - The checker and ABI builds were run; no tests were run.
+
+## QEMU check stack fault review (2026-12-26)
+
+- Finding 50 (fixed): `make check` faulted in a VFS object handler because the
+  ELF launcher mapped a one-page user stack while optimized request dispatch
+  used a larger frame. The launcher now maps eight stack pages. The fixed
+  seven-page virtio DMA window moved down to leave a guard page, and heap growth
+  ends below the complete reserved region.
+- `make check` passed after the change. No host unit tests were run.

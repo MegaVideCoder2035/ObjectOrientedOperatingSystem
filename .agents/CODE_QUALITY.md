@@ -294,6 +294,12 @@ binding state separate from filesystem binding state. Mount parameters carry
 an endpoint selector only; they must not carry authority or a claimed device
 identity.
 
+Keep ELF-launched user stacks large enough for optimized service dispatch and
+bounded protocol records. The launcher maps eight pages and preserves an
+unmapped guard before the fixed device-DMA window. Heap growth stops before
+both regions; device DMA virtual addresses must stay within their reserved
+window and out of the stack.
+
 Mount records retain the protocol version selected from a trusted binding.
 Reject unsupported versions before installing mount state, so a failed mount
 cannot leave a route that later code might interpret with another codec.

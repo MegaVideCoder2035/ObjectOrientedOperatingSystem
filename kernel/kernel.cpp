@@ -2749,7 +2749,8 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
   }
 
   constexpr uint64_t kUserHeapLimit =
-      kModuleMaximumAddress - 3 * kModulePageSize;
+      kModuleMaximumAddress -
+      ooos::kModuleTopReservedPages * kModulePageSize;
   const uint64_t heap_start =
       (loaded.maximum_address + kModulePageSize - 1) &
       ~(kModulePageSize - 1);
@@ -2764,7 +2765,10 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
   constexpr uint64_t kModuleStartupAddress =
       kModuleMaximumAddress - kModulePageSize;
   constexpr uint64_t kModuleStackAddress =
-      kModuleMaximumAddress - 3 * kModulePageSize;
+      kModuleMaximumAddress -
+      (ooos::kModuleUserStackPages + ooos::kModuleStackStartupGapPages +
+       ooos::kModuleStartupPages) *
+          kModulePageSize;
   const uint64_t startup_page = AllocatePage();
   if (startup_page == 0 ||
       MapPageInAddressSpace(info.address_space_root, kModuleStartupAddress,
@@ -2775,17 +2779,37 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
     (void)g_processes.Destroy(process);
     return false;
   }
-  const uint64_t user_stack = AllocatePage();
-  if (user_stack == 0 ||
-      MapPageInAddressSpace(info.address_space_root, kModuleStackAddress,
-                            user_stack, kPageWritable | kPageUser) !=
-          MemoryStatus::kOk) {
-    if (user_stack != 0) (void)FreePage(user_stack);
+  uint64_t user_stack_pages[ooos::kModuleUserStackPages]{};
+  uint32_t mapped_stack_pages = 0;
+  for (; mapped_stack_pages < ooos::kModuleUserStackPages;
+       ++mapped_stack_pages) {
+    uint64_t& physical_page = user_stack_pages[mapped_stack_pages];
+    physical_page = AllocatePage();
+    const uint64_t virtual_address =
+        kModuleStackAddress + mapped_stack_pages * kModulePageSize;
+    if (physical_page == 0 ||
+        MapPageInAddressSpace(info.address_space_root, virtual_address,
+                              physical_page,
+                              kPageWritable | kPageUser) != MemoryStatus::kOk) {
+      if (physical_page != 0) (void)FreePage(physical_page);
+      for (uint32_t index = 0; index < mapped_stack_pages; ++index) {
+        const uint64_t prior_address =
+            kModuleStackAddress + index * kModulePageSize;
+        (void)UnmapPageInAddressSpace(info.address_space_root, prior_address);
+        (void)FreePage(user_stack_pages[index]);
+      }
+      (void)g_scheduler.Exit(process);
+      (void)g_processes.Destroy(process);
+      return false;
+    }
+  }
+  if (mapped_stack_pages != ooos::kModuleUserStackPages) {
     (void)g_scheduler.Exit(process);
     (void)g_processes.Destroy(process);
     return false;
   }
-  const uint64_t stack_top = kModuleStackAddress + kModulePageSize;
+  const uint64_t stack_top =
+      kModuleStackAddress + ooos::kModuleUserStackPages * kModulePageSize;
   if (boot_image_endpoint != 0) {
     Handle capability_handle = kInvalidHandle;
     if (g_messages.OpenSendHandle(process, Privilege::kKernel,

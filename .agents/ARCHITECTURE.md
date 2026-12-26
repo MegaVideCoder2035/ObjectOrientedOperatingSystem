@@ -148,8 +148,11 @@ fails, the ledger adds another large slab. The bitsets themselves are reserved
 from the start of the arena. Currently the kernel adapter
 (`kernel/kernel_allocator.cpp`) uses a fixed 8 MiB BSS arena; a later increment
 can reserve the arena from Multiboot-managed physical memory. ELF-launched user
-processes have a separate contiguous heap range below their reserved stack.
-Syscall 18 maps page-rounded growth only into the caller's address space.
+processes have a separate contiguous heap range below their reserved device
+DMA and user-stack region. The launcher maps an eight-page user stack, with a
+guard page between the stack and the fixed seven-page device-DMA window.
+Syscall 18 maps page-rounded growth only into the caller's address space and
+stops before that reserved region.
 `userspace/libc/stdlib.cpp` uses `core::Allocator` to manage MiB-sized arenas
 inside that range and implements `malloc`, `calloc`, `realloc`, `free`, and the
 in-place `qsort`/`bsearch` routines. `make -C userspace` packages the shared

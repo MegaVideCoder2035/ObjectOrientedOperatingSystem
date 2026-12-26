@@ -16,6 +16,14 @@ constexpr uint32_t kModuleAbiVersion = 1;
 constexpr uint64_t kModuleMinimumAddress = 0x0000008000000000ULL;
 constexpr uint64_t kModuleMaximumAddress = 0x0000008040000000ULL;
 constexpr uint64_t kModulePageSize = 4096;
+constexpr uint32_t kModuleUserStackPages = 8;
+constexpr uint32_t kModuleDeviceDmaPages = 7;
+constexpr uint32_t kModuleTopStackGuardPages = 1;
+constexpr uint32_t kModuleStackStartupGapPages = 1;
+constexpr uint32_t kModuleStartupPages = 1;
+constexpr uint32_t kModuleTopReservedPages =
+    kModuleDeviceDmaPages + kModuleTopStackGuardPages +
+    kModuleUserStackPages + kModuleStackStartupGapPages + kModuleStartupPages;
 constexpr uint32_t kModuleMaximumLoadSegments = 16;
 constexpr uint32_t kModuleMaximumImageBytes = 4U * 1024U * 1024U;
 constexpr uint64_t kModuleMaximumMemoryBytes = 16ULL * 1024 * 1024;

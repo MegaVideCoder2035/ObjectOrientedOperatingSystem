@@ -92,7 +92,9 @@ while bus mastering remains enabled.
 `HeapExpand` adds page-rounded, writable user pages at the end of the caller's
 heap range and writes the first virtual address to `rsi`. The range is set by
 the kernel at ELF process launch after the highest loaded segment and ends
-before the reserved user stack. A single request is limited to 64 MiB. It is
+before the reserved device-DMA window and user stack. ELF-launched modules get
+an eight-page user stack; the seven-page device-DMA window is separated from
+the stack by one unmapped guard page. A single request is limited to 64 MiB. It is
 available only to launched user processes with an initialized heap; kernel
 processes and hand-built smoke processes without a heap receive an error. The
 kernel maps pages only into the caller's address space and advances the heap
