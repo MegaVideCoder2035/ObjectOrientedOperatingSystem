@@ -28,7 +28,7 @@ bugs before adding dependent features.
 | Processes | Ring-3 discovery, VFS namespace, and ABI smoke modules launch from embedded EROFS in separate address spaces; exited processes are destroyed; ring-0 creation is kernel-only; legacy folder/file services remain transitional kernel processes | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `module/services/`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Complete service lifecycle/supervision; process/thread creation by processes and user identity authorization |
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
 | Messages | Handle-based endpoints with per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-17; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, and scoped device DMA/PCI/MMIO operations; host tests and QEMU smoke checks | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Real service processes over native messages |
-| Serialization | Bounded scalar values, lists, and string-keyed maps with explicit wire encoding; shared little-endian helpers; host unit tests under `tests/unit/serialization/` and `tests/unit/protocol/` | `core/serialization.cpp`, `core/include/ooos/wire.h`, `tests/unit/` | Versioned protocol values |
+| Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS process owns the global folder tree and mount table; v4 implements directory lookup, paged listing, and staged create-directory routing, while file open tokens and lazy native entries remain open | `module/services/vfs.cpp`, `module/services/vfs_object_dispatcher.cpp`, `module/protocols/vfs_object_protocol.cpp`, `module/protocols/vfs_object_operations.cpp`, `module/services/erofs.cpp`, `module/services/vfs_namespace.cpp`, `module/services/mount_table.cpp`, `docs/protocols/oofs.md`, `docs/protocols/vfs.md` | Add file open-token lifecycle and v4 Describe/Get/ReadRange, then dynamic lazy native namespace |
 | Storage | EROFS parser is in core and mounted/read through ring-3 VFS; ring-3 RAM block service exercises protocol v1; ring-3 `virtio-blk` service owns QEMU `00:03.0`, configures an approved split queue, gates bus mastering, publishes geometry, and completes bounded one-at-a-time read/write/flush requests through descriptor chains; valid failed completions advance the cursor and malformed/timed-out queues are quarantined | `core/erofs_image.cpp`, `module/services/erofs.cpp`, `module/services/ram_block.cpp`, `module/services/virtio_blk.cpp`, `module/examples/abi_smoke.cpp`, `kernel/pci.cpp`, `kernel/iommu.cpp`, `kernel/virtio_queue.cpp`, `kernel/kernel.cpp`, `docs/protocols/device_capability.md`, `docs/protocols/block_device.md` | Add VFS block-backed integration and hardware error injection |
 | Drivers/windowing | First ring-3 hardware service is launched and discovered; QEMU smoke exercises virtio-blk geometry, one-sector write/readback, and flush or explicit unsupported status; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/virtio_blk.cpp`, `module/examples/abi_smoke.cpp`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add hardware error injection; display/input are later Milestone 8 work |
@@ -297,14 +297,15 @@ model promised by the architecture.
 
 ### Implementation path
 
-1. [done] Extend `kernel/include/ooos/serialization.h` and
-   `kernel/serialization.cpp` with bounded lists and string-keyed maps.
-   `Value` has list children and map entries; decoded containers use `ValueArena` storage.
-2. [done] Use explicit little-endian wire encoding and reject recursion depth,
-   element-count, key-length, and total-size violations.
-   Limits are `kMaximumListElements`, `kMaximumMapEntries`, `kMaximumKeyLength`,
-   `kMaximumValueDepth`, `kMaximumValueNodes`, and `kMaximumSerializedValueSize`.
-   Invalid caller values return `kInvalidValue`; truncated or out-of-limit input returns `kMalformed`.
+1. [done] Move the value model to allocator-backed storage in
+   `core/include/ooos/serialization.h` and `core/serialization.cpp`. Values,
+   keys, nested list/map nodes, and encoded buffers use runtime-supplied
+   allocate/release callbacks. Byte and key fields have no fixed small arrays.
+2. [done] Preserve the type/u32-payload-length TLV and little-endian scalar
+   values. Map keys now use u32 lengths. Payloads are limited by u32 wire
+   lengths and allocator capacity; callers can set a lower node limit, and
+   recursion is capped at 128 levels (64 by default). Decode allocates an
+   owned document and copies string, byte, and key data into it.
 3. [done] Add protocol version and request ID fields to service protocols.
    Folder and file requests and replies carry a version byte (version 1) and a
    u32 request ID. Encoders reject unsupported versions; decoders reject them as
@@ -313,9 +314,9 @@ model promised by the architecture.
    repeating ad hoc headers in folder/file codecs.
    `wire::Read16/32/64` and `wire::Write16/32/64` are shared by the folder, file,
    and serialization codecs.
-5. [done] Add malformed-input and boundary tests under `tests/unit/serialization/` and
-   `tests/unit/protocol/`. Serialization, folder protocol, and file protocol
-   host tests cover round trips, limits, unknown versions, and malformed input.
+5. [done] Add allocator failure, large value/key, malformed-input, and limit
+   tests under `tests/unit/serialization/`; kernel smoke uses the kernel
+   allocator and round-trips data larger than the previous fixed value limit.
 
 ### Completion condition
 

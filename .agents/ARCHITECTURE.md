@@ -123,6 +123,12 @@ to ring 3 move under the existing `module/` tree. The VFS process will own
 namespace and mount state there, while core may hold only general, reusable
 logic.
 
+The generic value codec uses allocator callbacks supplied by each runtime.
+Encoded buffers and decoded value documents have explicit release operations;
+core does not assume a kernel heap or userspace runtime. The wire format uses
+u32 payload and map-key lengths, while callers can choose a lower node budget
+and decoding has a hard nesting limit.
+
 It contains the freestanding runtime helpers (`memcpy`, `memmove`, `memset`,
 `memcmp`, `memchr`, and the common `str*` functions) and the abstract memory
 allocator. The kernel and future userspace cstdlib compile the same sources and

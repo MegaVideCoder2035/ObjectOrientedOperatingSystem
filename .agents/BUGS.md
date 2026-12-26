@@ -469,3 +469,14 @@ full are still open boundaries.
   staging buffer after adding v4 handlers. Increased the bounded image buffer
   to 256 KiB; EROFS image validation, module loading, and the QEMU boot check
   pass with the current 140 KiB VFS image.
+
+## Allocator-backed value codec review (2026-12-26)
+
+- Finding 38 (fixed): decoding into an already-owned `ValueDocument` or
+  encoding into an already-owned `SerializedValue` would overwrite its pointer
+  and leak the prior allocation. The APIs now reject a live output; callers
+  release it with the allocator that created it before reuse.
+- Finding 39 (fixed): making container counts allocator-backed removed the old
+  fixed nesting limit, which could let hostile input recurse until stack
+  exhaustion. Decode and encode now enforce a 128-level hard cap, with a
+  lower default of 64. Large byte strings and keys remain allocator-bound.

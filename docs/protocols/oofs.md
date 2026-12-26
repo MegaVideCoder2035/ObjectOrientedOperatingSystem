@@ -202,12 +202,14 @@ Document 42   revision 7   parent 9   name "atlas"
   oo.size       8388608                     derived
 ```
 
-Use bounded length-prefixed values. The existing dictionary model includes
-integers, byte strings, lists, and string-keyed maps. Boolean, null, text, and
-local-reference tags from the earlier draft need explicit encodings before
-use. References grant no authority and do not create extra parents. Reject
-duplicate keys, bad bounds, excessive nesting, and unknown mandatory tags.
-Reserve `oo.` for managed fields. Never execute methods stored on media.
+Use the allocator-backed generic value encoding in
+`docs/protocols/value_serialization.md`. It includes null, boolean, integer,
+string, byte-string, list, and string-keyed map values. Byte and key lengths
+use u32 fields; payloads can grow to the format and allocator limits. Local
+references are not part of this encoding. References grant no authority and
+do not create extra parents. OOFS rejects duplicate field keys, invalid bounds,
+excessive nesting, and unknown mandatory tags. Reserve `oo.` for managed
+fields. Never execute methods stored on media.
 
 Use a B+ tree keyed by local object ID, a directory index keyed by parent and
 component, and separate field and extent indexes for large records. Inline

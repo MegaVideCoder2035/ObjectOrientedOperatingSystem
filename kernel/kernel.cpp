@@ -1433,141 +1433,66 @@ bool RunMessageSmokeTest() {
   return true;
 }
 
+void* AllocateSerializationMemory(void*, uint64_t size, uint64_t alignment) {
+  void* memory = KernelAllocate(size);
+  if (memory == nullptr) return nullptr;
+  if (reinterpret_cast<uintptr_t>(memory) % alignment == 0) return memory;
+  (void)KernelFree(memory, size);
+  return nullptr;
+}
+
+void ReleaseSerializationMemory(void*, void* memory, uint64_t size,
+                                uint64_t) {
+  (void)KernelFree(memory, size);
+}
+
 bool RunSerializationSmokeTest() {
-  uint8_t encoded[kMaximumSerializedValueSize]{};
-  uint32_t encoded_length = 0;
-  Value original{};
-  original.type = ValueType::kInteger;
-  original.integer = -123456789;
-  if (SerializeValue(original, encoded, sizeof(encoded), &encoded_length) !=
-          SerializationStatus::kOk ||
-      encoded_length != 13) {
-    return false;
-  }
-  ValueArena arena;
-  Value decoded{};
-  if (DeserializeValue(encoded, encoded_length, &arena, &decoded) !=
-          SerializationStatus::kOk ||
-      decoded.type != ValueType::kInteger || decoded.integer != original.integer) {
-    return false;
-  }
+  constexpr uint32_t kLargeBytes = 8192;
+  const ValueAllocator allocator{nullptr, AllocateSerializationMemory,
+                                 ReleaseSerializationMemory};
+  auto* source = static_cast<uint8_t*>(KernelAllocate(kLargeBytes));
+  if (source == nullptr) return false;
+  for (uint32_t index = 0; index < kLargeBytes; ++index)
+    source[index] = static_cast<uint8_t>(index * 19);
 
-  original = Value{};
-  original.type = ValueType::kString;
-  original.length = 5;
-  const uint8_t text[] = {'h', 'e', 'l', 'l', 'o'};
-  for (uint32_t index = 0; index < original.length; ++index)
-    original.bytes[index] = text[index];
-  if (SerializeValue(original, encoded, sizeof(encoded), &encoded_length) !=
-          SerializationStatus::kOk ||
-      DeserializeValue(encoded, encoded_length, &arena, &decoded) !=
-          SerializationStatus::kOk ||
-      decoded.type != ValueType::kString || decoded.length != 5 ||
-      decoded.bytes[4] != 'o') {
-    return false;
-  }
-
-  if (DeserializeValue(encoded, encoded_length - 1, &arena, &decoded) !=
-          SerializationStatus::kMalformed ||
-      SerializeValue(original, encoded, 4, &encoded_length) !=
-          SerializationStatus::kBufferTooSmall) {
-    return false;
-  }
-
-  // Bounded list round trip.
-  Value list_values[2];
-  list_values[0].type = ValueType::kInteger;
-  list_values[0].integer = 7;
-  list_values[1].type = ValueType::kString;
-  list_values[1].length = 2;
-  list_values[1].bytes[0] = 'h';
-  list_values[1].bytes[1] = 'i';
+  Value children[2]{};
+  children[0].type = ValueType::kInteger;
+  children[0].integer = -123456789;
+  children[1].type = ValueType::kBytes;
+  children[1].length = kLargeBytes;
+  children[1].bytes = source;
   Value list{};
   list.type = ValueType::kList;
-  list.elements = list_values;
+  list.elements = children;
   list.element_count = 2;
-  if (SerializeValue(list, encoded, sizeof(encoded), &encoded_length) !=
-          SerializationStatus::kOk ||
-      encoded_length != 25 ||
-      DeserializeValue(encoded, encoded_length, &arena, &decoded) !=
-          SerializationStatus::kOk ||
-      decoded.type != ValueType::kList || decoded.element_count != 2 ||
-      decoded.elements[0].integer != 7 ||
-      decoded.elements[1].type != ValueType::kString ||
-      decoded.elements[1].bytes[1] != 'i' ||
-      DeserializeValue(encoded, encoded_length - 1, &arena, &decoded) !=
-          SerializationStatus::kMalformed) {
-    return false;
-  }
 
-  // String-keyed map round trip and key-length rejection.
-  Value map_value{};
-  map_value.type = ValueType::kInteger;
-  map_value.integer = 42;
-  ValueMapEntry entry{};
-  entry.key_length = 3;
-  entry.key[0] = 'k';
-  entry.key[1] = 'e';
-  entry.key[2] = 'y';
-  entry.value = &map_value;
-  Value map{};
-  map.type = ValueType::kMap;
-  map.entries = &entry;
-  map.entry_count = 1;
-  if (SerializeValue(map, encoded, sizeof(encoded), &encoded_length) !=
-          SerializationStatus::kOk ||
-      DeserializeValue(encoded, encoded_length, &arena, &decoded) !=
-          SerializationStatus::kOk ||
-      decoded.type != ValueType::kMap || decoded.entry_count != 1 ||
-      decoded.entries[0].key_length != 3 || decoded.entries[0].key[0] != 'k' ||
-      decoded.entries[0].value->integer != 42) {
+  SerializedValue encoded{};
+  if (SerializeValue(list, allocator, &encoded) != SerializationStatus::kOk ||
+      encoded.length <= kLargeBytes) {
+    (void)KernelFree(source, kLargeBytes);
+    ReleaseSerializedValue(allocator, &encoded);
     return false;
   }
-  uint8_t malformed_map[kMaximumSerializedValueSize]{};
-  for (uint32_t index = 0; index < encoded_length; ++index)
-    malformed_map[index] = encoded[index];
-  malformed_map[5] = kMaximumKeyLength + 1;
-  if (DeserializeValue(malformed_map, encoded_length, &arena, &decoded) !=
-          SerializationStatus::kMalformed) {
-    return false;
-  }
-  entry.key_length = kMaximumKeyLength + 1;
-  if (SerializeValue(map, encoded, sizeof(encoded), &encoded_length) !=
-          SerializationStatus::kInvalidValue) {
-    return false;
-  }
-
-  // Limit checks: element count, nesting depth, and total size.
-  Value many[9];
-  list.elements = many;
-  list.element_count = kMaximumListElements + 1;
-  if (SerializeValue(list, encoded, sizeof(encoded), &encoded_length) !=
-          SerializationStatus::kInvalidValue) {
-    return false;
-  }
-  Value deep[kMaximumValueDepth + 1];
-  for (uint32_t index = 0; index < kMaximumValueDepth + 1; ++index) {
-    deep[index].type = ValueType::kList;
-    deep[index].element_count = index + 1 < kMaximumValueDepth + 1 ? 1 : 0;
-    deep[index].elements =
-        index + 1 < kMaximumValueDepth + 1 ? &deep[index + 1] : nullptr;
-  }
-  if (SerializeValue(deep[0], encoded, sizeof(encoded), &encoded_length) !=
-          SerializationStatus::kInvalidValue) {
-    return false;
-  }
-  Value integers[5];
-  for (uint32_t index = 0; index < 5; ++index) {
-    integers[index].type = ValueType::kInteger;
-    integers[index].integer = 0;
-  }
-  list.elements = integers;
-  list.element_count = 5;
-  if (SerializeValue(list, encoded, sizeof(encoded), &encoded_length) !=
-          SerializationStatus::kBufferTooSmall) {
-    return false;
-  }
-  return true;
+  ValueDocument decoded{};
+  const bool valid =
+      DeserializeValue(encoded.data, encoded.length, allocator, &decoded) ==
+          SerializationStatus::kOk &&
+      decoded.root.type == ValueType::kList &&
+      decoded.root.element_count == 2 &&
+      decoded.root.elements[0].integer == children[0].integer &&
+      decoded.root.elements[1].type == ValueType::kBytes &&
+      decoded.root.elements[1].length == kLargeBytes &&
+      decoded.root.elements[1].bytes[kLargeBytes - 1] ==
+          source[kLargeBytes - 1];
+  ValueDocument malformed_output{};
+  const bool malformed =
+      DeserializeValue(encoded.data, encoded.length - 1, allocator,
+                       &malformed_output) == SerializationStatus::kMalformed;
+  ReleaseSerializedValue(allocator, &encoded);
+  (void)KernelFree(source, kLargeBytes);
+  const bool owned = valid && decoded.root.elements[1].bytes[0] == 0;
+  ReleaseValueDocument(allocator, &decoded);
+  return malformed && owned;
 }
 
 bool RunServiceSmokeTest() {

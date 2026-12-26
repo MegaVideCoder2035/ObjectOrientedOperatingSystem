@@ -22,6 +22,12 @@ This file tracks concrete readability and maintenance work. It complements
   and target failures distinctly.
 - Loader and protocol inputs remain explicitly bounded. Kernel code stays
   freestanding and does not rely on exceptions, RTTI, or hidden allocation.
+- The generic value codec allocates serialized buffers and decoded documents
+  through explicit runtime callbacks. Callers release both with the same
+  allocator; a `ValueDocument` must not be copied as an ownership object.
+  String, byte, and map-key pointers remain valid until release. The wire
+  format uses u32 payload and key lengths; recursive decode has a hard depth
+  cap and a caller-selectable node budget.
 - ELF writable-executable segments are rejected, but page tables do not yet
   enforce NX. EFER.NXE and per-page execute permissions are a long-term goal;
   this limitation is documented in `docs/protocols/module_abi.md`.
@@ -219,3 +225,7 @@ This file tracks concrete readability and maintenance work. It complements
   cover `kReadOnly` and `kTableFull`; the QEMU smoke exercises a mounted
   read-only create and list payload decoding. Keep file IDs private until the
   VFS open-token lifecycle is implemented.
+- 2026-12-26: replaced the generic serializer's fixed byte, key, and container
+  arrays with allocator-owned encoded buffers and decoded documents. Host
+  tests cover 256 KiB values, 70 KiB keys, 256-entry lists/maps, allocator
+  failure, and ownership after the input buffer is released.

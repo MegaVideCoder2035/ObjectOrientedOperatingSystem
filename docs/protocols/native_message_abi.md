@@ -188,7 +188,9 @@ C++ structure layout, padding, or native endianness.
   payload bytes.
 - Higher-level requests use the bounded serialization format from
   `core/include/ooos/serialization.h` and
-  `core/serialization.cpp` for the JSON-like value model.
+  `core/serialization.cpp` for the allocator-backed JSON-like value model.
+  See `value_serialization.md` for its wire encoding, runtime allocator
+  callbacks, and document ownership rules.
 - Sender identity is not in the wire layout. The endpoint separates senders
   into distinct channels. `ReceiveWithSender` returns the sender process ID as
   kernel metadata without changing the message bytes.

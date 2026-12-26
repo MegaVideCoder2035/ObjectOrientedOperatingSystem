@@ -68,6 +68,8 @@ the window manager translates it into queries to the VGA driver process.
 
 8. From the point of view of its fields an object is JSON-like dictionary (binary encoded).
    That is, either an integer, or string, or a list of objects, or a hash-map (with string) keys of objects.
+   Generic value and container storage is allocated by the owning runtime; core
+   codecs do not impose tiny fixed arrays on object fields.
 
 9. Public fields of an object are visible to every process.
    Private fields are visible to the object itself, if it is a process, and to kernel access level object processes.

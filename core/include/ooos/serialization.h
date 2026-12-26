@@ -5,13 +5,24 @@
 
 namespace ooos {
 
-constexpr uint32_t kMaximumValueBytes = 56;
-constexpr uint32_t kMaximumSerializedValueSize = 64;
-constexpr uint32_t kMaximumListElements = 8;
-constexpr uint32_t kMaximumMapEntries = 8;
-constexpr uint32_t kMaximumKeyLength = 16;
-constexpr uint32_t kMaximumValueDepth = 4;
-constexpr uint32_t kMaximumValueNodes = 32;
+constexpr uint32_t kValueHeaderBytes = 5;
+constexpr uint32_t kDefaultMaximumValueDepth = 64;
+constexpr uint32_t kHardMaximumValueDepth = 128;
+
+struct ValueAllocator {
+  void* context;
+  void* (*allocate)(void* context, uint64_t size, uint64_t alignment);
+  void (*release)(void* context, void* memory, uint64_t size,
+                  uint64_t alignment);
+};
+
+struct SerializationLimits {
+  uint32_t maximum_depth;
+  uint32_t maximum_nodes;
+};
+
+constexpr SerializationLimits kDefaultSerializationLimits = {
+    kDefaultMaximumValueDepth, UINT32_MAX};
 
 enum class ValueType : uint8_t {
   kNull,
@@ -27,47 +38,63 @@ struct Value;
 
 struct ValueMapEntry {
   uint32_t key_length;
-  uint8_t key[kMaximumKeyLength];
+  const uint8_t* key;
   const Value* value;
 };
 
+// Byte and key pointers are borrowed by Value. A decoded ValueDocument owns
+// those bytes and all nested nodes until it is released.
 struct Value {
   ValueType type;
   bool boolean;
   int64_t integer;
   uint32_t length;
-  uint8_t bytes[kMaximumValueBytes];
-  // List children. The array must hold element_count values.
+  const uint8_t* bytes;
   const Value* elements;
   uint32_t element_count;
-  // Map entries. Each entry key is inline; its value points to a Value.
   const ValueMapEntry* entries;
   uint32_t entry_count;
 };
 
-// Backing storage for decoded list and map values. Pointers inside a decoded
-// Value refer to this arena and stay valid until the arena is reused.
-struct ValueArena {
-  Value values[kMaximumValueNodes];
-  ValueMapEntry entries[kMaximumValueNodes];
-  uint32_t value_count;
-  uint32_t entry_count;
+struct SerializedValue {
+  uint8_t* data;
+  uint64_t length;
+  uint64_t allocation_size;
+};
+
+struct ValueDocument {
+  Value root;
+  void* allocation;
+  uint64_t allocation_size;
 };
 
 enum class SerializationStatus {
   kOk,
   kInvalidValue,
-  kBufferTooSmall,
   kMalformed,
+  kLimitExceeded,
+  kOutOfMemory,
 };
 
-// Wire format: one type byte, one little-endian u32 payload length, then the
-// payload. List payloads hold encoded child values. Map payloads hold entries
-// of a little-endian u16 key length, key bytes, and one encoded value.
-SerializationStatus SerializeValue(const Value& value, uint8_t* output,
-                                    uint32_t capacity, uint32_t* length);
-SerializationStatus DeserializeValue(const uint8_t* input, uint32_t length,
-                                      ValueArena* arena, Value* value);
+// Wire format: type u8, payload length u32, payload. All integers are
+// little-endian. Lists concatenate encoded child values. Maps contain entries
+// of key length u32, key bytes, and one encoded child value. Value payload and
+// container sizes are bounded by the format's u32 lengths, allocator capacity,
+// and caller-selected decode limits rather than fixed arrays in this API.
+// Nesting depth is at most kHardMaximumValueDepth to bound recursion.
+SerializationStatus SerializeValue(
+    const Value& value, const ValueAllocator& allocator,
+    SerializedValue* output,
+    const SerializationLimits& limits = kDefaultSerializationLimits);
+SerializationStatus DeserializeValue(
+    const uint8_t* input, uint64_t length, const ValueAllocator& allocator,
+    ValueDocument* output,
+    const SerializationLimits& limits = kDefaultSerializationLimits);
+
+void ReleaseSerializedValue(const ValueAllocator& allocator,
+                           SerializedValue* value);
+void ReleaseValueDocument(const ValueAllocator& allocator,
+                          ValueDocument* document);
 
 }  // namespace ooos
 
