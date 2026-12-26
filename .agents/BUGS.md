@@ -506,3 +506,14 @@ full are still open boundaries.
   ordering for unrelated pointers, even though the operation is valid for
   disjoint objects. It now compares their integer address representations.
   Userspace and kernel compile checks passed; no tests were run.
+
+## VFS opaque file identity review (2026-12-26)
+
+- Reviewed VFS identity keying and capacity, driver reply type checks, EROFS
+  lookup behavior, mount-instance separation, and the relationship between
+  file IDs returned by lookup and IDs consumed by read.
+- Finding 43: the EROFS service reconstructs its local file ID by searching
+  for the first entry with the same data offset and size. Distinct empty files
+  can share both values, so lookup can return the wrong object and VFS can
+  assign them one opaque identity. Preserve the exact entry index from the
+  EROFS path lookup instead. Fix is pending; this review did not run tests.
