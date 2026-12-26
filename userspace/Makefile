@@ -21,7 +21,8 @@ $(BUILD):
 $(BUILD)/stdlib.o: $(ROOT)/userspace/libc/stdlib.cpp \
 	$(ROOT)/userspace/include/stdlib.h \
 	$(ROOT)/core/include/core/allocator.h \
-	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
+	$(ROOT)/module/include/ooos/native_syscall.h \
+	$(ROOT)/userspace/include/ooos/user_syscall.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/runtime.o: $(ROOT)/core/runtime.cpp \

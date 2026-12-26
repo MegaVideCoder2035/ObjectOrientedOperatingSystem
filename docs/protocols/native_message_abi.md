@@ -101,6 +101,11 @@ because they require kernel mediation and are scoped by a device capability.
 `HeapExpand` is also a syscall because it changes the caller's page mappings;
 allocation policy remains in the userspace runtime.
 
+Userspace C++ callers can use `ooos::userspace::NativeCall` from
+`userspace/include/ooos/user_syscall.h`. It places up to six arguments in the
+native ABI registers and returns the syscall status from `RAX`. Service
+protocol codecs remain separate from this register-level helper.
+
 ## Handles
 
 A handle is a process-scoped unsigned 32-bit integer, like a Unix file

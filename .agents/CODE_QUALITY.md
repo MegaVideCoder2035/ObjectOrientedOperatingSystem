@@ -31,6 +31,9 @@ This file tracks concrete readability and maintenance work. It complements
 - Userspace now compiles the shared `core/runtime.cpp` and exposes its memory
   and string functions through `userspace/include/string.h`. Keep one
   implementation so kernel and userspace behavior do not drift.
+- Native syscall register setup is centralized in
+  `userspace/include/ooos/user_syscall.h`; syscall adapters should not clone
+  the inline assembly or silently swap the R10/R8 argument positions.
 - The userspace `qsort` uses in-place heapsort and performs no allocation.
   Keep element-offset multiplication checked before comparator calls and avoid
   recursion so large arrays do not consume the small process stack.

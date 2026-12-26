@@ -5,7 +5,7 @@ void* operator new(size_t, void* address) noexcept { return address; }
 void operator delete(void*, void*) noexcept {}
 
 #include "core/allocator.h"
-#include "ooos/native_syscall.h"
+#include "ooos/user_syscall.h"
 
 namespace {
 
@@ -32,15 +32,9 @@ Pool* g_first_pool = nullptr;
 Pool* g_last_pool = nullptr;
 
 uint64_t CallHeapExpand(uint64_t size, uint64_t* base) {
-  uint64_t number =
-      static_cast<uint64_t>(ooos::module::NativeSyscall::kHeapExpand);
-  register uint64_t rdi __asm__("rdi") = size;
-  register uint64_t rsi __asm__("rsi") = reinterpret_cast<uint64_t>(base);
-  __asm__ volatile("int $0x80"
-                   : "+a"(number)
-                   : "r"(rdi), "r"(rsi)
-                   : "memory");
-  return number;
+  return ooos::userspace::NativeCall(
+      ooos::module::NativeSyscall::kHeapExpand, size,
+      reinterpret_cast<uint64_t>(base));
 }
 
 uint64_t RoundUp(uint64_t value, uint64_t alignment) {
