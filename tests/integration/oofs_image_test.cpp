@@ -3,13 +3,15 @@
 #include <iostream>
 #include <limits>
 #include <string>
-#include <vector>
 
 #include "ooos/oofs_volume.h"
 
 namespace {
 
 constexpr uint32_t kBlockBytes = ooos::module::kOofsV1FilesystemBlockBytes;
+constexpr uint32_t kFileCount = 26;
+constexpr uint32_t kFileBytes =
+    static_cast<uint32_t>(ooos::module::kOofsV1MaximumMutableFileBytes);
 
 struct FileDevice {
   std::fstream image;
@@ -80,6 +82,21 @@ bool Check(bool condition, const char* message) {
   return false;
 }
 
+void MakeName(uint32_t index, uint8_t* name) {
+  name[0] = 'f';
+  name[1] = 'i';
+  name[2] = 'l';
+  name[3] = 'e';
+  name[4] = static_cast<uint8_t>('0' + (index / 100) % 10);
+  name[5] = static_cast<uint8_t>('0' + (index / 10) % 10);
+  name[6] = static_cast<uint8_t>('0' + index % 10);
+}
+
+uint8_t PayloadByte(uint32_t file_index, uint32_t byte_index) {
+  return static_cast<uint8_t>((file_index * 13u + byte_index * 37u + 11u) &
+                              0xFFu);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -93,7 +110,6 @@ int main(int argc, char** argv) {
     return 1;
 
   ooos::module::OofsMutationWorkspace workspace{};
-  const uint8_t name[] = {'p', 'e', 'r', 's', 'i', 's', 't'};
   ooos::module::OofsVolume volume;
   volume.SetMutationWorkspace(&workspace);
   if (!Check(volume.Mount(ReadBlocks, WriteBlocks, Flush, &device, 0, 128,
@@ -104,25 +120,40 @@ int main(int argc, char** argv) {
   }
 
   if (std::string(argv[1]) == "write") {
-    uint64_t object_id = 0;
+    uint8_t payload[kFileBytes]{};
+    uint64_t first_file_id = 0;
+    for (uint32_t file_index = 0; file_index < kFileCount; ++file_index) {
+      uint8_t name[7]{};
+      MakeName(file_index, name);
+      uint64_t object_id = 0;
+      uint64_t revision = 0;
+      if (!Check(volume.CreateFile(1, name, sizeof(name), &object_id,
+                                   &revision) ==
+                     ooos::module::OofsVolumeStatus::kOk,
+                 "file creation failed")) {
+        return 1;
+      }
+      if (file_index == 0) first_file_id = object_id;
+      for (uint32_t byte = 0; byte < kFileBytes; ++byte)
+        payload[byte] = PayloadByte(file_index, byte);
+      uint64_t new_revision = 0;
+      uint64_t size = 0;
+      if (!Check(volume.WriteRange(object_id, 0, payload, kFileBytes, revision,
+                                   &new_revision, &size) ==
+                     ooos::module::OofsVolumeStatus::kOk,
+                 "file write failed") ||
+          !Check(size == kFileBytes, "write returned wrong size")) {
+        return 1;
+      }
+    }
     uint64_t revision = 0;
     uint64_t size = 0;
-    if (!Check(volume.CreateFile(1, name, sizeof(name), &object_id,
-                                 &revision) ==
-                   ooos::module::OofsVolumeStatus::kOk,
-               "create file failed")) {
-      return 1;
-    }
-    std::vector<uint8_t> expected(6000);
-    for (uint32_t index = 0; index < expected.size(); ++index)
-      expected[index] = static_cast<uint8_t>((index * 37u + 11u) & 0xFFu);
-    uint64_t new_revision = 0;
-    if (!Check(volume.WriteRange(object_id, 0, expected.data(),
-                                 static_cast<uint32_t>(expected.size()),
-                                 revision, &new_revision, &size) ==
-                   ooos::module::OofsVolumeStatus::kOk,
-               "multi-block write failed") ||
-        !Check(size == expected.size(), "write returned wrong size")) {
+    for (uint32_t index = 0; index < kFileBytes; ++index)
+      payload[index] = static_cast<uint8_t>(~PayloadByte(0, index));
+    const auto full_status = volume.WriteRange(
+        first_file_id, 0, payload, kFileBytes, 2, &revision, &size);
+    if (!Check(full_status == ooos::module::OofsVolumeStatus::kNoSpace,
+               "full-volume rewrite did not fail with no-space")) {
       return 1;
     }
     std::cout << "PASS oofs.formatted_image_write\n";
@@ -130,28 +161,32 @@ int main(int argc, char** argv) {
   }
 
   if (std::string(argv[1]) == "verify") {
-    ooos::module::OofsReadOnlyEntry entry{};
-    if (!Check(volume.Lookup(1, name, sizeof(name), &entry) ==
-                   ooos::module::OofsVolumeStatus::kOk,
-               "file lookup after process restart failed") ||
-        !Check(entry.kind == 2 && entry.logical_size == 6000,
-               "reopened file metadata differs")) {
-      return 1;
-    }
-    uint8_t actual[6000]{};
-    uint32_t bytes_read = 0;
-    if (!Check(volume.ReadRange(entry.object_id, 0, actual, sizeof(actual),
-                                &bytes_read) ==
-                   ooos::module::OofsVolumeStatus::kOk,
-               "read after process restart failed") ||
-        !Check(bytes_read == sizeof(actual), "reopened file size differs")) {
-      return 1;
-    }
-    for (uint32_t index = 0; index < bytes_read; ++index) {
-      const uint8_t expected = static_cast<uint8_t>((index * 37u + 11u) & 0xFFu);
-      if (!Check(actual[index] == expected,
-                 "contents changed across process restart")) {
+    uint8_t actual[kFileBytes]{};
+    for (uint32_t file_index = 0; file_index < kFileCount; ++file_index) {
+      uint8_t name[7]{};
+      MakeName(file_index, name);
+      ooos::module::OofsReadOnlyEntry entry{};
+      if (!Check(volume.Lookup(1, name, sizeof(name), &entry) ==
+                     ooos::module::OofsVolumeStatus::kOk,
+                 "file lookup after process restart failed") ||
+          !Check(entry.kind == 2 && entry.logical_size == kFileBytes,
+                 "reopened file metadata differs")) {
         return 1;
+      }
+      uint32_t bytes_read = 0;
+      if (!Check(volume.ReadRange(entry.object_id, 0, actual, sizeof(actual),
+                                  &bytes_read) ==
+                     ooos::module::OofsVolumeStatus::kOk,
+                 "read after process restart failed") ||
+          !Check(bytes_read == kFileBytes,
+                 "reopened file size differs")) {
+        return 1;
+      }
+      for (uint32_t index = 0; index < bytes_read; ++index) {
+        if (!Check(actual[index] == PayloadByte(file_index, index),
+                   "contents changed across process restart or no-space")) {
+          return 1;
+        }
       }
     }
     std::cout << "PASS oofs.formatted_image_process_restart\n";

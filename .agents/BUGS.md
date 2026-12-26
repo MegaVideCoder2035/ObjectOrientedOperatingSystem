@@ -678,8 +678,8 @@ full are still open boundaries.
   volume allocated an extent-tree page but did not insert the initial extent
   or persist the new root pointer in the catalog. Existing mutation tests
   started from an image that already had an extent root, so they missed this
-  path. A formatter-to-volume integration test now creates a 6,000-byte file,
-  exits the writer process, verifies from a fresh process, compares the full
-  contents, and runs the image checker. All steps pass. This checks a real
-  formatted image across process restart; it is not a power-loss durability
-  test.
+  path. A formatter-to-volume integration test now fills a real 128-block
+  image with 26 four-block files, verifies every byte from a fresh process,
+  checks that a no-space copy-on-write attempt preserved the old contents, and
+  runs the image checker. All steps pass. This checks a formatted image across
+  process restart; it is not a power-loss durability test.

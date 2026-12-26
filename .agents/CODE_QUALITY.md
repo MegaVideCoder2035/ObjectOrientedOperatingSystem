@@ -103,9 +103,10 @@ This file tracks concrete readability and maintenance work. It complements
 ## Completed quality increments
 
 - 2026-12-27: added a file-backed integration check from formatter through
-  `OofsVolume` mutation, a fresh verifier process, and `oofs check`. This
-  exercises the empty-to-nonempty extent-root transition that synthetic
-  fixtures with a pre-existing extent tree did not cover.
+  `OofsVolume` mutation, a fresh verifier process, full-volume no-space
+  handling, and `oofs check`. This exercises the empty-to-nonempty extent-root
+  transition and failed copy-on-write preservation that synthetic fixtures did
+  not cover.
 - 2026-12-27: moved OOFS mutation scratch out of static storage and out of each
   volume object. The service now obtains one process-heap extent at startup and
   passes that shared workspace to mounted volumes; host tests cover supplied
