@@ -35,8 +35,11 @@ This file tracks concrete readability and maintenance work. It complements
 - `OofsVolume` owns journaled storage mutations and refreshes the read view only
   after durable completion. It scans existing indexed bitmap groups and adds
   every modified bitmap page to the same journal plan. The formatter currently
-  builds a single-leaf bitmap index, and file data fits one 4 KiB block; keep
-  both bounds explicit until tree splits and multi-block extents land. Do not
+  builds a single-leaf bitmap index, and mutable files fit four contiguous
+  blocks in one extent; keep both bounds explicit until tree splits and general
+  extents land. The OOFS service serializes volume requests and shares one
+  bounded mutation workspace across mounts; preserve that serialization or add
+  per-request workspaces before introducing concurrent dispatch. Do not
   duplicate disk parsing or allocation policy in the IPC service adapter.
 - `ValidateFilesystemV2Request` rejects opcode/header/payload mismatches before
   dispatch. Preserve the nonzero expected-revision requirement on mutations

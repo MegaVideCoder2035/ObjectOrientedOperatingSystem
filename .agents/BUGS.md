@@ -645,6 +645,23 @@ full are still open boundaries.
   changes in different groups. Host coverage fills group 0, allocates the
   replacement data block in group 1, remounts, and reads the new contents.
   Creating omitted groups and splitting the bitmap index remain planned work.
+- Finding 59 (fixed): the volume mutation path rejected every file larger than
+  one filesystem block even though the disk format supports multi-block
+  extents. Writes and resizes now copy on write up to four contiguous blocks,
+  update the extent's block count and final-byte length in the journal, and
+  zero unused tails. Tests cross a block boundary, grow to two blocks, and
+  shrink back to one. The 16 KiB ceiling and single-extent policy remain
+  explicit implementation limits.
+- Finding 60 (fixed): increasing per-volume mutation workspace made whole
+  `MountState{}` resets materialize a roughly 57 KiB temporary on the 32 KiB
+  service stack. Unmount and failed mount now clear routing fields in place;
+  the serialized OOFS request loop shares one bounded mutation workspace across
+  mounts. QEMU boot passes with the enlarged volume implementation.
+- Finding 61 (fixed): the OOFS service object rule omitted `oofs_volume.h`, so
+  incremental builds could link a caller using the old embedded `OofsVolume`
+  size to methods compiled with the new layout. Added the header dependency;
+  the service object is rebuilt when the volume layout changes. The full host
+  test suite and `make check` pass.
 - Journal-boundary review: injected a flush failure after journal images but
   before the marker, then after writing the commit marker. Remount preserved
   the old file in the first case and replayed the new file in the second. This

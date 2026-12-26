@@ -273,8 +273,8 @@ VFS consumes v2 Enumerate directory pages for List and records local directory
 IDs only as callers visit them. It requests bounded pages and returns opaque
 VFS folder IDs and file identities. It routes create-file, write-range, and
 resize to v2 with a sender-bound token and expected revision. OOFS persists
-these basic mutations through its redo journal, currently for one-block files
-and a single allocation bitmap group. Transaction admission, receipts, general
+these basic mutations through its redo journal for files up to 16 KiB, stored
+as one contiguous extent. Transaction admission, receipts, general
 B+ tree updates, and complete durable-device verification remain outstanding.
 
 VFS may select v1 or v2 only from a kernel-issued trusted mount binding that

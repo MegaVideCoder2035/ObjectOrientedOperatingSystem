@@ -126,6 +126,10 @@ OofsVolumeStatus MapJournalStatus(OofsJournalStatus status) {
 
 }  // namespace
 
+uint8_t OofsVolume::mutation_data_[kOofsV1MaximumMutableFileBytes]{};
+OofsVolume::BitmapMutationState OofsVolume::bitmap_states_[
+    kOofsV1MaximumMutableFileBlocks + 4]{};
+
 OofsVolumeStatus OofsVolume::Mount(
     OofsReadDeviceBlocks read_blocks, OofsWriteDeviceBlocks write_blocks,
     OofsFlushDevice flush, void* context, uint64_t device_first_block,
@@ -287,11 +291,13 @@ OofsVolumeStatus OofsVolume::WriteRange(
   if (object_id == 0 || data == nullptr || length == 0 ||
       expected_revision == 0 ||
       new_revision == nullptr || new_size_out == nullptr ||
-      offset > UINT64_MAX - length ||
-      offset + length > kOofsV1FilesystemBlockBytes) {
+      offset > UINT64_MAX - length) {
     return OofsVolumeStatus::kInvalidArgument;
   }
-  uint8_t block[kOofsV1FilesystemBlockBytes]{};
+  if (offset + length > kOofsV1MaximumMutableFileBytes)
+    return OofsVolumeStatus::kUnsupported;
+  for (uint64_t byte = 0; byte < kOofsV1MaximumMutableFileBytes; ++byte)
+    mutation_data_[byte] = 0;
   // The record lookup also confirms that the target is a regular file.
   uint8_t object_key[8]{};
   ooos::wire::Write64(object_key, object_id);
@@ -327,7 +333,7 @@ OofsVolumeStatus OofsVolume::WriteRange(
     }
     if (object.kind != 2) return OofsVolumeStatus::kInvalidArgument;
     if (object.revision != expected_revision) return OofsVolumeStatus::kConflict;
-    if (object.logical_size > kOofsV1FilesystemBlockBytes)
+    if (object.logical_size > kOofsV1MaximumMutableFileBytes)
       return OofsVolumeStatus::kUnsupported;
     for (uint32_t byte = 0; byte < sizeof(object_value); ++byte)
       object_value[byte] = record[object_page.key_bytes + byte];
@@ -340,14 +346,15 @@ OofsVolumeStatus OofsVolume::WriteRange(
   if (new_size != 0) {
     uint32_t old_bytes = 0;
     const OofsVolumeStatus read_status =
-        ReadRange(object_id, 0, block, sizeof(block), &old_bytes);
+        ReadRange(object_id, 0, mutation_data_,
+                  kOofsV1MaximumMutableFileBytes, &old_bytes);
     if (old_size != 0 && read_status != OofsVolumeStatus::kOk)
       return read_status;
     if (old_bytes < old_size) return OofsVolumeStatus::kMalformed;
   }
   for (uint32_t index = 0; index < length; ++index)
-    block[offset + index] = data[index];
-  return ReplaceFileData(object_id, block, new_size, expected_revision,
+    mutation_data_[offset + index] = data[index];
+  return ReplaceFileData(object_id, mutation_data_, new_size, expected_revision,
                          new_revision, new_size_out);
 }
 
@@ -357,26 +364,28 @@ OofsVolumeStatus OofsVolume::Resize(uint64_t object_id, uint64_t new_size,
                                     uint64_t* committed_size) {
   if (object_id == 0 || expected_revision == 0 || new_revision == nullptr ||
       committed_size == nullptr ||
-      new_size > kOofsV1FilesystemBlockBytes) {
-    return new_size > kOofsV1FilesystemBlockBytes
+      new_size > kOofsV1MaximumMutableFileBytes) {
+    return new_size > kOofsV1MaximumMutableFileBytes
                ? OofsVolumeStatus::kUnsupported
                : OofsVolumeStatus::kInvalidArgument;
   }
-  uint8_t data[kOofsV1FilesystemBlockBytes]{};
+  for (uint64_t byte = 0; byte < kOofsV1MaximumMutableFileBytes; ++byte)
+    mutation_data_[byte] = 0;
   if (new_size != 0) {
     uint32_t old_bytes = 0;
     const OofsVolumeStatus status = ReadRange(
-        object_id, 0, data, sizeof(data), &old_bytes);
+        object_id, 0, mutation_data_, kOofsV1MaximumMutableFileBytes,
+        &old_bytes);
     if (status != OofsVolumeStatus::kOk &&
         status != OofsVolumeStatus::kOutOfRange) {
       return status;
     }
     if (old_bytes < new_size) {
       for (uint64_t index = old_bytes; index < new_size; ++index)
-        data[index] = 0;
+        mutation_data_[index] = 0;
     }
   }
-  return ReplaceFileData(object_id, data, new_size, expected_revision,
+  return ReplaceFileData(object_id, mutation_data_, new_size, expected_revision,
                          new_revision, committed_size);
 }
 
@@ -384,7 +393,8 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
     uint64_t object_id, const uint8_t* data, uint64_t new_size,
     uint64_t expected_revision, uint64_t* new_revision,
     uint64_t* committed_size) {
-  if (!reader_.mounted() || object_id == 0 || new_size > kOofsV1FilesystemBlockBytes ||
+  if (!reader_.mounted() || object_id == 0 ||
+      new_size > kOofsV1MaximumMutableFileBytes ||
       (new_size != 0 && data == nullptr) || expected_revision == 0 ||
       new_revision == nullptr || committed_size == nullptr) {
     return OofsVolumeStatus::kInvalidArgument;
@@ -430,11 +440,12 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   if (object_index == object_page.entry_count) return OofsVolumeStatus::kNotFound;
   if (object.kind != 2) return OofsVolumeStatus::kInvalidArgument;
   if (object.revision != expected_revision) return OofsVolumeStatus::kConflict;
-  if (object.logical_size > kOofsV1FilesystemBlockBytes)
+  if (object.logical_size > kOofsV1MaximumMutableFileBytes)
     return OofsVolumeStatus::kUnsupported;
   if (object.revision == UINT64_MAX) return OofsVolumeStatus::kNoSpace;
 
   uint64_t old_data_block = 0;
+  uint32_t old_data_blocks = 0;
   uint64_t extent_leaf = 0;
   uint8_t extent_image[kOofsV1FilesystemBlockBytes]{};
   uint8_t extent_key[kOofsV1ExtentKeyBytes]{};
@@ -458,29 +469,33 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
                                    item + extent_page.key_bytes,
                                    volume_block_count_, &extent) !=
               OofsDiskStatus::kOk ||
-          extent.logical_offset != 0 || extent.block_count != 1) {
+          extent.logical_offset != 0 ||
+          extent.block_count > kOofsV1MaximumMutableFileBlocks ||
+          extent.logical_bytes != object.logical_size ||
+          extent.block_count !=
+              (object.logical_size + kOofsV1FilesystemBlockBytes - 1) /
+                  kOofsV1FilesystemBlockBytes) {
         return OofsVolumeStatus::kUnsupported;
       }
       old_data_block = extent.physical_start_block;
+      old_data_blocks = extent.block_count;
       break;
     }
   }
-  if ((object.logical_size == 0) != (old_data_block == 0))
+  if ((object.logical_size == 0) != (old_data_block == 0) ||
+      (object.logical_size == 0) != (old_data_blocks == 0))
     return OofsVolumeStatus::kMalformed;
 
   if (catalog.allocation_bitmap_root == 0)
     return OofsVolumeStatus::kUnsupported;
-  struct BitmapState {
-    bool occupied;
-    bool dirty;
-    uint64_t group;
-    uint64_t block;
-    uint8_t image[kOofsV1FilesystemBlockBytes];
-  } bitmap_states[3]{};
+  for (BitmapMutationState& state : bitmap_states_) {
+    state.occupied = false;
+    state.dirty = false;
+  }
   OofsVolumeStatus bitmap_status = OofsVolumeStatus::kOk;
-  auto load_bitmap = [&](uint64_t group, BitmapState** output) {
+  auto load_bitmap = [&](uint64_t group, BitmapMutationState** output) {
     *output = nullptr;
-    for (BitmapState& state : bitmap_states) {
+    for (BitmapMutationState& state : bitmap_states_) {
       if (state.occupied && state.group == group) {
         *output = &state;
         return true;
@@ -512,8 +527,8 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
       }
     }
     if (bitmap_block == 0) return true;
-    BitmapState* free_state = nullptr;
-    for (BitmapState& state : bitmap_states) {
+    BitmapMutationState* free_state = nullptr;
+    for (BitmapMutationState& state : bitmap_states_) {
       if (!state.occupied) {
         free_state = &state;
         break;
@@ -541,7 +556,7 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
     return true;
   };
   auto set_bit = [&](uint64_t block, bool allocated) {
-    BitmapState* state = nullptr;
+    BitmapMutationState* state = nullptr;
     if (!load_bitmap(block / kOofsV1BitmapGroupBlocks, &state)) return false;
     if (state == nullptr) {
       bitmap_status = OofsVolumeStatus::kMalformed;
@@ -555,12 +570,16 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
     state->dirty = true;
     return true;
   };
-  auto allocate_block = [&](uint64_t* allocated_block) {
-    if (allocated_block == nullptr) return false;
+  auto allocate_run = [&](uint32_t block_count, uint64_t* allocated_block) {
+    if (allocated_block == nullptr || block_count == 0 ||
+        block_count > kOofsV1MaximumMutableFileBlocks) {
+      bitmap_status = OofsVolumeStatus::kInvalidArgument;
+      return false;
+    }
     const uint64_t group_count =
         1 + (volume_block_count_ - 1) / kOofsV1BitmapGroupBlocks;
     for (uint64_t group = 0; group < group_count; ++group) {
-      BitmapState* state = nullptr;
+      BitmapMutationState* state = nullptr;
       if (!load_bitmap(group, &state)) return false;
       if (state == nullptr) continue;
       const uint64_t group_start = group * kOofsV1BitmapGroupBlocks;
@@ -571,11 +590,22 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
           volume_block_count_ - group_start < kOofsV1BitmapGroupBlocks
               ? volume_block_count_
               : group_start + kOofsV1BitmapGroupBlocks;
-      for (uint64_t block = first; block < group_end; ++block) {
-        const uint64_t bit = block - group_start;
-        if (((state->image[kOofsV1BitmapHeaderBytes + bit / 8] >>
-              (bit % 8)) & 1u) == 0) {
-          if (!set_bit(block, true)) return false;
+      for (uint64_t block = first;
+           block <= group_end && block_count <= group_end - block; ++block) {
+        bool run_free = true;
+        for (uint32_t index = 0; index < block_count; ++index) {
+          const uint64_t bit = block + index - group_start;
+          if (((state->image[kOofsV1BitmapHeaderBytes + bit / 8] >>
+                (bit % 8)) & 1u) != 0) {
+            run_free = false;
+            block += index;
+            break;
+          }
+        }
+        if (run_free) {
+          for (uint32_t index = 0; index < block_count; ++index) {
+            if (!set_bit(block + index, true)) return false;
+          }
           *allocated_block = block;
           return true;
         }
@@ -584,23 +614,44 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
     return true;
   };
   uint64_t new_data_block = 0;
+  const uint32_t new_data_blocks =
+      new_size == 0
+          ? 0
+          : static_cast<uint32_t>((new_size +
+                                   kOofsV1FilesystemBlockBytes - 1) /
+                                  kOofsV1FilesystemBlockBytes);
   if (new_size != 0) {
-    if (!allocate_block(&new_data_block)) return bitmap_status;
+    if (!allocate_run(new_data_blocks, &new_data_block)) return bitmap_status;
     if (new_data_block == 0) return OofsVolumeStatus::kNoSpace;
   }
-  if (old_data_block != 0 && !set_bit(old_data_block, false))
-    return bitmap_status;
+  for (uint32_t index = 0; index < old_data_blocks; ++index) {
+    if (!set_bit(old_data_block + index, false)) return bitmap_status;
+  }
 
   if (new_size != 0) {
-    if (!WriteVolumeBlock(new_data_block, data) || !flush_(context_))
-      return OofsVolumeStatus::kIoError;
+    uint8_t data_block[kOofsV1FilesystemBlockBytes]{};
+    for (uint32_t index = 0; index < new_data_blocks; ++index) {
+      const uint64_t logical_offset =
+          static_cast<uint64_t>(index) * kOofsV1FilesystemBlockBytes;
+      const uint32_t bytes =
+          new_size - logical_offset < kOofsV1FilesystemBlockBytes
+              ? static_cast<uint32_t>(new_size - logical_offset)
+              : kOofsV1FilesystemBlockBytes;
+      for (uint32_t byte = 0; byte < bytes; ++byte)
+        data_block[byte] = data[logical_offset + byte];
+      for (uint32_t byte = bytes; byte < kOofsV1FilesystemBlockBytes; ++byte)
+        data_block[byte] = 0;
+      if (!WriteVolumeBlock(new_data_block + index, data_block))
+        return OofsVolumeStatus::kIoError;
+    }
+    if (!flush_(context_)) return OofsVolumeStatus::kIoError;
   }
 
   uint8_t updated_extent_image[kOofsV1FilesystemBlockBytes]{};
   uint64_t updated_extent_leaf = extent_leaf;
   bool has_extent_update = false;
   if (catalog.extent_root == 0 && new_size != 0) {
-    if (!allocate_block(&updated_extent_leaf)) return bitmap_status;
+    if (!allocate_run(1, &updated_extent_leaf)) return bitmap_status;
     if (updated_extent_leaf == 0) return OofsVolumeStatus::kNoSpace;
     updated_extent_image[0] = 'O'; updated_extent_image[1] = 'O';
     updated_extent_image[2] = 'B'; updated_extent_image[3] = 'T';
@@ -654,8 +705,12 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
     } else if (new_size != 0) {
       uint8_t extent_value[kOofsV1ExtentValueBytes]{};
       ooos::wire::Write64(extent_value, new_data_block);
-      ooos::wire::Write32(extent_value + 8, 1);
-      ooos::wire::Write32(extent_value + 12, static_cast<uint32_t>(new_size));
+      ooos::wire::Write32(extent_value + 8, new_data_blocks);
+      ooos::wire::Write32(
+          extent_value + 12,
+          static_cast<uint32_t>(new_size -
+                                static_cast<uint64_t>(new_data_blocks - 1) *
+                                    kOofsV1FilesystemBlockBytes));
       if (found_extent) {
         uint8_t* item = updated_extent_image +
                         kOofsV1BtreePageHeaderBytes +
@@ -678,8 +733,12 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   if (catalog.extent_root == 0 && new_size != 0) {
     uint8_t extent_value[kOofsV1ExtentValueBytes]{};
     ooos::wire::Write64(extent_value, new_data_block);
-    ooos::wire::Write32(extent_value + 8, 1);
-    ooos::wire::Write32(extent_value + 12, static_cast<uint32_t>(new_size));
+    ooos::wire::Write32(extent_value + 8, new_data_blocks);
+    ooos::wire::Write32(
+        extent_value + 12,
+        static_cast<uint32_t>(new_size -
+                              static_cast<uint64_t>(new_data_blocks - 1) *
+                                  kOofsV1FilesystemBlockBytes));
     if (!InsertLeaf(updated_extent_image, updated_extent_leaf,
                     volume_block_count_, catalog.generation, generation,
                     OofsV1TreeKind::kExtent, extent_key, sizeof(extent_key),
@@ -707,7 +766,7 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
            OofsMetadataPlanStatus::kOk)) {
     return OofsVolumeStatus::kTransactionTooLarge;
   }
-  for (const BitmapState& state : bitmap_states) {
+  for (const BitmapMutationState& state : bitmap_states_) {
     if (state.occupied && state.dirty &&
         plan.AddReplacement(state.block, state.image) !=
             OofsMetadataPlanStatus::kOk) {

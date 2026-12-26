@@ -104,6 +104,14 @@ int FindFreeMount() {
   return -1;
 }
 
+void ClearMountRouting(MountState& mount) {
+  mount.occupied = false;
+  mount.instance = 0;
+  mount.block_endpoint = 0;
+  mount.block_send_handle = kInvalidHandle;
+  mount.block_owner = 0;
+}
+
 bool BlockCall(uint32_t send_handle, uint64_t block_owner,
                ooos::module::BlockRequest* request,
                ooos::module::BlockReply* reply) {
@@ -289,7 +297,7 @@ bool MountVolume(const ooos::module::FilesystemV2Request& request,
       g_block_reply.block_size, parameters.first_logical_block,
       parameters.logical_block_count);
   if (mounted != ooos::module::OofsVolumeStatus::kOk) {
-    mount = MountState{};
+    ClearMountRouting(mount);
     (void)Call(kClose, block_send_handle);
     reply->status = MapReadStatus(mounted);
     return true;
@@ -306,7 +314,7 @@ void UnmountVolume(uint32_t instance,
     return;
   }
   const uint32_t send_handle = g_mounts[slot].block_send_handle;
-  g_mounts[slot] = MountState{};
+  ClearMountRouting(g_mounts[slot]);
   if (send_handle != kInvalidHandle) (void)Call(kClose, send_handle);
   reply->status = ooos::module::FilesystemV2Status::kOk;
 }

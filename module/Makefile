@@ -227,6 +227,7 @@ $(BUILD)/virtio_blk.elf: $(BUILD)/virtio_blk.o $(BUILD)/block_protocol.o \
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 
 $(BUILD)/oofs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/oofs.cpp \
+	$(ROOT)/module/include/ooos/oofs_volume.h \
 	$(ROOT)/module/include/ooos/oofs_readonly.h \
 	$(ROOT)/module/include/ooos/filesystem_v2_protocol.h \
 	$(ROOT)/module/include/ooos/block_protocol.h \

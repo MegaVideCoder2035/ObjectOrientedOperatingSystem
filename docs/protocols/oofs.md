@@ -2,9 +2,11 @@
 
 **Status:** the host tool formats and checks OOFS volumes. The ring-3 OOFS
 service mounts formatted images, reads files, and uses a fixed redo journal for
-metadata commits and replay. Host tests cover create-directory/file and a small
-copy-on-write write/resize across remounts. The formatter initializes one
-indexed bitmap block per allocation group, and allocation can cross groups;
+metadata commits and replay. Host tests cover create-directory/file and
+copy-on-write writes/resizes across remounts, including crossing a 4 KiB block
+boundary. Mutable files currently have a 16 KiB limit and use one contiguous
+extent. The formatter initializes one indexed bitmap block per allocation
+group, and allocation can cross groups;
 every modified bitmap page is journaled with object and extent metadata. The
 bitmap index currently fits in one leaf and groups are established at format
 time. Host fault injection covers a failed flush before the commit marker and a
@@ -12,9 +14,9 @@ failed marker flush followed by recovery on remount. These tests exercise the
 journal contract on a block callback; they do not replace a restart test on a
 persistent QEMU disk. VFS v4 routes
 create-file, write-range, and resize through filesystem v2 with sender-bound
-tokens and revision checks. Bitmap group expansion, tree splits, multi-block
-files, remove/move, multi-object transactions, and durable-device fault tests
-remain incomplete. The filesystem v2 common envelope and v4 dispatcher are
+tokens and revision checks. Bitmap-index splits, on-demand group creation,
+files beyond the 16 KiB limit, remove/move, multi-object transactions, and
+durable-device fault tests remain incomplete. The filesystem v2 common envelope and v4 dispatcher are
 implemented alongside their payload codecs. The design direction is approved: one
 ring-3 VFS process receives every application filesystem request, and one
 ring-3 OOFS driver process serves all OOFS volumes. OOFS records are passive

@@ -302,6 +302,66 @@ int WriteResizeAndReopenFile() {
   return 0;
 }
 
+int WriteAcrossBlocksAndResize() {
+  BuildImage();
+  OofsVolume volume;
+  OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                          kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  const uint8_t replacement[] = {'X', 'Y'};
+  uint64_t revision = 0;
+  uint64_t logical_size = 0;
+  OOOS_CHECK(volume.WriteRange(2, kBlockBytes - 1, replacement,
+                               sizeof(replacement), 1, &revision,
+                               &logical_size) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 2 && logical_size == kBlockBytes + 1);
+
+  OofsVolume reopened;
+  OOOS_CHECK(reopened.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                            kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  uint8_t tail[16]{};
+  uint32_t bytes_read = 0;
+  OOOS_CHECK(reopened.ReadRange(2, kBlockBytes - 8, tail, sizeof(tail),
+                                &bytes_read) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(bytes_read == 9 && tail[7] == 'X' && tail[8] == 'Y');
+  for (uint32_t index = 0; index < 7; ++index) OOOS_CHECK(tail[index] == 0);
+
+  OOOS_CHECK(reopened.Resize(2, 2 * kBlockBytes, revision, &revision,
+                             &logical_size) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 3 && logical_size == 2 * kBlockBytes);
+  OOOS_CHECK(reopened.ReadRange(2, kBlockBytes, tail, sizeof(tail),
+                                &bytes_read) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(bytes_read == sizeof(tail) && tail[0] == 'Y');
+  for (uint32_t index = 1; index < sizeof(tail); ++index)
+    OOOS_CHECK(tail[index] == 0);
+
+  OOOS_CHECK(reopened.Resize(2, kBlockBytes, revision, &revision,
+                             &logical_size) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 4 && logical_size == kBlockBytes);
+  OOOS_CHECK(reopened.ReadRange(2, kBlockBytes - 1, tail, sizeof(tail),
+                                &bytes_read) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(bytes_read == 1 && tail[0] == 'X');
+  OOOS_CHECK(reopened.Resize(2, kOofsV1MaximumMutableFileBytes, revision,
+                             &revision, &logical_size) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 5 &&
+             logical_size == kOofsV1MaximumMutableFileBytes);
+  OOOS_CHECK(reopened.ReadRange(2, kOofsV1MaximumMutableFileBytes - 8, tail,
+                                sizeof(tail), &bytes_read) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(bytes_read == 8);
+  for (uint32_t index = 0; index < bytes_read; ++index)
+    OOOS_CHECK(tail[index] == 0);
+  OOOS_CHECK(reopened.Resize(2, kOofsV1MaximumMutableFileBytes + 1, revision,
+                             &revision, &logical_size) ==
+             OofsVolumeStatus::kUnsupported);
+  OOOS_CHECK(reopened.Resize(2, 0, revision, &revision, &logical_size) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 6 && logical_size == 0);
+  return 0;
+}
+
 int AllocatorUsesJournaledBitmapGroups() {
   const uint64_t block_count = kOofsV1BitmapGroupBlocks + 10;
   BuildImage(block_count);
@@ -382,6 +442,7 @@ int main() {
       {"oofs.create_records_survive_remount",
        CreateDirectoryAndFileSurviveRemount},
       {"oofs.write_resize_and_reopen_file", WriteResizeAndReopenFile},
+      {"oofs.write_across_blocks_and_resize", WriteAcrossBlocksAndResize},
       {"oofs.journaled_bitmap_groups", AllocatorUsesJournaledBitmapGroups},
       {"oofs.journal_recovery_flush_boundaries",
        JournalRecoveryAtCommitFlushBoundaries},
