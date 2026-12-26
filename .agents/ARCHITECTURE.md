@@ -151,9 +151,9 @@ can reserve the arena from Multiboot-managed physical memory. ELF-launched user
 processes have a separate contiguous heap range below their reserved stack.
 Syscall 18 maps page-rounded growth only into the caller's address space.
 `userspace/libc/stdlib.cpp` uses `core::Allocator` to manage MiB-sized arenas
-inside that range and implements the initial C `malloc`/`free` subset. Each
-arena has a userspace-resident allocator control page; the kernel knows only
-the process heap break and mapped pages.
+inside that range and implements the initial C `malloc`/`calloc`/`realloc`/
+`free` subset. Each arena has a userspace-resident allocator control page; the
+kernel knows only the process heap break and mapped pages.
 
 ### Kernel
 

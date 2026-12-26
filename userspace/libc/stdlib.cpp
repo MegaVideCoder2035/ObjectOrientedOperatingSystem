@@ -25,6 +25,7 @@ struct alignas(16) AllocationHeader {
   uint64_t allocation_size;
   uint64_t magic;
   void* allocation_base;
+  uint64_t requested_size;
 };
 
 Pool* g_first_pool = nullptr;
@@ -77,20 +78,25 @@ Pool* AddPool(uint64_t allocation_size) {
   return pool;
 }
 
-void* AllocateFromPool(Pool* pool, uint64_t allocation_size) {
+void* AllocateFromPool(Pool* pool, uint64_t requested_size,
+                       uint64_t allocation_size) {
   void* allocation_base = pool->allocator.Allocate(allocation_size);
   if (allocation_base == nullptr) return nullptr;
   const uint64_t first_user_address =
       reinterpret_cast<uint64_t>(allocation_base) + sizeof(AllocationHeader);
   const uint64_t user_address =
       RoundUp(first_user_address, kMallocAlignment);
-  if (user_address == 0) return nullptr;
+  if (user_address == 0) {
+    (void)pool->allocator.Free(allocation_base, allocation_size);
+    return nullptr;
+  }
   auto* header = reinterpret_cast<AllocationHeader*>(
       user_address - sizeof(AllocationHeader));
   header->pool = pool;
   header->allocation_size = allocation_size;
   header->magic = kAllocationMagic;
   header->allocation_base = allocation_base;
+  header->requested_size = requested_size;
   return reinterpret_cast<void*>(user_address);
 }
 
@@ -103,13 +109,22 @@ extern "C" void* malloc(size_t size) {
   const uint64_t allocation_size =
       size + sizeof(AllocationHeader) + kMallocAlignment - 1;
   for (Pool* pool = g_first_pool; pool != nullptr; pool = pool->next) {
-    if (void* result = AllocateFromPool(pool, allocation_size))
+    if (void* result = AllocateFromPool(pool, size, allocation_size))
       return result;
   }
   Pool* pool = AddPool(allocation_size);
   return pool == nullptr
              ? nullptr
-             : AllocateFromPool(pool, allocation_size);
+             : AllocateFromPool(pool, size, allocation_size);
+}
+
+extern "C" void* calloc(size_t count, size_t size) {
+  if (count != 0 && size > UINT64_MAX / count) return nullptr;
+  const uint64_t total = static_cast<uint64_t>(count) * size;
+  auto* memory = static_cast<uint8_t*>(malloc(total));
+  if (memory == nullptr) return nullptr;
+  for (uint64_t index = 0; index < total; ++index) memory[index] = 0;
+  return memory;
 }
 
 extern "C" void free(void* memory) {
@@ -121,4 +136,29 @@ extern "C" void free(void* memory) {
   void* allocation_base = header->allocation_base;
   header->magic = 0;
   (void)pool->allocator.Free(allocation_base, allocation_size);
+}
+
+extern "C" void* realloc(void* memory, size_t size) {
+  if (memory == nullptr) return malloc(size);
+  if (size == 0) {
+    free(memory);
+    return nullptr;
+  }
+
+  auto* old_header = static_cast<AllocationHeader*>(memory) - 1;
+  if (old_header->magic != kAllocationMagic || old_header->pool == nullptr)
+    return nullptr;
+  if (size <= old_header->requested_size) {
+    old_header->requested_size = size;
+    return memory;
+  }
+
+  void* replacement = malloc(size);
+  if (replacement == nullptr) return nullptr;
+  auto* destination = static_cast<uint8_t*>(replacement);
+  auto* source = static_cast<const uint8_t*>(memory);
+  for (uint64_t index = 0; index < old_header->requested_size; ++index)
+    destination[index] = source[index];
+  free(memory);
+  return replacement;
 }
