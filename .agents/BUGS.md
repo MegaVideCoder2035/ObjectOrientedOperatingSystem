@@ -645,3 +645,8 @@ full are still open boundaries.
   changes in different groups. Host coverage fills group 0, allocates the
   replacement data block in group 1, remounts, and reads the new contents.
   Creating omitted groups and splitting the bitmap index remain planned work.
+- Journal-boundary review: injected a flush failure after journal images but
+  before the marker, then after writing the commit marker. Remount preserved
+  the old file in the first case and replayed the new file in the second. This
+  is callback-backed host coverage; persistent QEMU restart and real device
+  interruption remain untested.

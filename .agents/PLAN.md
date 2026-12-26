@@ -471,7 +471,10 @@ other mounted filesystems. Application and library sources belong in
    bitmap pages for each volume group (up to one bitmap-index leaf); allocation
    can cross groups and journals each touched bitmap page with object/extent
    metadata. A host test fills group 0 and verifies a remounted write allocated
-   from group 1.
+   from group 1. Host fault-injection tests cover failure before the commit
+   marker and immediately after attempting to flush it; remount sees the old
+   or recovered new state, respectively. A real persistent-device restart and
+   device-level interrupted-write run remain outstanding.
    VFS v4 now routes create-file, write-range, and resize using sender-bound
    tokens and expected revisions. Remaining work: bitmap-index splits and
    group creation, files beyond one 4 KiB extent, remove/move, multi-object transaction

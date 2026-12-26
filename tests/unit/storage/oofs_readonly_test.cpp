@@ -16,6 +16,8 @@ constexpr uint64_t kBlockCount = 32;
 uint8_t g_image[kBlockCount][kBlockBytes]{};
 uint64_t g_active_block_count = kBlockCount;
 std::map<uint64_t, std::array<uint8_t, kBlockBytes>> g_extra_blocks;
+uint32_t g_flush_count = 0;
+uint32_t g_fail_flush_at = 0;
 
 bool ReadImage(void*, uint64_t first_block, uint32_t block_count,
                uint8_t* output, uint32_t capacity) {
@@ -63,7 +65,10 @@ bool WriteImage(void*, uint64_t first_block, uint32_t block_count,
   return true;
 }
 
-bool FlushImage(void*) { return true; }
+bool FlushImage(void*) {
+  ++g_flush_count;
+  return g_fail_flush_at == 0 || g_flush_count != g_fail_flush_at;
+}
 
 void BuildPageHeader(uint8_t* block, OofsV1TreeKind kind, uint16_t count,
                      uint16_t key_bytes, uint16_t value_bytes) {
@@ -80,6 +85,8 @@ void BuildPageHeader(uint8_t* block, OofsV1TreeKind kind, uint16_t count,
 void BuildImage(uint64_t block_count = kBlockCount) {
   g_active_block_count = block_count;
   g_extra_blocks.clear();
+  g_flush_count = 0;
+  g_fail_flush_at = 0;
   for (uint64_t block = 0; block < kBlockCount; ++block)
     for (uint32_t byte = 0; byte < kBlockBytes; ++byte)
       g_image[block][byte] = 0;
@@ -333,6 +340,40 @@ int AllocatorUsesJournaledBitmapGroups() {
   return 0;
 }
 
+int JournalRecoveryAtCommitFlushBoundaries() {
+  for (uint32_t failed_flush = 3; failed_flush <= 4; ++failed_flush) {
+    BuildImage();
+    OofsVolume volume;
+    OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                            kBlockCount, kBlockBytes, 0, kBlockCount) ==
+               OofsVolumeStatus::kOk);
+    g_flush_count = 0;
+    g_fail_flush_at = failed_flush;
+    const uint8_t replacement[] = {'H'};
+    uint64_t revision = 0;
+    uint64_t logical_size = 0;
+    const OofsVolumeStatus status = volume.WriteRange(
+        2, 0, replacement, sizeof(replacement), 1, &revision, &logical_size);
+    OOOS_CHECK(status == (failed_flush == 3
+                              ? OofsVolumeStatus::kIoError
+                              : OofsVolumeStatus::kOutcomeUnknown));
+
+    g_fail_flush_at = 0;
+    g_flush_count = 0;
+    OofsVolume recovered;
+    OOOS_CHECK(recovered.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                               kBlockCount, kBlockBytes, 0, kBlockCount) ==
+               OofsVolumeStatus::kOk);
+    uint8_t contents[16]{};
+    uint32_t bytes_read = 0;
+    OOOS_CHECK(recovered.ReadRange(2, 0, contents, sizeof(contents),
+                                   &bytes_read) == OofsVolumeStatus::kOk);
+    OOOS_CHECK(bytes_read == 10);
+    OOOS_CHECK(contents[0] == (failed_flush == 3 ? 'h' : 'H'));
+  }
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -342,6 +383,8 @@ int main() {
        CreateDirectoryAndFileSurviveRemount},
       {"oofs.write_resize_and_reopen_file", WriteResizeAndReopenFile},
       {"oofs.journaled_bitmap_groups", AllocatorUsesJournaledBitmapGroups},
+      {"oofs.journal_recovery_flush_boundaries",
+       JournalRecoveryAtCommitFlushBoundaries},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

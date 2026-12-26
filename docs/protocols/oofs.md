@@ -7,7 +7,10 @@ copy-on-write write/resize across remounts. The formatter initializes one
 indexed bitmap block per allocation group, and allocation can cross groups;
 every modified bitmap page is journaled with object and extent metadata. The
 bitmap index currently fits in one leaf and groups are established at format
-time. VFS v4 routes
+time. Host fault injection covers a failed flush before the commit marker and a
+failed marker flush followed by recovery on remount. These tests exercise the
+journal contract on a block callback; they do not replace a restart test on a
+persistent QEMU disk. VFS v4 routes
 create-file, write-range, and resize through filesystem v2 with sender-bound
 tokens and revision checks. Bitmap group expansion, tree splits, multi-block
 files, remove/move, multi-object transactions, and durable-device fault tests
