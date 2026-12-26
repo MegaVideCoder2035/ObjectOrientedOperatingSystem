@@ -286,11 +286,12 @@ has an explicit per-transaction cap of 14 replacement metadata blocks:
 
 | Volume-relative blocks | Purpose |
 |---|---|
-| 0 and 1 | Matching geometry superblocks with volume identity, version, feature bits, root, and fixed index locations |
+| 0 and 1 | Matching fixed geometry superblocks with volume identity, version, feature bits, and root-catalog location |
 | 2 | Journal header with sequence, count, and home-block list |
 | 3–16 | Up to 14 replacement metadata block images |
 | 17 | Commit marker bound to journal sequence |
-| 18 onward | Allocation bitmap, object/field indexes, directory pages, receipts, and extents |
+| 18 | Fixed root catalog containing current B+ tree roots and allocation/receipt roots |
+| 19 onward | Allocation bitmap, object/field indexes, directory pages, receipts, and extents |
 
 Count every distinct changed metadata home block, including bitmap, index
 splits, receipt, and allocator blocks. Reserve and validate the complete plan
@@ -307,6 +308,125 @@ borrowed 4 KiB replacement images, deduplicates repeated home-block entries by
 keeping the latest image, rejects blocks 0–17 and addresses outside the volume,
 and refuses a fifteenth distinct metadata image. The caller must keep every
 image alive until the plan is reset. No journal bytes are written yet.
+
+### On-disk encoding v1
+
+All integers are little-endian. Every block and record has an explicit byte
+layout; C++ structure layout is never written directly. Unknown nonzero
+reserved fields, out-of-range pointers, duplicate keys, and malformed page
+counts are rejected. There are no checksums in v1.
+
+Superblocks 0 and 1 are identical immutable geometry anchors. Each begins with
+these fields; all remaining bytes through byte 4095 are zero:
+
+| Offset | Width | Field |
+|---:|---:|---|
+| 0 | 8 | Magic bytes `OOFSv1` followed by two zero bytes |
+| 8 | 4 | Format version, 1 |
+| 12 | 4 | Filesystem block bytes, 4096 |
+| 16 | 8 | Volume block count |
+| 24 | 16 | Volume UUID bytes |
+| 40 | 8 | Format generation, initially 1 |
+| 48 | 8 | Feature bits; exactly zero in format v1 |
+| 56 | 8 | Root catalog block, exactly 18 in v1 |
+| 64 | 8 | Root object ID, exactly 1 in v1 |
+| 72 | 8 | Reserved, zero |
+
+Both copies must validate and match byte-for-byte in their defined fields.
+The fixed root catalog at block 18 starts with magic `OORC`, version u16,
+header bytes u16, and catalog generation u64 at offsets 0, 4, 6, and 8. The
+rest of its 4096-byte block is a sequence of u64 block numbers at offsets 16,
+24, 32, 40, 48, and 56: object tree root, directory tree root, extent tree
+root, field-index root, allocation-bitmap root, and receipt-index root. Zero
+means the optional tree is empty; the object and directory roots are required
+for a formatted volume. Header bytes is 64, bytes 12–15 and 64–4095 are zero.
+The root catalog generation is monotonic and must not wrap. The root catalog is
+a journal home block, so root splits do not require rewriting either geometry
+anchor.
+
+The mount parameter's first block and block count use the device's logical
+block units. On mount, query block geometry and accept only logical block
+sizes that divide 4096; require the first block and count to align to
+`4096 / device_block_bytes`, then convert to volume-relative 4 KiB blocks with
+checked arithmetic. The converted count must equal the superblock count.
+
+Journal block 2 is a 4096-byte header. It contains magic `OOJH` at 0, version
+u16 at 4, image count u16 at 6, sequence u64 at 8, then `count` home-block
+u64s beginning at 16. The count is 1–14 for a committed journal, home blocks
+are unique and in `[18, volume_block_count)`, and the rest of the block is
+zero. Block 17 is clear only when all bytes are zero. A committed marker has
+magic `OOJC`, version u16, zero reserved u16, and the same sequence u64 at
+offsets 0, 4, 6, and 8; remaining bytes are zero. Metadata image `i` is in
+journal block `3+i` and replaces home block `i` in the header.
+
+The read-only driver builds an in-memory overlay from a structurally valid
+committed journal and reads matching home blocks from the journal images. It
+does not mutate media. A malformed or ambiguous journal rejects the mount.
+Writable recovery must later replay, flush, and clear the marker using the
+ordered commit protocol above. The journal admission helper's reserved range
+continues to protect blocks 0–17; block 18 root-catalog updates count toward
+the 14-image limit.
+
+### B+ tree pages and keys
+
+Blocks 19 and above hold fixed-size B+ tree pages. A page header is 40 bytes:
+
+| Offset | Width | Field |
+|---:|---:|---|
+| 0 | 4 | Magic `OOBT` |
+| 4 | 2 | Page version, 1 |
+| 6 | 1 | Tree kind: object 1, directory 2, extent 3, field 4, bitmap 5, receipt 6 |
+| 7 | 1 | Level; zero is a leaf |
+| 8 | 2 | Entry count |
+| 10 | 2 | Key bytes for this tree kind |
+| 12 | 2 | Leaf value bytes; zero for internal pages |
+| 14 | 2 | Reserved, zero |
+| 16 | 8 | Page generation; no greater than catalog generation |
+| 24 | 8 | Right sibling block for leaves, zero for internal pages |
+| 32 | 8 | First child for internal pages, zero for leaves |
+
+Leaf records follow at byte 40 as packed `key || value` pairs. Internal pages
+store a first child in the header, then packed `separator-key || right-child`
+pairs (`key || u64 block number`). Each internal key is the first key in its
+right child. Keys are strictly ordered. All page pointers stay within the
+volume and point to the same tree kind. Entry count must fit the page exactly;
+unused bytes at the end are zero. Leaf sibling links point to the next leaf in
+strict key order and are zero only at the final leaf. Traversal is bounded by
+the volume block count; cycles and repeated child pointers are invalid.
+
+The first tree shapes are:
+
+| Tree | Key | Leaf value |
+|---|---|---|
+| Object | object ID u64, numeric order | 48 bytes: kind u8, flags u8, reserved 6 bytes, revision u64, parent ID u64, logical size u64, reserved 16 bytes |
+| Directory | parent ID u64, name length u8, name area 31 bytes | child object ID u64; compare parent numerically, then component bytes lexicographically with shorter prefix first |
+| Extent | object ID u64 then logical byte offset u64, numeric tuple order | physical start block u64, block count u32, valid bytes in final block u32 |
+
+Directory names are exact stored component bytes, 1–31 bytes, with zero
+padding after the name. Object kind is directory 1 or file 2. Root object 1 is
+a directory with parent 0 and size 0; every other object's parent resolves to
+a directory record. Directory size and all reserved object bytes are zero.
+File extents cover the
+logical range `[0, logical_size)` without gaps or overlap; each extent's
+logical byte span is `block_count * 4096`, except the final extent may end at
+`valid_bytes_in_final_block`. Physical extents may not overlap metadata or
+each other. Empty files have no extents. Extent payload blocks are raw bytes;
+the last partial block's unused tail is zero.
+
+Field and receipt tree page value formats are reserved until their v2
+operations are implemented. Both roots must be zero in format v1; a v1
+read-only mount rejects nonzero values rather than interpreting unknown
+records. The object value's reserved bytes remain zero in v1. Bitmap pages are
+allocation metadata and are validated
+structurally by the formatter/checker; the read-only path does not allocate
+from them. Internal-node key sizes match their tree kind. A root pointer of
+zero means empty only for optional trees.
+
+For v2 Enumerate, the driver descends to the first directory key for the
+parent and walks its leaf chain. The request offset is the zero-based ordinal
+among that parent's entries; the reply cursor is the ordinal after the last
+returned item. This keeps the filesystem protocol independent of physical
+page addresses and lets VFS hold a bounded opaque continuation token.
 
 ### Ordered commit protocol
 
