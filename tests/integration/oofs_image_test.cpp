@@ -83,37 +83,39 @@ bool Check(bool condition, const char* message) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 2) {
-    std::cerr << "usage: oofs_image_test <formatted-image>\n";
+  if (argc != 3) {
+    std::cerr << "usage: oofs_image_test <write|verify> <formatted-image>\n";
     return 2;
   }
   FileDevice device{};
-  device.image.open(argv[1], std::ios::binary | std::ios::in | std::ios::out);
+  device.image.open(argv[2], std::ios::binary | std::ios::in | std::ios::out);
   if (!Check(device.image.is_open(), "could not open formatted image"))
     return 1;
 
   ooos::module::OofsMutationWorkspace workspace{};
   const uint8_t name[] = {'p', 'e', 'r', 's', 'i', 's', 't'};
-  std::vector<uint8_t> expected(6000);
-  for (uint32_t index = 0; index < expected.size(); ++index)
-    expected[index] = static_cast<uint8_t>((index * 37u + 11u) & 0xFFu);
+  ooos::module::OofsVolume volume;
+  volume.SetMutationWorkspace(&workspace);
+  if (!Check(volume.Mount(ReadBlocks, WriteBlocks, Flush, &device, 0, 128,
+                          kBlockBytes, 0, 128) ==
+                 ooos::module::OofsVolumeStatus::kOk,
+             "mount failed")) {
+    return 1;
+  }
 
-  uint64_t object_id = 0;
-  uint64_t revision = 0;
-  uint64_t size = 0;
-  {
-    ooos::module::OofsVolume volume;
-    volume.SetMutationWorkspace(&workspace);
-    if (!Check(volume.Mount(ReadBlocks, WriteBlocks, Flush, &device, 0, 128,
-                            kBlockBytes, 0, 128) ==
-                   ooos::module::OofsVolumeStatus::kOk,
-               "mount failed") ||
-        !Check(volume.CreateFile(1, name, sizeof(name), &object_id,
+  if (std::string(argv[1]) == "write") {
+    uint64_t object_id = 0;
+    uint64_t revision = 0;
+    uint64_t size = 0;
+    if (!Check(volume.CreateFile(1, name, sizeof(name), &object_id,
                                  &revision) ==
                    ooos::module::OofsVolumeStatus::kOk,
                "create file failed")) {
       return 1;
     }
+    std::vector<uint8_t> expected(6000);
+    for (uint32_t index = 0; index < expected.size(); ++index)
+      expected[index] = static_cast<uint8_t>((index * 37u + 11u) & 0xFFu);
     uint64_t new_revision = 0;
     if (!Check(volume.WriteRange(object_id, 0, expected.data(),
                                  static_cast<uint32_t>(expected.size()),
@@ -123,34 +125,38 @@ int main(int argc, char** argv) {
         !Check(size == expected.size(), "write returned wrong size")) {
       return 1;
     }
-    revision = new_revision;
+    std::cout << "PASS oofs.formatted_image_write\n";
+    return 0;
   }
 
-  {
-    ooos::module::OofsVolume restarted;
-    restarted.SetMutationWorkspace(&workspace);
-    if (!Check(restarted.Mount(ReadBlocks, WriteBlocks, Flush, &device, 0, 128,
-                               kBlockBytes, 0, 128) ==
+  if (std::string(argv[1]) == "verify") {
+    ooos::module::OofsReadOnlyEntry entry{};
+    if (!Check(volume.Lookup(1, name, sizeof(name), &entry) ==
                    ooos::module::OofsVolumeStatus::kOk,
-               "remount failed")) {
+               "file lookup after process restart failed") ||
+        !Check(entry.kind == 2 && entry.logical_size == 6000,
+               "reopened file metadata differs")) {
       return 1;
     }
     uint8_t actual[6000]{};
     uint32_t bytes_read = 0;
-    if (!Check(restarted.ReadRange(object_id, 0, actual, sizeof(actual),
-                                   &bytes_read) ==
+    if (!Check(volume.ReadRange(entry.object_id, 0, actual, sizeof(actual),
+                                &bytes_read) ==
                    ooos::module::OofsVolumeStatus::kOk,
-               "read after remount failed") ||
-        !Check(bytes_read == expected.size(), "remount returned wrong size")) {
+               "read after process restart failed") ||
+        !Check(bytes_read == sizeof(actual), "reopened file size differs")) {
       return 1;
     }
     for (uint32_t index = 0; index < bytes_read; ++index) {
-      if (!Check(actual[index] == expected[index],
-                 "contents changed across remount")) {
+      const uint8_t expected = static_cast<uint8_t>((index * 37u + 11u) & 0xFFu);
+      if (!Check(actual[index] == expected,
+                 "contents changed across process restart")) {
         return 1;
       }
     }
+    std::cout << "PASS oofs.formatted_image_process_restart\n";
+    return 0;
   }
-  std::cout << "PASS oofs.formatted_image_mutation_remount\n";
-  return 0;
+  std::cerr << "oofs image integration: unknown mode\n";
+  return 2;
 }

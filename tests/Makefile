@@ -52,7 +52,8 @@ test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	done; \
 	$(OOFS_TOOL) format $(BUILD)/oofs-integration.img 128 \
 		00000000000000000000000000000001; \
-	$(OOFS_IMAGE_TEST) $(BUILD)/oofs-integration.img; \
+	$(OOFS_IMAGE_TEST) write $(BUILD)/oofs-integration.img; \
+	$(OOFS_IMAGE_TEST) verify $(BUILD)/oofs-integration.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-integration.img; \
 	echo "Host unit tests passed"
 
