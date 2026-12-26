@@ -42,6 +42,7 @@ memory. The kernel validates every user pointer and length before it writes.
 | 17 | `DevicePciSetBusMaster` | `rdi` = device handle, `rsi` = enabled (0 or 1) |
 | 18 | `HeapExpand` | `rdi` = requested byte count, `rsi` = output base address (u64) |
 | 19 | `RegisterFilesystemService` | `rdi` = filesystem service endpoint ID; protocol version comes from kernel launch authorization |
+| 20 | `RegisterBlockService` | `rdi` = block service endpoint ID, `rsi` = kernel-issued device handle received at launch |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -105,6 +106,15 @@ protocol version from the launch record, and sends a private
 same endpoint is idempotent; registering another endpoint from that process is
 denied. The module cannot choose the version or publish a binding for another
 process's endpoint.
+
+`RegisterBlockService` accepts only a public endpoint owned by the caller and
+a device handle in that caller's handle table. The kernel derives the device
+identity from the handle; the service cannot choose an identity or register
+another process's endpoint. Registration is idempotent for the same endpoint
+and capability. The kernel publishes a private block-service binding event to
+VFS with endpoint, verified owner, block protocol version, device identity,
+and binding ID. VFS requires this live binding before admitting an OOFS v2
+mount whose parameters name that block endpoint.
 
 `Yield`, `Close`, and `Exit` stay as syscalls. Device operations use syscalls
 because they require kernel mediation and are scoped by a device capability.

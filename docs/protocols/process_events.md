@@ -28,11 +28,16 @@ shared codec is `core/include/ooos/kernel_event_protocol.h`.
 |---|---|
 | `1` ProcessExited | Exited process ID, u64 and nonzero |
 | `2` FilesystemBindingAvailable | Endpoint ID u32, owner process ID u64, filesystem protocol version u16, reserved u16 zero, binding ID u64 and nonzero |
+| `3` BlockServiceBindingAvailable | Endpoint ID u32, owner process ID u64, block protocol version u16, reserved u16 zero, kernel-issued device identity u64, binding ID u64; all identity fields are nonzero |
 
 Process-exit notifications let subscribed services release state owned by an
 exited client. The filesystem-binding event carries kernel-verified routing
 metadata; it does not make the endpoint directly callable by applications.
 VFS still validates that an incoming binding event is from the kernel sender.
+The block-service event is emitted only after the kernel verifies that the
+service owns the public endpoint and that its supplied handle names a
+kernel-issued device capability. The device identity is the kernel capability
+identity, not a client-supplied device number.
 
 ## Delivery and backpressure
 
@@ -60,9 +65,12 @@ and the legacy bootstrap services receive process-exit events through
 kernel-registered subscriptions. The boot manager retains its old direct-send
 fallback when no event sink is configured, for standalone manager use.
 Filesystem drivers receive an authorized protocol version from kernel launch
-metadata. Syscall 19 registers one public endpoint owned by that process; the
-kernel derives the protocol version, rejects a second endpoint, and publishes
-a private binding event. VFS checks the kernel sender and live endpoint owner,
-caches the binding, and requires a matching v1 binding for its current
-filesystem bridge. Mount admission stores the selected version in its mount
-record and rejects v2 bindings until v2 transport is ready.
+metadata. Syscall 19 registers one public filesystem endpoint owned by that
+process; the kernel derives the protocol version and publishes a private
+binding event. Syscall 20 registers a block endpoint against a device handle.
+The kernel verifies handle type and endpoint ownership, then publishes
+endpoint, owner, block protocol version, device identity, and binding ID to
+VFS. VFS checks the kernel sender and live endpoint owner, caches the binding,
+and requires a trusted v1 block binding for each v2 OOFS mount's block
+endpoint. If the block service exits, VFS marks mounts using that endpoint
+unavailable.

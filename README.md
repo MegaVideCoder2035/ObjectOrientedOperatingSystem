@@ -44,5 +44,7 @@ build/tools/oofs format build/example.oofs 4096 00112233445566778899aabbccddeeff
 build/tools/oofs check build/example.oofs
 ```
 
-The current checker accepts that bootstrap layout only. File extents, general
-B+ tree traversal, and block-backed ring-3 mounts are still being implemented.
+The checker validates object, directory, and extent B+ tree graphs, physical
+extent bounds and overlap, and structurally committed journal overlays. The
+formatter still creates only an empty-root image; the ring-3 block-backed OOFS
+driver and writable recovery path are not implemented.

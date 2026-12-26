@@ -372,6 +372,15 @@ owner and sends VFS a private binding event associating endpoint, owner, and
 protocol version. Discovery names and endpoint numbers alone do not establish
 version or authority. VFS v1 filesystem calls now require a matching binding.
 
+The ring-3 block service registers its public endpoint with syscall 20 and
+the device handle assigned at launch. The kernel checks that the handle is a
+device capability in that process's table, derives the device identity from
+it, and verifies endpoint ownership. It publishes a private binding event to
+VFS containing endpoint, owner, block protocol version, device identity, and
+binding ID. VFS accepts an OOFS v2 mount only when its block endpoint matches
+a live binding; an exiting block owner makes those mounts unavailable. Device
+identity is kernel metadata and is never accepted from mount parameters.
+
 For OOFS, all application operations target one VFS public endpoint. Folder
 and file records are passive dictionaries; creating one does not create a
 process, thread, endpoint, mailbox, discovery entry, or permanent IPC handle.
@@ -517,5 +526,7 @@ Kernel-originated service notifications use a shared typed event envelope and
 a kernel-owned subscription dispatcher. Subscriptions bind an event mask to a
 verified service endpoint owner. Delivery is deferred and nonblocking so a
 slow service cannot stall process exit or another subscriber. Process exit
-and trusted filesystem binding availability are implemented event kinds.
+trusted filesystem binding availability, and block-service binding
+availability are implemented event kinds. Block binding subscriptions are
+installed by the kernel for VFS, not requested by ordinary processes.
 Ordinary processes cannot subscribe themselves to private kernel events.

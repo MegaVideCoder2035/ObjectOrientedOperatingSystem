@@ -97,6 +97,10 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     one byte-string field. The detailed v1 layout and transaction rules in
     `docs/protocols/oofs.md` are an approved proposal, not implemented code.
     OOFS has no build-time fixed file-count limit.
+    The block-service endpoint is trusted only through a private kernel
+    binding that includes its verified owner and the identity of the assigned
+    device capability. VFS requires this binding for native mounts; discovery
+    names and numeric endpoint IDs grant no hardware authority.
 
 17. Access permission system is to store permissions in fields of files as objects.
 

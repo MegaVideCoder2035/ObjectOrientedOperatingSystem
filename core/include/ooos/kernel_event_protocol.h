@@ -14,6 +14,7 @@ constexpr uint32_t kKernelEventMaximumBytes =
 enum class KernelEventKind : uint8_t {
   kProcessExited = 1,
   kFilesystemBindingAvailable = 2,
+  kBlockServiceBindingAvailable = 3,
 };
 
 constexpr uint32_t KernelEventMask(KernelEventKind kind) {
@@ -42,6 +43,15 @@ struct FilesystemBindingAvailableEvent {
   uint64_t binding_id;
 };
 
+struct BlockServiceBindingAvailableEvent {
+  uint32_t endpoint_id;
+  uint64_t owner_process_id;
+  uint16_t protocol_version;
+  uint16_t reserved;
+  uint64_t device_identity;
+  uint64_t binding_id;
+};
+
 inline bool EncodeKernelEvent(KernelEventKind kind, uint64_t sequence,
                               const uint8_t* payload, uint32_t payload_bytes,
                               uint8_t* output, uint32_t capacity,
@@ -58,9 +68,14 @@ inline bool EncodeKernelEvent(KernelEventKind kind, uint64_t sequence,
       (event_kind == static_cast<uint8_t>(
                          KernelEventKind::kFilesystemBindingAvailable) &&
        payload_bytes != 24) ||
+      (event_kind == static_cast<uint8_t>(
+                         KernelEventKind::kBlockServiceBindingAvailable) &&
+       payload_bytes != 32) ||
       (event_kind != static_cast<uint8_t>(KernelEventKind::kProcessExited) &&
        event_kind != static_cast<uint8_t>(
-                         KernelEventKind::kFilesystemBindingAvailable))) {
+                         KernelEventKind::kFilesystemBindingAvailable) &&
+       event_kind != static_cast<uint8_t>(
+                         KernelEventKind::kBlockServiceBindingAvailable))) {
     return false;
   }
   output[0] = kKernelEventVersion;
@@ -81,7 +96,7 @@ inline bool DecodeKernelEvent(const uint8_t* input, uint32_t length,
       length < kKernelEventHeaderBytes || input[0] != kKernelEventVersion ||
       input[1] < static_cast<uint8_t>(KernelEventKind::kProcessExited) ||
       input[1] > static_cast<uint8_t>(
-                     KernelEventKind::kFilesystemBindingAvailable)) {
+                     KernelEventKind::kBlockServiceBindingAvailable)) {
     return false;
   }
   const uint32_t payload_bytes = static_cast<uint32_t>(input[2]) |
@@ -94,7 +109,10 @@ inline bool DecodeKernelEvent(const uint8_t* input, uint32_t length,
        payload_bytes != 8) ||
       (input[1] == static_cast<uint8_t>(
                        KernelEventKind::kFilesystemBindingAvailable) &&
-       payload_bytes != 24)) {
+       payload_bytes != 24) ||
+      (input[1] == static_cast<uint8_t>(
+                       KernelEventKind::kBlockServiceBindingAvailable) &&
+       payload_bytes != 32)) {
     return false;
   }
   uint64_t sequence = 0;
@@ -178,6 +196,66 @@ inline bool EncodeFilesystemBindingPayload(
   output[15] = 0;
   for (uint32_t index = 0; index < 8; ++index)
     output[16 + index] = static_cast<uint8_t>(event.binding_id >> (index * 8));
+  return true;
+}
+
+inline bool DecodeBlockServiceBindingPayload(
+    const uint8_t* input, uint32_t length,
+    BlockServiceBindingAvailableEvent* event) {
+  if (input == nullptr || event == nullptr || length != 32) return false;
+  uint32_t endpoint = 0;
+  uint64_t owner = 0;
+  uint16_t protocol = 0;
+  uint16_t reserved = 0;
+  uint64_t device = 0;
+  uint64_t binding = 0;
+  for (uint32_t index = 0; index < 4; ++index)
+    endpoint |= static_cast<uint32_t>(input[index]) << (index * 8);
+  for (uint32_t index = 0; index < 8; ++index) {
+    owner |= static_cast<uint64_t>(input[4 + index]) << (index * 8);
+    device |= static_cast<uint64_t>(input[16 + index]) << (index * 8);
+    binding |= static_cast<uint64_t>(input[24 + index]) << (index * 8);
+  }
+  protocol = static_cast<uint16_t>(input[12]) |
+             (static_cast<uint16_t>(input[13]) << 8);
+  reserved = static_cast<uint16_t>(input[14]) |
+             (static_cast<uint16_t>(input[15]) << 8);
+  if (endpoint == 0 || owner == 0 || protocol == 0 || reserved != 0 ||
+      device == 0 || binding == 0) {
+    return false;
+  }
+  event->endpoint_id = endpoint;
+  event->owner_process_id = owner;
+  event->protocol_version = protocol;
+  event->reserved = 0;
+  event->device_identity = device;
+  event->binding_id = binding;
+  return true;
+}
+
+inline bool EncodeBlockServiceBindingPayload(
+    const BlockServiceBindingAvailableEvent& event, uint8_t* output,
+    uint32_t capacity) {
+  if (output == nullptr || capacity < 32 || event.endpoint_id == 0 ||
+      event.owner_process_id == 0 || event.protocol_version == 0 ||
+      event.reserved != 0 || event.device_identity == 0 ||
+      event.binding_id == 0) {
+    return false;
+  }
+  for (uint32_t index = 0; index < 4; ++index)
+    output[index] = static_cast<uint8_t>(event.endpoint_id >> (index * 8));
+  for (uint32_t index = 0; index < 8; ++index) {
+    output[4 + index] =
+        static_cast<uint8_t>(event.owner_process_id >> (index * 8));
+    output[16 + index] =
+        static_cast<uint8_t>(event.device_identity >> (index * 8));
+    output[24 + index] =
+        static_cast<uint8_t>(event.binding_id >> (index * 8));
+  }
+  output[12] = static_cast<uint8_t>(event.protocol_version);
+  output[13] = static_cast<uint8_t>(event.protocol_version >> 8);
+  output[14] = 0;
+  output[15] = 0;
   return true;
 }
 

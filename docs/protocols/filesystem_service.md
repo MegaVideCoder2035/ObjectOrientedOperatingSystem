@@ -289,6 +289,12 @@ existing path and eager directory population. V2 mounts start with local root
 object ID 1 and resolve children on demand. The two wire protocols remain
 separate; V2 requests never pass through the v1 codec.
 
+An OOFS v2 mount parameter names a block-service endpoint. VFS accepts that
+endpoint only when it has a live `BlockServiceBindingAvailable` event from the
+kernel, including the verified owner and kernel-issued device identity. A
+numeric endpoint in mount parameters or discovery is not sufficient. When the
+bound block process exits, VFS marks its OOFS mounts unavailable.
+
 The ring-3 EROFS process obtains the embedded image through the private
 boot-image capability, stages it in its address space, and serves read-only
 operations. It returns `kReadOnly` for create, write, and create-directory;

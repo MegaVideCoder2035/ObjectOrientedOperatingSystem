@@ -57,6 +57,15 @@ ProcessId g_erofs_process = 0;
 ProcessId g_ram_block_process = 0;
 ProcessId g_virtio_block_process = 0;
 uint64_t g_next_filesystem_binding_id = 1;
+uint64_t g_next_block_service_binding_id = 1;
+struct BlockServiceBindingState {
+  ProcessId owner;
+  EndpointId endpoint;
+  uint32_t device_identity;
+  uint64_t binding_id;
+  bool occupied;
+};
+BlockServiceBindingState g_block_service_bindings[16]{};
 EndpointId g_boot_image_endpoint = 0;
 uint8_t g_boot_image_request_buffer[kMaximumMessageSize]{};
 
@@ -74,6 +83,10 @@ extern "C" [[noreturn]] void EnterUserFromKernel(
 
 bool PublishProcessExitEvent(void*, ObjectId process) {
   if (process == 0) return false;
+  for (BlockServiceBindingState& binding : g_block_service_bindings) {
+    if (binding.occupied && binding.owner == process)
+      binding = BlockServiceBindingState{};
+  }
   g_kernel_events.UnsubscribeOwner(process);
   uint8_t payload[8]{};
   if (!ooos::core::EncodeProcessExitedPayload(process, payload,
@@ -132,6 +145,67 @@ MessageStatus RegisterFilesystemService(ProcessId process,
     return MessageStatus::kPermissionDenied;
   }
   ++g_next_filesystem_binding_id;
+  WakeList wakes;
+  (void)g_kernel_events.Pump(&g_messages.Endpoints(),
+                             g_processes.RootProcess(), &wakes);
+  ApplyMessageWakes(wakes);
+  return MessageStatus::kOk;
+}
+
+MessageStatus RegisterBlockService(ProcessId process, EndpointId endpoint,
+                                   Handle device_handle) {
+  HandleTable* handles = g_messages.Handles().Find(process);
+  uint32_t device_identity = 0;
+  ObjectId endpoint_owner = 0;
+  bool public_endpoint = false;
+  if (handles == nullptr ||
+      handles->ResolveDevice(device_handle, &device_identity) !=
+          MessageStatus::kOk ||
+      device_identity == 0 ||
+      g_messages.Endpoints().Owner(endpoint, &endpoint_owner) !=
+          MessageStatus::kOk ||
+      endpoint_owner != process ||
+      g_messages.Endpoints().Access(endpoint, &public_endpoint) !=
+          MessageStatus::kOk ||
+      !public_endpoint) {
+    return MessageStatus::kPermissionDenied;
+  }
+  for (const BlockServiceBindingState& binding : g_block_service_bindings) {
+    if (!binding.occupied) continue;
+    if (binding.owner == process) {
+      return binding.endpoint == endpoint &&
+                     binding.device_identity == device_identity
+                 ? MessageStatus::kOk
+                 : MessageStatus::kPermissionDenied;
+    }
+    if (binding.device_identity == device_identity)
+      return MessageStatus::kPermissionDenied;
+  }
+  BlockServiceBindingState* free_binding = nullptr;
+  for (BlockServiceBindingState& binding : g_block_service_bindings) {
+    if (!binding.occupied) {
+      free_binding = &binding;
+      break;
+    }
+  }
+  if (free_binding == nullptr || g_next_block_service_binding_id == 0)
+    return MessageStatus::kOutOfMemory;
+
+  const ooos::core::BlockServiceBindingAvailableEvent event{
+      endpoint, process, 1, 0, device_identity,
+      g_next_block_service_binding_id};
+  uint8_t payload[32]{};
+  if (!ooos::core::EncodeBlockServiceBindingPayload(event, payload,
+                                                     sizeof(payload)) ||
+      !g_kernel_events.Publish(
+          ooos::core::KernelEventKind::kBlockServiceBindingAvailable, payload,
+          sizeof(payload))) {
+    return MessageStatus::kQueueFull;
+  }
+  *free_binding = BlockServiceBindingState{
+      process, endpoint, device_identity, g_next_block_service_binding_id,
+      true};
+  ++g_next_block_service_binding_id;
   WakeList wakes;
   (void)g_kernel_events.Pump(&g_messages.Endpoints(),
                              g_processes.RootProcess(), &wakes);
@@ -3082,7 +3156,9 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
           ooos::core::KernelEventMask(
               ooos::core::KernelEventKind::kProcessExited) |
               ooos::core::KernelEventMask(
-                  ooos::core::KernelEventKind::kFilesystemBindingAvailable))) {
+                  ooos::core::KernelEventKind::kFilesystemBindingAvailable) |
+              ooos::core::KernelEventMask(
+                  ooos::core::KernelEventKind::kBlockServiceBindingAvailable))) {
     Panic("unable to subscribe VFS to kernel events");
   }
   WriteSerialLine("OOOS: ring-3 VFS service launched");
@@ -4137,6 +4213,15 @@ extern "C" void SyscallDispatch(uint64_t* registers, uint64_t* frame) {
   if (call == NativeSyscall::kRegisterFilesystemService) {
     const EndpointId endpoint = static_cast<EndpointId>(registers[8]);
     const MessageStatus status = RegisterFilesystemService(caller, endpoint);
+    registers[14] = MessageStatusValue(status);
+    if (status != MessageStatus::kOk) WriteRejectionMarker(status);
+    return;
+  }
+  if (call == NativeSyscall::kRegisterBlockService) {
+    const EndpointId endpoint = static_cast<EndpointId>(registers[8]);
+    const Handle device_handle = static_cast<Handle>(registers[9]);
+    const MessageStatus status =
+        RegisterBlockService(caller, endpoint, device_handle);
     registers[14] = MessageStatusValue(status);
     if (status != MessageStatus::kOk) WriteRejectionMarker(status);
     return;

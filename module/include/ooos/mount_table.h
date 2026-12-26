@@ -36,6 +36,9 @@ class MountTable {
   ServiceStatus Unmount(FolderId folder);
   // Marks every mount of `service` available or unavailable.
   ServiceStatus SetMountAvailable(ServiceId service, bool available);
+  // Marks v2 mounts unavailable when their bound block endpoint exits.
+  ServiceStatus SetBlockServiceAvailable(ServiceId block_service,
+                                         bool available);
   // Moves every mount from `previous_service` to `new_service` without
   // changing availability, for a restarted service that re-registered.
   ServiceStatus RebindMount(ServiceId previous_service,

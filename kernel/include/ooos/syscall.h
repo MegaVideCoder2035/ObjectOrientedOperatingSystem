@@ -34,6 +34,9 @@ enum class NativeSyscall : uint64_t {
   // Publish a kernel-verified filesystem endpoint binding. The kernel derives
   // the protocol version from trusted launch metadata; rdi is the endpoint.
   kRegisterFilesystemService = 19,
+  // Register a block endpoint against the caller's kernel-issued device
+  // capability. rdi is the endpoint and rsi is the device handle.
+  kRegisterBlockService = 20,
 };
 
 }  // namespace ooos

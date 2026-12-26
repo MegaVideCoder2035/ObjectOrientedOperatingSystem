@@ -371,10 +371,12 @@ the 14-image limit.
 `module/oofs_disk_format.cpp` implements bounded decoders for the superblock
 pair, root catalog, journal overlay map, object values, directory keys, extent
 records, and v1 B+ tree page-local invariants. `tools/oofs.cpp` formats a
-zeroed volume with the root object and empty directory index, and checks that
-bootstrap shape. The tool does not yet format user files, check arbitrary tree
-graphs, or replay a committed journal. The ring-3 module still has no block
-reader and does not mutate media.
+zeroed volume with the root object and empty directory index. Its checker walks
+object, directory, and extent B+ tree graphs, checks leaf links and separators,
+validates namespace parentage and extent coverage/non-overlap, and reads a
+structurally valid committed journal through a read-only metadata overlay. The
+tool does not format user files or replay a journal. The ring-3 module still
+has no block reader and does not mutate media.
 
 ### B+ tree pages and keys
 

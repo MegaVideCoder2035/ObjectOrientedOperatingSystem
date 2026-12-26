@@ -29,6 +29,7 @@ constexpr uint32_t kStartupInfoVersion = 2;
 constexpr uint32_t kMaximumOpenTokens = 32;
 constexpr uint32_t kMaximumFilesystemHandles = 16;
 constexpr uint32_t kMaximumFilesystemBindings = 16;
+constexpr uint32_t kMaximumBlockServiceBindings = 16;
 constexpr uint32_t kMaximumFileIdentities = 256;
 constexpr uint32_t kMaximumV2FolderIdentities = 512;
 
@@ -120,6 +121,15 @@ struct TrustedFilesystemBindingState {
   uint64_t binding_id;
 };
 
+struct TrustedBlockServiceBindingState {
+  bool occupied;
+  uint32_t endpoint;
+  uint64_t owner;
+  uint16_t protocol_version;
+  uint64_t device_identity;
+  uint64_t binding_id;
+};
+
 VfsState g_vfs;
 ListCursorState g_list_cursors[kMaximumListCursors];
 OpenTokenState g_open_tokens[kMaximumOpenTokens];
@@ -127,6 +137,8 @@ FileIdentityState g_file_identities[kMaximumFileIdentities];
 V2FolderIdentityState g_v2_folder_identities[kMaximumV2FolderIdentities];
 FilesystemHandleState g_filesystem_handles[kMaximumFilesystemHandles];
 TrustedFilesystemBindingState g_filesystem_bindings[kMaximumFilesystemBindings];
+TrustedBlockServiceBindingState
+    g_block_service_bindings[kMaximumBlockServiceBindings];
 uint32_t g_filesystem_reply_receive = kInvalidHandle;
 uint32_t g_filesystem_reply_endpoint = 0;
 uint64_t g_next_list_token = 1;
@@ -146,6 +158,8 @@ uint8_t g_filesystem_v2_response[
 ooos::ServiceStatus FindMount(ooos::FolderId folder,
                               ooos::MountInfo* mount);
 const TrustedFilesystemBindingState* FindAnyFilesystemBinding(
+    uint32_t endpoint);
+const TrustedBlockServiceBindingState* FindBlockServiceBinding(
     uint32_t endpoint);
 bool FilesystemV2Call(
     ooos::ServiceId service_endpoint,
@@ -482,7 +496,9 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
           ooos::module::OofsV2MountParameters parameters{};
           if (ooos::module::DecodeOofsV2MountParameters(
                   request.parameters, request.parameter_length, &parameters) !=
-              ooos::module::FilesystemV2CodecStatus::kOk) {
+                  ooos::module::FilesystemV2CodecStatus::kOk ||
+              FindBlockServiceBinding(parameters.block_service_endpoint) ==
+                  nullptr) {
             reply.status = ooos::ServiceStatus::kInvalidMount;
             break;
           }
@@ -1505,6 +1521,48 @@ void HandleKernelEventNotification(const uint8_t* bytes, uint32_t length,
     }
     return;
   }
+  if (wire_event.kind ==
+      ooos::core::KernelEventKind::kBlockServiceBindingAvailable) {
+    ooos::core::BlockServiceBindingAvailableEvent binding{};
+    if (!ooos::core::DecodeBlockServiceBindingPayload(
+            wire_event.payload, wire_event.payload_bytes, &binding) ||
+        binding.protocol_version != 1) {
+      return;
+    }
+    uint32_t send_handle = kInvalidHandle;
+    uint64_t actual_owner = 0;
+    if (Call(kOpenSendHandleWithOwner, binding.endpoint_id,
+             reinterpret_cast<uint64_t>(&send_handle),
+             reinterpret_cast<uint64_t>(&actual_owner)) != 0 ||
+        actual_owner != binding.owner_process_id) {
+      if (send_handle != kInvalidHandle) (void)Call(kClose, send_handle);
+      return;
+    }
+    (void)Call(kClose, send_handle);
+    for (uint32_t index = 0; index < kMaximumBlockServiceBindings; ++index) {
+      TrustedBlockServiceBindingState& existing =
+          g_block_service_bindings[index];
+      if (!existing.occupied || existing.endpoint != binding.endpoint_id)
+        continue;
+      if (existing.owner == binding.owner_process_id &&
+          existing.device_identity == binding.device_identity &&
+          existing.binding_id == binding.binding_id &&
+          existing.protocol_version == binding.protocol_version) {
+        return;
+      }
+      return;
+    }
+    for (uint32_t index = 0; index < kMaximumBlockServiceBindings; ++index) {
+      if (!g_block_service_bindings[index].occupied) {
+        g_block_service_bindings[index] = TrustedBlockServiceBindingState{
+            true, binding.endpoint_id, binding.owner_process_id,
+            binding.protocol_version, binding.device_identity,
+            binding.binding_id};
+        return;
+      }
+    }
+    return;
+  }
   if (wire_event.kind != ooos::core::KernelEventKind::kProcessExited) return;
   ooos::core::ProcessExitedEvent event{};
   if (!ooos::core::DecodeProcessExitedPayload(wire_event.payload,
@@ -1543,6 +1601,14 @@ void HandleKernelEventNotification(const uint8_t* bytes, uint32_t length,
     if (g_filesystem_bindings[index].occupied &&
         g_filesystem_bindings[index].owner == event.process_id) {
       g_filesystem_bindings[index] = TrustedFilesystemBindingState{};
+    }
+  }
+  for (uint32_t index = 0; index < kMaximumBlockServiceBindings; ++index) {
+    TrustedBlockServiceBindingState& binding =
+        g_block_service_bindings[index];
+    if (binding.occupied && binding.owner == event.process_id) {
+      (void)g_vfs.mounts.SetBlockServiceAvailable(binding.endpoint, false);
+      binding = TrustedBlockServiceBindingState{};
     }
   }
 }
@@ -1598,6 +1664,18 @@ const TrustedFilesystemBindingState* FindAnyFilesystemBinding(
     uint32_t endpoint) {
   for (const TrustedFilesystemBindingState& binding : g_filesystem_bindings) {
     if (binding.occupied && binding.endpoint == endpoint) return &binding;
+  }
+  return nullptr;
+}
+
+const TrustedBlockServiceBindingState* FindBlockServiceBinding(
+    uint32_t endpoint) {
+  for (const TrustedBlockServiceBindingState& binding :
+       g_block_service_bindings) {
+    if (binding.occupied && binding.endpoint == endpoint &&
+        binding.protocol_version == 1 && binding.device_identity != 0) {
+      return &binding;
+    }
   }
   return nullptr;
 }

@@ -10,7 +10,9 @@ bool KernelEventDispatcher::Subscribe(EndpointTable* endpoints, ObjectId owner,
   const uint32_t supported_mask =
       ooos::core::KernelEventMask(ooos::core::KernelEventKind::kProcessExited) |
       ooos::core::KernelEventMask(
-          ooos::core::KernelEventKind::kFilesystemBindingAvailable);
+          ooos::core::KernelEventKind::kFilesystemBindingAvailable) |
+      ooos::core::KernelEventMask(
+          ooos::core::KernelEventKind::kBlockServiceBindingAvailable);
   if ((event_mask & ~supported_mask) != 0) return false;
   ObjectId actual_owner = 0;
   if (endpoints->Owner(endpoint, &actual_owner) != MessageStatus::kOk ||
@@ -67,9 +69,16 @@ bool KernelEventDispatcher::Publish(ooos::core::KernelEventKind kind,
                                                  &event)) {
       return false;
     }
-  } else {
+  } else if (kind ==
+             ooos::core::KernelEventKind::kFilesystemBindingAvailable) {
     ooos::core::FilesystemBindingAvailableEvent event{};
     if (!ooos::core::DecodeFilesystemBindingPayload(
+            payload, payload_bytes, &event)) {
+      return false;
+    }
+  } else {
+    ooos::core::BlockServiceBindingAvailableEvent event{};
+    if (!ooos::core::DecodeBlockServiceBindingPayload(
             payload, payload_bytes, &event)) {
       return false;
     }

@@ -101,6 +101,28 @@ ServiceStatus MountTable::SetMountAvailable(ServiceId service,
   return found ? ServiceStatus::kOk : ServiceStatus::kNotFound;
 }
 
+ServiceStatus MountTable::SetBlockServiceAvailable(ServiceId block_service,
+                                                   bool available) {
+  if (block_service == 0) return ServiceStatus::kInvalidMount;
+  bool found = false;
+  for (uint32_t index = 0; index < count_; ++index) {
+    Entry& entry = entries_[index];
+    if (entry.protocol_version != kFilesystemProtocolVersion2 ||
+        entry.parameter_length < 4) {
+      continue;
+    }
+    const uint32_t endpoint = static_cast<uint32_t>(entry.parameters[0]) |
+                              (static_cast<uint32_t>(entry.parameters[1]) << 8) |
+                              (static_cast<uint32_t>(entry.parameters[2]) << 16) |
+                              (static_cast<uint32_t>(entry.parameters[3]) << 24);
+    if (endpoint == block_service) {
+      entry.available = available;
+      found = true;
+    }
+  }
+  return found ? ServiceStatus::kOk : ServiceStatus::kNotFound;
+}
+
 ServiceStatus MountTable::RebindMount(ServiceId previous_service,
                                       ServiceId new_service) {
   if (previous_service == 0 || new_service == 0)

@@ -287,6 +287,13 @@ Syscall 19 validates one public endpoint per authorized process. Keep VFS
 lookup keyed by endpoint, verified owner, and protocol version; do not infer
 protocol selection from discovery names.
 
+Block-service bindings derive device identity from a caller-owned kernel
+device handle. Validate both the handle type and endpoint owner in the kernel,
+then validate the event sender and current endpoint owner in VFS. Keep block
+binding state separate from filesystem binding state. Mount parameters carry
+an endpoint selector only; they must not carry authority or a claimed device
+identity.
+
 Mount records retain the protocol version selected from a trusted binding.
 Reject unsupported versions before installing mount state, so a failed mount
 cannot leave a route that later code might interpret with another codec.
@@ -303,3 +310,9 @@ checks in this codec and cross-page invariants in the tree walker/checker:
 separator bounds, global child uniqueness, sibling ordering, parent/child
 consistency, and physical extent overlap require traversal state. Checksum and
 digest work remains deferred per the accepted storage plan.
+
+The host checker owns cross-page validation: global page uniqueness, internal
+separator ranges, sibling-chain order, namespace reachability, extent coverage,
+and physical overlap. Keep that state out of the page codec. Journal reads use
+a bounded overlay lookup so a committed metadata image is inspected without
+changing the input image.

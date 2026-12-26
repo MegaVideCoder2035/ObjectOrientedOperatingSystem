@@ -1,9 +1,14 @@
 #include <array>
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
+#include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "ooos/oofs_disk_format.h"
 #include "ooos/wire.h"
@@ -83,6 +88,205 @@ bool ReadBlock(std::ifstream& input, uint64_t index, Block* block) {
   input.seekg(static_cast<std::streamoff>(index * kBlockBytes));
   input.read(reinterpret_cast<char*>(block->data()), block->size());
   return input.gcount() == static_cast<std::streamsize>(block->size());
+}
+
+bool ReadVolumeBlock(std::ifstream& input,
+                     const ooos::module::OofsV1JournalView& journal,
+                     uint64_t home_block, Block* block) {
+  if (journal.committed) {
+    uint64_t image_block = 0;
+    const ooos::module::OofsDiskStatus status =
+        ooos::module::FindOofsV1JournalImage(journal, home_block,
+                                             &image_block);
+    if (status == ooos::module::OofsDiskStatus::kOk)
+      return ReadBlock(input, image_block, block);
+    if (status != ooos::module::OofsDiskStatus::kNotFound) return false;
+  }
+  return ReadBlock(input, home_block, block);
+}
+
+int CompareKey(ooos::module::OofsV1TreeKind kind, const uint8_t* left,
+               const uint8_t* right) {
+  if (kind == ooos::module::OofsV1TreeKind::kObject) {
+    const uint64_t left_id = ooos::wire::Read64(left);
+    const uint64_t right_id = ooos::wire::Read64(right);
+    return left_id < right_id ? -1 : left_id > right_id ? 1 : 0;
+  }
+  if (kind == ooos::module::OofsV1TreeKind::kExtent) {
+    const uint64_t left_id = ooos::wire::Read64(left);
+    const uint64_t right_id = ooos::wire::Read64(right);
+    if (left_id != right_id) return left_id < right_id ? -1 : 1;
+    const uint64_t left_offset = ooos::wire::Read64(left + 8);
+    const uint64_t right_offset = ooos::wire::Read64(right + 8);
+    return left_offset < right_offset ? -1 : left_offset > right_offset ? 1
+                                                                        : 0;
+  }
+  const uint64_t left_parent = ooos::wire::Read64(left);
+  const uint64_t right_parent = ooos::wire::Read64(right);
+  if (left_parent != right_parent)
+    return left_parent < right_parent ? -1 : 1;
+  const uint8_t left_length = left[8];
+  const uint8_t right_length = right[8];
+  const uint32_t common = left_length < right_length ? left_length : right_length;
+  for (uint32_t index = 0; index < common; ++index) {
+    if (left[9 + index] != right[9 + index])
+      return left[9 + index] < right[9 + index] ? -1 : 1;
+  }
+  return left_length < right_length ? -1 : left_length > right_length ? 1 : 0;
+}
+
+struct ObjectRecord {
+  uint8_t kind;
+  uint64_t parent_id;
+  uint64_t logical_size;
+};
+
+struct DirectoryRecord {
+  uint64_t parent_id;
+  uint64_t object_id;
+  std::string name;
+};
+
+struct ExtentRecord {
+  ooos::module::OofsV1ExtentView extent;
+};
+
+struct LeafLink {
+  uint64_t block;
+  uint64_t right_sibling;
+};
+
+struct TreeWalkState {
+  std::ifstream* input;
+  const ooos::module::OofsV1JournalView* journal;
+  uint64_t volume_block_count;
+  uint64_t catalog_generation;
+  ooos::module::OofsV1TreeKind kind;
+  std::set<uint64_t>* metadata_blocks;
+  std::vector<LeafLink> leaves;
+  std::map<uint64_t, ObjectRecord>* objects;
+  std::vector<DirectoryRecord>* directories;
+  std::vector<ExtentRecord>* extents;
+};
+
+struct PageSummary {
+  bool has_keys = false;
+  uint8_t level = 0;
+  uint16_t key_bytes = 0;
+  std::array<uint8_t, ooos::module::kOofsV1DirectoryKeyBytes> minimum{};
+  std::array<uint8_t, ooos::module::kOofsV1DirectoryKeyBytes> maximum{};
+};
+
+bool WalkPage(TreeWalkState* state, uint64_t page_block, uint32_t depth,
+              bool is_root, PageSummary* summary) {
+  if (state == nullptr || state->input == nullptr || state->journal == nullptr ||
+      state->metadata_blocks == nullptr || summary == nullptr || depth > 63 ||
+      !state->metadata_blocks->insert(page_block).second) {
+    return false;
+  }
+  Block block{};
+  if (!ReadVolumeBlock(*state->input, *state->journal, page_block, &block))
+    return false;
+  ooos::module::OofsV1BtreePageView page{};
+  if (ooos::module::DecodeOofsV1BtreePage(
+          block.data(), page_block, state->volume_block_count,
+          state->catalog_generation, state->kind, &page) !=
+          ooos::module::OofsDiskStatus::kOk) {
+    return false;
+  }
+  summary->level = page.level;
+  summary->key_bytes = page.key_bytes;
+  if (page.level == 0) {
+    if (page.entry_count == 0 && !is_root) return false;
+    state->leaves.push_back(LeafLink{page_block, page.right_sibling});
+    for (uint32_t index = 0; index < page.entry_count; ++index) {
+      const uint8_t* entry = page.entries + index * page.entry_stride;
+      if (index == 0) {
+        for (uint32_t byte = 0; byte < page.key_bytes; ++byte)
+          summary->minimum[byte] = entry[byte];
+      }
+      for (uint32_t byte = 0; byte < page.key_bytes; ++byte)
+        summary->maximum[byte] = entry[byte];
+      summary->has_keys = true;
+      if (state->kind == ooos::module::OofsV1TreeKind::kObject) {
+        ooos::module::OofsV1ObjectView object{};
+        const uint64_t object_id = ooos::wire::Read64(entry);
+        if (ooos::module::DecodeOofsV1ObjectValue(
+                object_id, entry + page.key_bytes, &object) !=
+            ooos::module::OofsDiskStatus::kOk ||
+            !state->objects->emplace(
+                object_id,
+                ObjectRecord{object.kind, object.parent_id,
+                             object.logical_size})
+                 .second) {
+          return false;
+        }
+      } else if (state->kind ==
+                 ooos::module::OofsV1TreeKind::kDirectory) {
+        ooos::module::OofsV1DirectoryKeyView key{};
+        if (ooos::module::DecodeOofsV1DirectoryKey(entry, &key) !=
+            ooos::module::OofsDiskStatus::kOk) {
+          return false;
+        }
+        std::string name(reinterpret_cast<const char*>(key.name),
+                         key.name_length);
+        state->directories->push_back(DirectoryRecord{
+            key.parent_id, ooos::wire::Read64(entry + page.key_bytes),
+            std::move(name)});
+      } else if (state->kind == ooos::module::OofsV1TreeKind::kExtent) {
+        ooos::module::OofsV1ExtentView extent{};
+        if (ooos::module::DecodeOofsV1ExtentRecord(
+                entry, entry + page.key_bytes, state->volume_block_count,
+                &extent) != ooos::module::OofsDiskStatus::kOk) {
+          return false;
+        }
+        state->extents->push_back(ExtentRecord{extent});
+      }
+    }
+    return true;
+  }
+
+  for (uint32_t child_index = 0; child_index <= page.entry_count;
+       ++child_index) {
+    const uint8_t* separator = nullptr;
+    uint64_t child_block = page.first_child;
+    if (child_index != 0) {
+      const uint8_t* internal_entry =
+          page.entries + (child_index - 1) * page.entry_stride;
+      separator = internal_entry;
+      child_block = ooos::wire::Read64(internal_entry + page.key_bytes);
+    }
+    PageSummary child{};
+    if (!WalkPage(state, child_block, depth + 1, false, &child) ||
+        child.level + 1 != page.level || !child.has_keys) {
+      return false;
+    }
+    if (child_index == 0) {
+      summary->minimum = child.minimum;
+      summary->has_keys = true;
+    } else if (CompareKey(state->kind, separator, child.minimum.data()) != 0 ||
+               CompareKey(state->kind, summary->maximum.data(),
+                          child.minimum.data()) >= 0) {
+      return false;
+    }
+    summary->maximum = child.maximum;
+    summary->level = page.level;
+    summary->key_bytes = page.key_bytes;
+  }
+  return summary->has_keys;
+}
+
+bool WalkTree(TreeWalkState* state, uint64_t root) {
+  if (state == nullptr || root == 0) return true;
+  PageSummary summary{};
+  if (!WalkPage(state, root, 0, true, &summary)) return false;
+  for (uint32_t index = 0; index < state->leaves.size(); ++index) {
+    const uint64_t expected = index + 1 < state->leaves.size()
+                                  ? state->leaves[index + 1].block
+                                  : 0;
+    if (state->leaves[index].right_sibling != expected) return false;
+  }
+  return true;
 }
 
 void BuildSuperblock(uint64_t block_count, const uint8_t* uuid, Block* block) {
@@ -232,46 +436,144 @@ bool Check(const std::string& path) {
   ooos::module::OofsV1JournalView journal{};
   if (ooos::module::DecodeOofsV1Journal(
           header_block.data(), marker_block.data(), physical_block_count,
-          &journal) != ooos::module::OofsDiskStatus::kOk ||
-      journal.committed) {
-    std::cerr << "oofs: invalid or committed journal is outside this checker\n";
+          &journal) != ooos::module::OofsDiskStatus::kOk) {
+    std::cerr << "oofs: invalid journal\n";
+    return false;
+  }
+  if (!ReadVolumeBlock(input, journal, 18, &catalog_block)) {
+    std::cerr << "oofs: cannot read effective root catalog\n";
     return false;
   }
   ooos::module::OofsV1RootCatalogView catalog{};
   if (ooos::module::DecodeOofsV1RootCatalog(
           catalog_block.data(), physical_block_count, &catalog) !=
           ooos::module::OofsDiskStatus::kOk ||
-      catalog.object_root != 19 || catalog.directory_root != 20 ||
-      catalog.extent_root != 0 || catalog.allocation_bitmap_root != 0) {
-    std::cerr << "oofs: invalid or non-bootstrap root catalog\n";
+      catalog.allocation_bitmap_root != 0) {
+    std::cerr << "oofs: invalid root catalog or unsupported bitmap tree\n";
     return false;
   }
-  Block object_page_block{};
-  Block directory_page_block{};
-  if (!ReadBlock(input, catalog.object_root, &object_page_block) ||
-      !ReadBlock(input, catalog.directory_root, &directory_page_block)) {
-    std::cerr << "oofs: truncated root B+ tree page\n";
+  std::set<uint64_t> metadata_blocks;
+  metadata_blocks.insert(ooos::module::kOofsV1RootCatalogBlock);
+  std::map<uint64_t, ObjectRecord> objects;
+  std::vector<DirectoryRecord> directories;
+  std::vector<ExtentRecord> extents;
+  TreeWalkState object_tree{};
+  object_tree.input = &input;
+  object_tree.journal = &journal;
+  object_tree.volume_block_count = physical_block_count;
+  object_tree.catalog_generation = catalog.generation;
+  object_tree.kind = ooos::module::OofsV1TreeKind::kObject;
+  object_tree.metadata_blocks = &metadata_blocks;
+  object_tree.objects = &objects;
+  object_tree.directories = &directories;
+  object_tree.extents = &extents;
+  TreeWalkState directory_tree = object_tree;
+  directory_tree.kind = ooos::module::OofsV1TreeKind::kDirectory;
+  TreeWalkState extent_tree = object_tree;
+  extent_tree.kind = ooos::module::OofsV1TreeKind::kExtent;
+  if (!WalkTree(&object_tree, catalog.object_root) ||
+      !WalkTree(&directory_tree, catalog.directory_root) ||
+      !WalkTree(&extent_tree, catalog.extent_root)) {
+    std::cerr << "oofs: invalid B+ tree structure or leaf chain\n";
     return false;
   }
-  ooos::module::OofsV1BtreePageView object_page{};
-  ooos::module::OofsV1BtreePageView directory_page{};
-  if (ooos::module::DecodeOofsV1BtreePage(
-          object_page_block.data(), catalog.object_root, physical_block_count,
-          catalog.generation, ooos::module::OofsV1TreeKind::kObject,
-          &object_page) != ooos::module::OofsDiskStatus::kOk ||
-      object_page.level != 0 || object_page.entry_count != 1 ||
-      ooos::wire::Read64(object_page.entries) != 1 ||
-      ooos::module::DecodeOofsV1BtreePage(
-          directory_page_block.data(), catalog.directory_root,
-          physical_block_count, catalog.generation,
-          ooos::module::OofsV1TreeKind::kDirectory, &directory_page) !=
-          ooos::module::OofsDiskStatus::kOk ||
-      directory_page.level != 0 || directory_page.entry_count != 0) {
-    std::cerr << "oofs: invalid bootstrap root trees\n";
+  const auto root = objects.find(1);
+  if (root == objects.end() || root->second.kind != 1 ||
+      root->second.parent_id != 0 || root->second.logical_size != 0) {
+    std::cerr << "oofs: root object is missing or malformed\n";
     return false;
   }
-  std::cout << "valid OOFS v1 empty-root image: " << physical_block_count
-            << " blocks\n";
+
+  std::map<uint64_t, uint32_t> directory_reference_count;
+  for (const DirectoryRecord& directory : directories) {
+    const auto parent = objects.find(directory.parent_id);
+    const auto child = objects.find(directory.object_id);
+    if (parent == objects.end() || parent->second.kind != 1 ||
+        child == objects.end() || directory.object_id == 1 ||
+        child->second.parent_id != directory.parent_id) {
+      std::cerr << "oofs: directory entry has an invalid parent or child\n";
+      return false;
+    }
+    ++directory_reference_count[directory.object_id];
+  }
+  for (const auto& [object_id, object] : objects) {
+    if (object_id != 1 &&
+        (object.parent_id == 0 || directory_reference_count[object_id] != 1)) {
+      std::cerr << "oofs: object is orphaned or multiply linked\n";
+      return false;
+    }
+  }
+  std::map<uint64_t, uint8_t> parent_state;
+  parent_state[1] = 2;
+  for (const auto& [object_id, object] : objects) {
+    if (parent_state[object_id] == 2) continue;
+    std::vector<uint64_t> path_ids;
+    uint64_t current = object_id;
+    while (current != 1 && parent_state[current] == 0) {
+      const auto record = objects.find(current);
+      if (record == objects.end()) {
+        std::cerr << "oofs: parent chain references a missing object\n";
+        return false;
+      }
+      parent_state[current] = 1;
+      path_ids.push_back(current);
+      current = record->second.parent_id;
+    }
+    if (current != 1 && parent_state[current] == 1) {
+      std::cerr << "oofs: object parent cycle detected\n";
+      return false;
+    }
+    for (uint64_t visited : path_ids) parent_state[visited] = 2;
+  }
+
+  std::map<uint64_t, uint64_t> next_logical_offset;
+  std::vector<std::pair<uint64_t, uint64_t>> physical_ranges;
+  for (uint32_t index = 0; index < extents.size(); ++index) {
+    const auto& extent = extents[index].extent;
+    const auto object = objects.find(extent.object_id);
+    if (object == objects.end() || object->second.kind != 2 ||
+        extent.logical_offset != next_logical_offset[extent.object_id] ||
+        extent.logical_offset > object->second.logical_size ||
+        extent.logical_bytes > object->second.logical_size -
+                                   extent.logical_offset) {
+      std::cerr << "oofs: file extents are missing, overlapping, or oversized\n";
+      return false;
+    }
+    if (extent.valid_bytes_in_final_block != kBlockBytes &&
+        index + 1 < extents.size() &&
+        extents[index + 1].extent.object_id == extent.object_id) {
+      std::cerr << "oofs: a partial physical block is not the final extent\n";
+      return false;
+    }
+    next_logical_offset[extent.object_id] += extent.logical_bytes;
+    physical_ranges.emplace_back(extent.physical_start_block,
+                                 extent.physical_start_block +
+                                     extent.block_count);
+  }
+  for (const auto& [object_id, object] : objects) {
+    if (object.kind == 2 &&
+        next_logical_offset[object_id] != object.logical_size) {
+      std::cerr << "oofs: file extent coverage does not match logical size\n";
+      return false;
+    }
+  }
+  std::sort(physical_ranges.begin(), physical_ranges.end());
+  uint64_t previous_end = 0;
+  for (const auto& [first_block, end_block] : physical_ranges) {
+    if (first_block < previous_end) {
+      std::cerr << "oofs: physical file extents overlap\n";
+      return false;
+    }
+    auto metadata = metadata_blocks.lower_bound(first_block);
+    if (metadata != metadata_blocks.end() && *metadata < end_block) {
+      std::cerr << "oofs: file extent overlaps a metadata page\n";
+      return false;
+    }
+    previous_end = end_block;
+  }
+  std::cout << "valid OOFS v1 image: " << physical_block_count
+            << " blocks, " << objects.size() << " objects, "
+            << directories.size() << " directory entries\n";
   return true;
 }
 

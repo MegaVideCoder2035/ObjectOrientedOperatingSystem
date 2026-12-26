@@ -558,3 +558,16 @@ full are still open boundaries.
   returned `kIoError` without sending a request. The VFS now returns the
   explicit `kUnsupported` status until transactional v2 mutation dispatch is
   implemented. The module build passed; no tests were run.
+
+## OOFS checker and block binding review (2026-12-26)
+
+- Finding 49 (fixed): the B+ tree page decoder rejected every zero-entry leaf,
+  but the specified bootstrap image uses an empty root leaf for its directory
+  index. The decoder now accepts an empty leaf only when traversal identifies
+  it as the tree root; empty non-root leaves remain invalid.
+- Reviewed the host tree walk for global page reuse, child separator bounds,
+  leaf-chain order, directory parent/link consistency, object parent cycles,
+  extent coverage, and physical overlap. Reviewed block registration for
+  handle ownership, endpoint ownership, kernel-derived device identity, and
+  VFS invalidation on owner exit. No additional correctness issue was found.
+- The checker and ABI builds were run; no tests were run.

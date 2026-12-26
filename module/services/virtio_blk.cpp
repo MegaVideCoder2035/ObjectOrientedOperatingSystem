@@ -36,6 +36,8 @@ constexpr uint64_t kDeviceMmioRead =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceMmioRead);
 constexpr uint64_t kDeviceMmioWrite =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kDeviceMmioWrite);
+constexpr uint64_t kRegisterBlockService =
+    static_cast<uint64_t>(ooos::module::NativeSyscall::kRegisterBlockService);
 
 constexpr uint32_t kStartupInfoVersion = 2;
 constexpr uint32_t kQueueSize = 8;
@@ -579,6 +581,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   if (!InitializeDevice(device_handle) ||
       Call(kCreateEndpoint, 1, reinterpret_cast<uint64_t>(&receive_handle),
            reinterpret_cast<uint64_t>(&service_endpoint)) != 0 ||
+      Call(kRegisterBlockService, service_endpoint, device_handle) != 0 ||
       !RegisterService(discovery_endpoint, service_endpoint)) {
     Fail();
   }
