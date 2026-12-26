@@ -81,6 +81,7 @@ $(BUILD)/vfs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/vfs.cpp \
 	$(ROOT)/module/include/ooos/vfs_namespace.h \
 	$(ROOT)/module/include/ooos/mount_table.h \
 	$(ROOT)/module/include/ooos/filesystem_protocol.h \
+	$(ROOT)/module/include/ooos/filesystem_v2_protocol.h \
 	$(ROOT)/module/include/ooos/vfs_file_protocol.h \
 	$(ROOT)/module/include/ooos/vfs_object_operations.h \
 	$(ROOT)/module/include/ooos/vfs_object_protocol.h \
@@ -149,6 +150,7 @@ $(BUILD)/vfs.elf: $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 	$(BUILD)/discovery_protocol.o $(BUILD)/filesystem_protocol.o \
 	$(BUILD)/vfs_file_protocol.o $(BUILD)/vfs_object_protocol.o \
 	$(BUILD)/vfs_object_operations.o $(BUILD)/vfs_object_dispatcher.o \
+	$(BUILD)/filesystem_v2_protocol.o \
 	$(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
@@ -156,6 +158,7 @@ $(BUILD)/vfs.elf: $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 		$(BUILD)/discovery_protocol.o $(BUILD)/filesystem_protocol.o \
 		$(BUILD)/vfs_file_protocol.o $(BUILD)/vfs_object_protocol.o \
 		$(BUILD)/vfs_object_operations.o $(BUILD)/vfs_object_dispatcher.o \
+		$(BUILD)/filesystem_v2_protocol.o \
 		$(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 

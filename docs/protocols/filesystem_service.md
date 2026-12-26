@@ -260,11 +260,20 @@ fields use WriteRange. Save-ID, empty, and OOFS mount-parameter helpers are
 also encoded. Full transaction state and receipt semantics remain in `oofs.md`
 and are not implemented by this codec.
 
-The common envelope and enum values are now encoded in
-`module/protocols/filesystem_v2_protocol.cpp`. Per-operation payload layouts,
-revision rules, transaction admission, receipts, and durable save behavior
-remain proposals in `oofs.md`; VFS does not yet negotiate or dispatch v2, and
-no OOFS service consumes this codec yet.
+The common envelope and enum values are encoded in
+`module/protocols/filesystem_v2_protocol.cpp`. VFS now admits a v2 mount only
+from a matching kernel-issued binding, validates the 20-byte OOFS block-range
+parameters, and sends the v2 Mount request. Its object API can resolve a name
+with v2 Lookup and read file data with 64-bit object IDs and offsets. VFS maps
+mounted local directory IDs to global folder IDs and keeps file identities
+opaque to clients. The current local-directory map is bounded; a full map
+returns a table-full status instead of reusing an ID.
+
+VFS consumes v2 Enumerate directory pages for List and records local directory
+IDs only as callers visit them. It requests bounded pages and returns opaque
+VFS folder IDs and file identities. Revision rules, transaction admission,
+receipts, and durable save behavior remain proposals in `oofs.md`. No OOFS
+service consumes the v2 mount path yet.
 
 VFS may select v1 or v2 only from a kernel-issued trusted mount binding that
 associates the service endpoint, its verified owner, and the protocol version.
@@ -273,10 +282,12 @@ the version or authorize a mount. The kernel authorizes a protocol version at
 module launch; syscall 19 lets that module register an endpoint it owns. The
 kernel validates ownership and publishes a private
 `FilesystemBindingAvailable` event. VFS stores the verified binding and
-requires protocol v1 for its current filesystem bridge. A mount is admitted
+requires the version selected by the trusted binding. A mount is admitted
 only after VFS finds a trusted binding, and its mount record stores the
-selected protocol version with the endpoint and parameters. Bindings for v2
-are recognized but rejected by mount until v2 dispatch is available.
+selected protocol version with the endpoint and parameters. V1 mounts use the
+existing path and eager directory population. V2 mounts start with local root
+object ID 1 and resolve children on demand. The two wire protocols remain
+separate; V2 requests never pass through the v1 codec.
 
 The ring-3 EROFS process obtains the embedded image through the private
 boot-image capability, stages it in its address space, and serves read-only
