@@ -18,7 +18,8 @@ void* memmove(void* destination, const void* source, size_t count) {
   uint8_t* output = static_cast<uint8_t*>(destination);
   const uint8_t* input = static_cast<const uint8_t*>(source);
   if (output == input || count == 0) return destination;
-  if (output < input) {
+  if (reinterpret_cast<uintptr_t>(output) <
+      reinterpret_cast<uintptr_t>(input)) {
     for (size_t index = 0; index < count; ++index) {
       output[index] = input[index];
     }

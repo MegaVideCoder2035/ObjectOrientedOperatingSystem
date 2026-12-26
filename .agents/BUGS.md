@@ -501,8 +501,8 @@ full are still open boundaries.
 - Reviewed ELF heap bounds, page-rounded syscall growth and rollback, allocator
   arena setup, malloc alignment and size arithmetic, calloc overflow handling,
   realloc failure preservation, and shared runtime helpers.
-- Finding 42: `core/runtime.cpp::memmove` compares unrelated object pointers
-  directly to choose copy direction. C++ does not provide a portable ordering
-  for unrelated pointers, even though the operation is valid for disjoint
-  objects. Compare their integer address representations instead. Fix is
-  pending; this review did not run tests.
+- Finding 42 (fixed): `core/runtime.cpp::memmove` compared unrelated object
+  pointers directly to choose copy direction. C++ does not provide a portable
+  ordering for unrelated pointers, even though the operation is valid for
+  disjoint objects. It now compares their integer address representations.
+  Userspace and kernel compile checks passed; no tests were run.
