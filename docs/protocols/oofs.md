@@ -9,9 +9,12 @@ writes 26 four-block files through the volume adapter, checks no-space
 preservation, verifies all contents from a fresh process, and validates the
 full image with `oofs check`. A separate formatted image persists a 64 KiB
 file with a cross-block write across process restart. Mutable files can use one
-contiguous extent up to one bitmap group (128 MiB), streamed through one 4 KiB
-workspace; fragmented multi-extent files are not implemented. The formatter
-initializes one indexed bitmap block per allocation
+contiguous extent up to one bitmap group (128 MiB), or two extents across
+bitmap groups up to 256 MiB, streamed through one 4 KiB workspace. The
+formatted-image integration writes across the 128 MiB logical extent boundary,
+reopens the image, then shrinks the file to one extent and checks it. The
+extent index still uses one leaf and mutations reject updates that require a
+split. The formatter initializes one indexed bitmap block per allocation
 group, and allocation can cross groups. An image-backed test requests a
 contiguous run larger than the remaining space in group 0, verifies allocation
 from group 1 after restart, and runs the checker;
@@ -25,7 +28,8 @@ and committed replay, and the image checker accepts both results. These tests
 do not establish power-loss behavior on a persistent QEMU disk. VFS v4 routes
 create-file, write-range, and resize through filesystem v2 with sender-bound
 tokens and revision checks. Bitmap-index splits, on-demand group creation,
-files beyond one contiguous bitmap group, remove/move, multi-object transactions, and
+files beyond two extents, extent and bitmap B+ tree splits, remove/move,
+multi-object transactions, and
 durable-device fault tests remain incomplete. The filesystem v2 common envelope and v4 dispatcher are
 implemented alongside their payload codecs. The design direction is approved: one
 ring-3 VFS process receives every application filesystem request, and one

@@ -77,6 +77,12 @@ test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	$(OOFS_IMAGE_TEST) group-write $(BUILD)/oofs-groups.img; \
 	$(OOFS_IMAGE_TEST) group-verify $(BUILD)/oofs-groups.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-groups.img; \
+	$(OOFS_TOOL) format $(BUILD)/oofs-multi-extent.img 65536 \
+		00000000000000000000000000000006; \
+	$(OOFS_IMAGE_TEST) multi-write $(BUILD)/oofs-multi-extent.img; \
+	$(OOFS_IMAGE_TEST) multi-shrink $(BUILD)/oofs-multi-extent.img; \
+	$(OOFS_IMAGE_TEST) multi-verify $(BUILD)/oofs-multi-extent.img; \
+	$(OOFS_TOOL) check $(BUILD)/oofs-multi-extent.img; \
 	echo "Host unit tests passed"
 
 $(OOFS_IMAGE_TEST): $(ROOT)/tests/integration/oofs_image_test.cpp \

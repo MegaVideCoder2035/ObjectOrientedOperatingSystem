@@ -9,7 +9,8 @@
 namespace ooos::module {
 
 constexpr uint32_t kOofsV1MaximumMutableFileBlocks =
-    static_cast<uint32_t>(kOofsV1BitmapGroupBlocks);
+    static_cast<uint32_t>(2 * kOofsV1BitmapGroupBlocks);
+constexpr uint32_t kOofsV1MaximumMutableFileExtents = 2;
 constexpr uint64_t kOofsV1MaximumMutableFileBytes =
     static_cast<uint64_t>(kOofsV1MaximumMutableFileBlocks) *
     kOofsV1FilesystemBlockBytes;
@@ -50,9 +51,9 @@ enum class OofsVolumeStatus {
   kOutcomeUnknown,
 };
 
-// Writable OOFS volume adapter. The first mutation operations use in-place
-// leaf updates protected by the redo journal; data-block allocation is added
-// separately so this type never claims a write is durable without a flush.
+// Writable OOFS volume adapter. Mutations use redo-journaled metadata updates
+// and copy-on-write data blocks; each file is bounded to two extents until
+// general extent-tree growth is implemented.
 class OofsVolume {
  public:
   OofsVolume() = default;

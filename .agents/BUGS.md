@@ -692,3 +692,14 @@ full are still open boundaries.
   that test reserve 128 MiB on the stack. The fixture now uses an explicit 16
   KiB payload and a separate 64 KiB sparse-resize test verifies block-streamed
   persistence across process restart.
+
+## OOFS multi-extent mutation review (2026-12-27)
+
+- Bug search: reviewed extent collection, group-run allocation, block streaming,
+  extent-leaf replacement, journal admission, and the formatted-image restart
+  path. The 128 MiB boundary test creates two extents, verifies bytes across
+  the boundary after restart, shrinks the file, and verifies the resulting
+  one-extent file after another restart; `oofs check` accepts the image. No new
+  correctness finding was identified. Mutation still supports at most two
+  extents in one extent-tree leaf. Extent/bitmap tree splits, on-demand bitmap
+  groups, and hardware power-loss validation remain outstanding.

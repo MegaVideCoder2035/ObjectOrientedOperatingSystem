@@ -34,10 +34,11 @@ This file tracks concrete readability and maintenance work. It complements
   and block-service boundary.
 - `OofsVolume` owns journaled storage mutations and refreshes the read view only
   after durable completion. It streams copy-on-write data through a 4 KiB
-  workspace and supports one contiguous extent up to one bitmap group. Bitmap
-  scans evict clean pages from a bounded cache; all dirty bitmap pages enter
-  the same journal plan. The formatter still builds a single-leaf bitmap index
-  and establishes all groups at format time. The OOFS service allocates one
+  workspace and supports up to two extents across bitmap groups. Bitmap scans
+  evict clean pages from a bounded cache; all dirty bitmap pages enter the
+  same journal plan. The extent and bitmap indexes remain single-leaf trees,
+  and the formatter establishes all bitmap groups at format time. The OOFS
+  service allocates one
   heap-backed mutation workspace at startup and shares it across mounts. A
   volume without a supplied workspace rejects mutations. Preserve request
   serialization or add per-request workspaces before introducing concurrent
@@ -112,14 +113,19 @@ This file tracks concrete readability and maintenance work. It complements
   testing.
 - 2026-12-27: replaced whole-file staging with one-block streaming for OOFS
   copy-on-write. A formatted-image test grows a file to 64 KiB, writes across a
-  block boundary, restarts the verifier process, and checks the image. Keep the
-  one-contiguous-extent/one-bitmap-group limit explicit until multi-extent
-  allocation is implemented.
+  block boundary, restarts the verifier process, and checks the image. At that
+  point the implementation supported one contiguous extent; later entries
+  below record its extension to multiple extents.
 - 2026-12-27: added a formatted 256 MiB image case whose contiguous allocation
   is two blocks larger than the free run in bitmap group 0. OOFS allocates in
   group 1, survives a process restart, and passes the full image checker. This
-  covers cross-group search; it does not add multi-extent files or groups at
-  mount time.
+  independently covers cross-group search. Bitmap groups still must be
+  present in the formatted index.
+- 2026-12-27: extended file replacement to two logical extents. A formatted
+  image test writes across the 128 MiB extent boundary, verifies it after a
+  process restart, then shrinks the file and verifies the replacement after a
+  second restart. The extent tree remains one leaf and the two-extent limit is
+  explicit until tree splitting and general extent counts are implemented.
 - 2026-12-27: moved OOFS mutation scratch out of static storage and out of each
   volume object. The service now obtains one process-heap extent at startup and
   passes that shared workspace to mounted volumes; host tests cover supplied

@@ -121,7 +121,9 @@ int main(int argc, char** argv) {
                            mode.find("interrupt") != std::string::npos ||
                            mode.find("verify-") == 0;
   const bool group_image = mode.find("group-") == 0;
-  const uint64_t image_blocks = fault_image ? 32 : group_image ? 65536 : 128;
+  const bool multi_extent_image = mode.find("multi-") == 0;
+  const uint64_t image_blocks =
+      fault_image ? 32 : group_image || multi_extent_image ? 65536 : 128;
   ooos::module::OofsMutationWorkspace workspace{};
   ooos::module::OofsVolume volume;
   volume.SetMutationWorkspace(&workspace);
@@ -309,6 +311,90 @@ int main(int argc, char** argv) {
         return 1;
     }
     std::cout << "PASS oofs.bitmap_group_scan_restart\n";
+    return 0;
+  }
+
+  if (mode == "multi-write") {
+    const uint8_t multi_name[] = {'m', 'u', 'l', 't', 'i'};
+    uint64_t object_id = 0;
+    uint64_t revision = 0;
+    uint64_t size = 0;
+    const uint8_t crossing_write[] = {'M', 'N'};
+    const uint64_t boundary = ooos::module::kOofsV1BitmapGroupBlocks *
+                              ooos::module::kOofsV1FilesystemBlockBytes;
+    if (!Check(volume.CreateFile(1, multi_name, sizeof(multi_name), &object_id,
+                                 &revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "multi-extent file create failed") ||
+        !Check(volume.WriteRange(object_id, boundary - 1, crossing_write,
+                                 sizeof(crossing_write), revision, &revision,
+                                 &size) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "multi-extent boundary write failed") ||
+        !Check(size == boundary + 1, "multi-extent file size differs")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.multi_extent_write\n";
+    return 0;
+  }
+
+  if (mode == "multi-shrink") {
+    const uint8_t multi_name[] = {'m', 'u', 'l', 't', 'i'};
+    const uint64_t boundary = ooos::module::kOofsV1BitmapGroupBlocks *
+                              ooos::module::kOofsV1FilesystemBlockBytes;
+    ooos::module::OofsReadOnlyEntry entry{};
+    uint8_t crossing_read[2]{};
+    uint32_t bytes_read = 0;
+    if (!Check(volume.Lookup(1, multi_name, sizeof(multi_name), &entry) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "multi-extent file lookup after restart failed") ||
+        !Check(entry.logical_size == boundary + 1,
+               "multi-extent file size after restart differs") ||
+        !Check(volume.ReadRange(entry.object_id, boundary - 1, crossing_read,
+                                sizeof(crossing_read), &bytes_read) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "multi-extent boundary read failed") ||
+        !Check(bytes_read == sizeof(crossing_read) && crossing_read[0] == 'M' &&
+                   crossing_read[1] == 'N',
+               "multi-extent boundary data differs")) {
+      return 1;
+    }
+    uint64_t revision = entry.revision;
+    uint64_t size = entry.logical_size;
+    constexpr uint64_t kShrinkSize = 64 * 1024;
+    if (!Check(volume.Resize(entry.object_id, kShrinkSize, revision, &revision,
+                             &size) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "multi-extent shrink failed") ||
+        !Check(size == kShrinkSize, "multi-extent shrink size differs")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.multi_extent_shrink\n";
+    return 0;
+  }
+
+  if (mode == "multi-verify") {
+    const uint8_t multi_name[] = {'m', 'u', 'l', 't', 'i'};
+    constexpr uint64_t kShrinkSize = 64 * 1024;
+    ooos::module::OofsReadOnlyEntry entry{};
+    uint8_t tail[kBlockBytes]{};
+    uint32_t bytes_read = 0;
+    if (!Check(volume.Lookup(1, multi_name, sizeof(multi_name), &entry) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "shrunk file lookup after restart failed") ||
+        !Check(entry.logical_size == kShrinkSize,
+               "shrunk file size after restart differs") ||
+        !Check(volume.ReadRange(entry.object_id, kShrinkSize - sizeof(tail),
+                                tail, sizeof(tail), &bytes_read) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "shrunk file tail read failed") ||
+        !Check(bytes_read == sizeof(tail), "shrunk file tail was short")) {
+      return 1;
+    }
+    for (uint8_t byte : tail) {
+      if (!Check(byte == 0, "shrunk file retained unexpected data")) return 1;
+    }
+    std::cout << "PASS oofs.multi_extent_restart\n";
     return 0;
   }
 
