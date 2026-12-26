@@ -518,3 +518,14 @@ full are still open boundaries.
   and VFS could assign them one opaque identity. `ErofsFile` now retains the
   exact entry index through path lookup, and the service uses it directly.
   Module and kernel compile checks passed; no tests were run.
+
+## Filesystem v2 codec review (2026-12-26)
+
+- Reviewed v2 header offsets, exact message lengths, operation/status ranges,
+  field-key encoding, Value TLV lengths, and VFS file identity lifetime.
+- Finding 44: the public Patch and generic Value payload validators check TLV
+  structure but do not independently enforce the maximum frame payload size.
+  A caller using these helpers without first decoding the envelope can accept
+  data the v2 transport cannot carry. Enforce request-size bounds for Patch
+  and reply-size bounds for returned Values. Fix is pending; this review did
+  not run tests.
