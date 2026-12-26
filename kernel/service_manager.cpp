@@ -11,23 +11,29 @@ void BootServiceManager::Initialize() {
   log_ = ServiceLogSink{};
   wake_ = ServiceWakeSink{};
   thread_ = ServiceThreadSink{};
+  events_ = ServiceEventSink{};
 }
 
 uint32_t BootServiceManager::ProcessExited(ObjectId owner) {
-  uint8_t event[ooos::module::kProcessExitEventBytes]{};
-  if (endpoints_ != nullptr && processes_ != nullptr && owner != 0 &&
-      ooos::module::EncodeProcessExitEvent(owner, event, sizeof(event))) {
-    const EndpointId targets[] = {folder_endpoint_, filesystem_endpoint_,
-                                  discovery_endpoint_};
-    WakeList wakes;
-    for (const EndpointId target : targets) {
-      if (target == kNoEndpoint) continue;
-      const MessageStatus status = endpoints_->Send(
-          target, processes_->RootProcess(), event, sizeof(event), &wakes);
-      if (status != MessageStatus::kOk)
-        EmitLog("process-exit", "notification-failed");
+  if (owner != 0 && events_.process_exited != nullptr) {
+    if (!events_.process_exited(events_.context, owner))
+      EmitLog("process-exit", "notification-failed");
+  } else {
+    uint8_t event[ooos::module::kProcessExitEventBytes]{};
+    if (endpoints_ != nullptr && processes_ != nullptr && owner != 0 &&
+        ooos::module::EncodeProcessExitEvent(owner, event, sizeof(event))) {
+      const EndpointId targets[] = {folder_endpoint_, filesystem_endpoint_,
+                                    discovery_endpoint_};
+      WakeList wakes;
+      for (const EndpointId target : targets) {
+        if (target == kNoEndpoint) continue;
+        const MessageStatus status = endpoints_->Send(
+            target, processes_->RootProcess(), event, sizeof(event), &wakes);
+        if (status != MessageStatus::kOk)
+          EmitLog("process-exit", "notification-failed");
+      }
+      ApplyWakes(wakes);
     }
-    ApplyWakes(wakes);
   }
   ServiceId services[ServiceRegistry::kMaximumServices]{};
   const uint32_t count = registry_.UnregisterOwner(

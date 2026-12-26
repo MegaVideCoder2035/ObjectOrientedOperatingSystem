@@ -2,7 +2,7 @@
 
 #include "ooos/discovery_protocol.h"
 #include "ooos/discovery_registry.h"
-#include "ooos/process_event_protocol.h"
+#include "ooos/kernel_event_protocol.h"
 
 namespace {
 
@@ -91,9 +91,16 @@ ooos::ServiceStatus ToServiceStatus(
 }
 
 void HandleRequest(const uint8_t* wire, uint32_t length, uint64_t sender) {
-  ooos::module::ProcessExitEvent exit_event{};
-  if (ooos::module::DecodeProcessExitEvent(wire, length, &exit_event)) {
-    (void)g_registry.RemoveOwner(exit_event.process_id);
+  ooos::core::KernelEventView event{};
+  if (ooos::core::DecodeKernelEvent(wire, length, &event)) {
+    ooos::core::ProcessExitedEvent exit_event{};
+    if (sender == kKernelRootProcessId &&
+        event.kind == ooos::core::KernelEventKind::kProcessExited &&
+        ooos::core::DecodeProcessExitedPayload(event.payload,
+                                                event.payload_bytes,
+                                                &exit_event)) {
+      (void)g_registry.RemoveOwner(exit_event.process_id);
+    }
     return;
   }
 

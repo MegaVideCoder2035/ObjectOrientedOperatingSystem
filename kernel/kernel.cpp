@@ -71,8 +71,8 @@ extern "C" [[noreturn]] void RestoreKernelContext(
 extern "C" [[noreturn]] void EnterUserFromKernel(
     const ProcessInfo::UserContext* context, uint64_t address_space_root);
 
-void PublishProcessExitEvent(ProcessId process) {
-  if (process == 0) return;
+bool PublishProcessExitEvent(void*, ObjectId process) {
+  if (process == 0) return false;
   g_kernel_events.UnsubscribeOwner(process);
   uint8_t payload[4]{};
   if (!ooos::core::EncodeProcessExitedPayload(process, payload,
@@ -80,12 +80,13 @@ void PublishProcessExitEvent(ProcessId process) {
       !g_kernel_events.Publish(ooos::core::KernelEventKind::kProcessExited,
                                payload, sizeof(payload))) {
     WriteSerialLine("OOOS: kernel event queue full or invalid");
-    return;
+    return false;
   }
   WakeList wakes;
   (void)g_kernel_events.Pump(&g_messages.Endpoints(),
                              g_processes.RootProcess(), &wakes);
   ApplyMessageWakes(wakes);
+  return true;
 }
 
 void PumpKernelEvents() {
@@ -2451,7 +2452,6 @@ void QueueKernelStackFree(uint64_t stack_physical) {
       !g_processes.GetKernelContext(current, &context)) {
     Panic("kernel service exit missing process");
   }
-  PublishProcessExitEvent(current);
   (void)g_boot_services.ProcessExited(current);
   __asm__ volatile("cli");
   const uint64_t stack_physical =
@@ -2942,6 +2942,8 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   g_boot_services.SetLogSink(ServiceLogSink{nullptr, KernelLogLine});
   g_boot_services.SetWakeSink(
       ServiceWakeSink{nullptr, KernelServiceApplyWakes});
+  g_boot_services.SetEventSink(
+      ServiceEventSink{nullptr, PublishProcessExitEvent});
   g_boot_services.SetThreadSink(ServiceThreadSink{
       nullptr, KernelThreadEnsureRunning, KernelThreadYield,
       KernelThreadBlock, KernelThreadRelease});
@@ -2952,6 +2954,16 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
                                      &filesystem_process) !=
       ServiceStatus::kOk) {
     Panic("boot service process startup failed");
+  }
+  const uint32_t process_exit_mask = ooos::core::KernelEventMask(
+      ooos::core::KernelEventKind::kProcessExited);
+  if (!g_kernel_events.Subscribe(&g_messages.Endpoints(), folder_process,
+                                 g_boot_services.FolderEndpoint(),
+                                 process_exit_mask) ||
+      !g_kernel_events.Subscribe(&g_messages.Endpoints(), filesystem_process,
+                                 g_boot_services.FilesystemEndpoint(),
+                                 process_exit_mask)) {
+    Panic("unable to subscribe bootstrap services to kernel events");
   }
   Handle boot_image_receive = kInvalidHandle;
   if (g_messages.CreateEndpoint(g_processes.RootProcess(), false,
@@ -2981,6 +2993,11 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
                                &launched_discovery_process,
                                discovery_process)) {
     Panic("unable to launch ring-3 discovery service");
+  }
+  if (!g_kernel_events.Subscribe(&g_messages.Endpoints(),
+                                 launched_discovery_process,
+                                 discovery_endpoint, process_exit_mask)) {
+    Panic("unable to subscribe discovery to kernel events");
   }
   if (!SendBootServiceRegistration(discovery_endpoint,
                                    g_boot_services.FolderEndpoint(), "folder",
@@ -3948,7 +3965,6 @@ void BlockAndSwitchUserProcess(uint64_t* registers, uint64_t* frame,
 void ExitUserProcess(uint64_t* registers, uint64_t* frame,
                      ProcessId process_id) {
   WakeList wakes;
-  PublishProcessExitEvent(process_id);
   const uint32_t service_count = g_boot_services.ProcessExited(process_id);
   const bool dma_cleanup_safe = ReleaseProcessDmaPages(process_id);
   g_messages.DestroyProcess(process_id, &wakes);

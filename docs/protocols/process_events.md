@@ -55,9 +55,10 @@ service manager's responsibility.
 
 ## Current integration
 
-The general envelope and kernel dispatcher are implemented. VFS receives
-process-exit events through its private subscribed endpoint. Discovery and the
-legacy bootstrap services still use the compatibility process-exit message.
+The general envelope and kernel dispatcher are implemented. VFS, discovery,
+and the legacy bootstrap services receive process-exit events through
+kernel-registered subscriptions. The boot manager retains its old direct-send
+fallback when no event sink is configured, for standalone manager use.
 Filesystem binding events are defined but not yet emitted by the mount-binding
-path. The next integration step is to migrate discovery and bootstrap services
-and publish trusted bindings from the kernel.
+path. The next integration step is to publish trusted bindings from the kernel
+and consume them in VFS.

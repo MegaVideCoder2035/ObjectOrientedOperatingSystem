@@ -38,6 +38,11 @@ struct ServiceThreadSink {
   void (*release)(void* context, ProcessId process) = nullptr;
 };
 
+struct ServiceEventSink {
+  void* context = nullptr;
+  bool (*process_exited)(void* context, ObjectId process) = nullptr;
+};
+
 class BootServiceManager {
  public:
   void Initialize();
@@ -50,6 +55,7 @@ class BootServiceManager {
   void SetLogSink(const ServiceLogSink& sink) { log_ = sink; }
   void SetWakeSink(const ServiceWakeSink& sink) { wake_ = sink; }
   void SetThreadSink(const ServiceThreadSink& sink) { thread_ = sink; }
+  void SetEventSink(const ServiceEventSink& sink) { events_ = sink; }
   ServiceStatus Start(ObjectId owner, EndpointId folder_endpoint,
                       EndpointId filesystem_endpoint);
   ServiceStatus Start(ObjectId owner, EndpointTable* endpoints);
@@ -135,6 +141,7 @@ class BootServiceManager {
   ServiceLogSink log_;
   ServiceWakeSink wake_;
   ServiceThreadSink thread_;
+  ServiceEventSink events_;
 };
 
 }  // namespace ooos

@@ -57,7 +57,6 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/module/include/ooos/boot_image_protocol.h \
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
 	$(ROOT)/kernel/include/ooos/module_memory_target.h \
-	$(ROOT)/module/include/ooos/process_event_protocol.h \
 	$(ROOT)/kernel/include/ooos/kernel_event_dispatcher.h \
 	$(ROOT)/core/include/ooos/kernel_event_protocol.h \
 	$(ROOT)/kernel/include/ooos/virtio_queue.h \
@@ -193,7 +192,7 @@ $(ROOT)/build/module/abi_smoke.elf: $(ROOT)/module/Makefile \
 $(ROOT)/build/module/discovery.elf: $(ROOT)/module/Makefile \
 	$(ROOT)/module/module.ld $(ROOT)/module/services/discovery.cpp \
 	$(ROOT)/module/include/ooos/discovery_registry.h \
-	$(ROOT)/module/include/ooos/process_event_protocol.h \
+	$(ROOT)/core/include/ooos/kernel_event_protocol.h \
 	$(ROOT)/kernel/discovery_protocol.cpp
 	$(MAKE) -C $(ROOT)/module all
 
