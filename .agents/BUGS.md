@@ -495,3 +495,14 @@ full are still open boundaries.
   race a response with a copied request ID. VFS now records the configured
   endpoint owner and receives the actual sender with each reply before
   accepting the response.
+
+## Userspace heap and runtime review (2026-12-26)
+
+- Reviewed ELF heap bounds, page-rounded syscall growth and rollback, allocator
+  arena setup, malloc alignment and size arithmetic, calloc overflow handling,
+  realloc failure preservation, and shared runtime helpers.
+- Finding 42: `core/runtime.cpp::memmove` compares unrelated object pointers
+  directly to choose copy direction. C++ does not provide a portable ordering
+  for unrelated pointers, even though the operation is valid for disjoint
+  objects. Compare their integer address representations instead. Fix is
+  pending; this review did not run tests.
