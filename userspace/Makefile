@@ -12,7 +12,7 @@ CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding \
 
 .PHONY: all
 
-all: $(BUILD)/stdlib.o
+all: $(BUILD)/stdlib.o $(BUILD)/runtime.o $(BUILD)/allocator.o
 
 $(BUILD):
 	mkdir -p $@
@@ -21,4 +21,13 @@ $(BUILD)/stdlib.o: $(ROOT)/userspace/libc/stdlib.cpp \
 	$(ROOT)/userspace/include/stdlib.h \
 	$(ROOT)/core/include/core/allocator.h \
 	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/runtime.o: $(ROOT)/core/runtime.cpp \
+	$(ROOT)/core/include/core/runtime.h \
+	$(ROOT)/userspace/include/string.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/allocator.o: $(ROOT)/core/allocator.cpp \
+	$(ROOT)/core/include/core/allocator.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@

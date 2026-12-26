@@ -28,6 +28,9 @@ This file tracks concrete readability and maintenance work. It complements
   `realloc` growth must leave the old block live. Kernel heap growth must
   remain page-rounded, process-scoped, and roll back partial mappings on
   failure.
+- Userspace now compiles the shared `core/runtime.cpp` and exposes its memory
+  and string functions through `userspace/include/string.h`. Keep one
+  implementation so kernel and userspace behavior do not drift.
 - Loader and protocol inputs remain explicitly bounded. Kernel code stays
   freestanding and does not rely on exceptions, RTTI, or hidden allocation.
 - The generic value codec allocates serialized buffers and decoded documents

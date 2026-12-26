@@ -131,8 +131,8 @@ and decoding has a hard nesting limit.
 
 It contains the freestanding runtime helpers (`memcpy`, `memmove`, `memset`,
 `memcmp`, `memchr`, and the common `str*` functions) and the abstract memory
-allocator. The kernel and future userspace cstdlib compile the same sources and
-supply only the runtime adapters.
+allocator. Both kernel and userspace targets now compile the same runtime and
+allocator sources; userspace adds only its syscall-backed heap adapter.
 
 The abstract allocator manages one contiguous arena supplied through a
 `MemoryProvider` callback, so it does not know how pages are requested. It

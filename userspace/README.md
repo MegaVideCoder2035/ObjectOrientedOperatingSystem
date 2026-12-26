@@ -2,11 +2,12 @@
 
 User applications and libraries belong under this directory. The first
 `stdlib` subset exports `malloc`, `calloc`, `realloc`, and `free` from
-`libc/stdlib.cpp`. Each process gets its own contiguous user heap range, which
-grows through syscall
-18 (`HeapExpand`). Heap extents are mapped only into that process. The runtime
-places a `core::Allocator` over each extent and links the allocator pools in
-the process heap; C allocation metadata stays in userspace.
+`libc/stdlib.cpp`. The userspace target also compiles `core/runtime.cpp` and
+`core/allocator.cpp`; `include/string.h` exposes the shared memory and string
+helpers. Each process gets its own contiguous user heap range, which grows
+through syscall 18 (`HeapExpand`). Heap extents are mapped only into that
+process. The runtime places a `core::Allocator` over each extent and links the
+allocator pools in the process heap; C allocation metadata stays in userspace.
 
 The allocator requests new extents only when existing pools cannot satisfy an
 allocation. Each pool includes one metadata page followed by an arena whose
