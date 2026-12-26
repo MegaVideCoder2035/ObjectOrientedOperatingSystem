@@ -12,6 +12,8 @@ constexpr uint32_t kFilesystemV2MaximumMessageBytes = 16 * 1024;
 constexpr uint32_t kFilesystemV2MaximumRangeBytes = 12 * 1024;
 constexpr uint32_t kFilesystemV2MaximumComponentBytes = 31;
 constexpr uint32_t kFilesystemV2MaximumEnumeratedEntries = 128;
+constexpr uint32_t kFilesystemV2SaveIdBytes = 16;
+constexpr uint32_t kOofsV2MountParameterBytes = 20;
 
 enum class FilesystemV2Operation : uint8_t {
   kMount = 1,
@@ -107,6 +109,12 @@ struct FilesystemV2MoveRequest {
   uint8_t name_length;
 };
 
+struct OofsV2MountParameters {
+  uint32_t block_service_endpoint;
+  uint64_t first_logical_block;
+  uint64_t logical_block_count;
+};
+
 enum class FilesystemV2CodecStatus {
   kOk,
   kBufferTooSmall,
@@ -170,6 +178,20 @@ FilesystemV2CodecStatus EncodeFilesystemV2MovePayload(
 FilesystemV2CodecStatus DecodeFilesystemV2MovePayload(
     const uint8_t* payload, uint16_t length,
     FilesystemV2MoveRequest* request);
+FilesystemV2CodecStatus EncodeFilesystemV2SaveId(
+    const uint8_t save_id[kFilesystemV2SaveIdBytes], uint8_t* output,
+    uint32_t capacity, uint16_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2SaveId(
+    const uint8_t* payload, uint16_t length,
+    const uint8_t** save_id);
+FilesystemV2CodecStatus ValidateFilesystemV2EmptyPayload(
+    const uint8_t* payload, uint16_t length);
+FilesystemV2CodecStatus EncodeOofsV2MountParameters(
+    const OofsV2MountParameters& parameters, uint8_t* output,
+    uint32_t capacity, uint16_t* length);
+FilesystemV2CodecStatus DecodeOofsV2MountParameters(
+    const uint8_t* payload, uint16_t length,
+    OofsV2MountParameters* parameters);
 
 }  // namespace ooos::module
 

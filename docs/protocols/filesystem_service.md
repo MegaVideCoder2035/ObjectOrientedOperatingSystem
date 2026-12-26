@@ -224,13 +224,27 @@ Namespace and range payloads are also encoded:
 - `Resize` carries the requested logical size u64.
 - `Move` carries destination parent ID u64, component length u8, and the new
   component bytes. Source parent and object IDs are in the common header.
+- `Begin` and `QuerySave` carry the client-generated save ID as 16 opaque
+  bytes. Begin has no transaction ID; its successful reply returns the
+  transaction ID. Commit and Abort carry no payload and identify that
+  transaction in the common header.
+- `Expect` carries no payload for an existing object; object ID and expected
+  revision are in the header. To expect a name to remain absent, object ID is
+  zero, parent ID identifies the directory, expected revision is the parent
+  revision, and the component payload names the absent entry.
+- OOFS `Mount` carries its 20-byte block selector and range: block-service
+  endpoint u32, first logical block u64, logical block count u64. The codec
+  rejects zero endpoint/count and range overflow; the driver still verifies
+  device authority and partition bounds. Unmount and Sync carry no payload.
+- `Remove` carries no payload; target object and source parent are in the
+  common header.
 
 The v2 codec checks the outer TLV type and length for these value payloads.
 Drivers still perform full bounded deserialization and enforce `oo.` managed
 field rules. Set/Patch payloads fit within the 16 KiB frame limit; larger byte
-fields use WriteRange. Payload codecs for the other operations remain future
-work. `Remove`, transaction/save IDs, and OOFS mount parameter payloads are not
-yet encoded by operation-specific helpers.
+fields use WriteRange. Save-ID, empty, and OOFS mount-parameter helpers are
+also encoded. Full transaction state and receipt semantics remain in `oofs.md`
+and are not implemented by this codec.
 
 The common envelope and enum values are now encoded in
 `module/protocols/filesystem_v2_protocol.cpp`. Per-operation payload layouts,

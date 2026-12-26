@@ -27,6 +27,9 @@ This file tracks concrete readability and maintenance work. It complements
   for semantic validation.
 - Filesystem v2 component payloads share the 1–31 byte stored-name policy;
   range helpers enforce the 12 KiB transfer limit before driver dispatch.
+- Filesystem v2 mount helpers reject zero-length and overflowing block ranges,
+  but device capability and partition-bound checks still belong to the driver
+  and block-service boundary.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,

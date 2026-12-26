@@ -436,4 +436,74 @@ FilesystemV2CodecStatus DecodeFilesystemV2MovePayload(
   return FilesystemV2CodecStatus::kOk;
 }
 
+FilesystemV2CodecStatus EncodeFilesystemV2SaveId(
+    const uint8_t save_id[kFilesystemV2SaveIdBytes], uint8_t* output,
+    uint32_t capacity, uint16_t* length) {
+  if (save_id == nullptr || output == nullptr || length == nullptr)
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  if (capacity < kFilesystemV2SaveIdBytes)
+    return FilesystemV2CodecStatus::kBufferTooSmall;
+  for (uint32_t index = 0; index < kFilesystemV2SaveIdBytes; ++index)
+    output[index] = save_id[index];
+  *length = kFilesystemV2SaveIdBytes;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2SaveId(
+    const uint8_t* payload, uint16_t length, const uint8_t** save_id) {
+  if (payload == nullptr || save_id == nullptr ||
+      length != kFilesystemV2SaveIdBytes) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  *save_id = payload;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus ValidateFilesystemV2EmptyPayload(
+    const uint8_t*, uint16_t length) {
+  return length == 0 ? FilesystemV2CodecStatus::kOk
+                     : FilesystemV2CodecStatus::kMalformed;
+}
+
+FilesystemV2CodecStatus EncodeOofsV2MountParameters(
+    const OofsV2MountParameters& parameters, uint8_t* output,
+    uint32_t capacity, uint16_t* length) {
+  if (parameters.block_service_endpoint == 0 ||
+      parameters.logical_block_count == 0 ||
+      parameters.first_logical_block >
+          UINT64_MAX - parameters.logical_block_count ||
+      output == nullptr || length == nullptr) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  if (capacity < kOofsV2MountParameterBytes)
+    return FilesystemV2CodecStatus::kBufferTooSmall;
+  wire::Write32(output, parameters.block_service_endpoint);
+  wire::Write64(output + sizeof(uint32_t), parameters.first_logical_block);
+  wire::Write64(output + sizeof(uint32_t) + sizeof(uint64_t),
+                parameters.logical_block_count);
+  *length = kOofsV2MountParameterBytes;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeOofsV2MountParameters(
+    const uint8_t* payload, uint16_t length,
+    OofsV2MountParameters* parameters) {
+  if (payload == nullptr || parameters == nullptr ||
+      length != kOofsV2MountParameterBytes) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  OofsV2MountParameters decoded{};
+  decoded.block_service_endpoint = wire::Read32(payload);
+  decoded.first_logical_block = wire::Read64(payload + sizeof(uint32_t));
+  decoded.logical_block_count =
+      wire::Read64(payload + sizeof(uint32_t) + sizeof(uint64_t));
+  if (decoded.block_service_endpoint == 0 || decoded.logical_block_count == 0 ||
+      decoded.first_logical_block >
+          UINT64_MAX - decoded.logical_block_count) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  *parameters = decoded;
+  return FilesystemV2CodecStatus::kOk;
+}
+
 }  // namespace ooos::module

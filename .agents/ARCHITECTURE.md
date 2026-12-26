@@ -379,9 +379,10 @@ VFS a private receive handle for process-exit events so VFS can release tokens
 and listing cursors when a client exits and mark mounts unavailable when a
 filesystem owner exits. Filesystem v2 now has a separate 16 KiB-bounded common
 envelope with 64-bit mount-local IDs, revisions, range offsets, and transaction
-IDs. Field, namespace, and range payloads are encoded; typed values use the
-shared `core` serialization format. Transaction payloads, VFS negotiation,
-and native OOFS storage remain future increments.
+IDs. Field, namespace, range, save-ID, and mount payload helpers are encoded;
+typed values use the shared `core` serialization format. Transaction
+admission/recovery, VFS negotiation, and native OOFS storage remain future
+increments.
 The current fixed namespace and eager mount
 enumeration are prototype behavior; native mounts are planned to load the root
 and page children on demand.
