@@ -786,14 +786,16 @@ int LegacyStartRollback() {
   manager.SetErofsImage(image.data(), static_cast<uint32_t>(image.size()));
 
   // One free endpoint slot: folder startup succeeds, file creation fails.
-  for (uint32_t index = 0; index < 15; ++index) {
+  for (uint32_t index = 0; index < EndpointTable::kMaximumEndpoints - 1;
+       ++index) {
     EndpointId id = 0;
     OOOS_CHECK(endpoints.Create(99, true, &id) == MessageStatus::kOk);
     OOOS_CHECK(id == (index | (1u << 16)));
   }
   OOOS_CHECK(manager.Start(7, &endpoints) == ServiceStatus::kTableFull);
   bool public_endpoint = false;
-  const EndpointId partial = 15 | (1u << 16);
+  const EndpointId partial =
+      (EndpointTable::kMaximumEndpoints - 1) | (1u << 16);
   OOOS_CHECK(endpoints.Access(partial, &public_endpoint) ==
              MessageStatus::kEndpointClosed);
   ooos::ServiceId service = 0;

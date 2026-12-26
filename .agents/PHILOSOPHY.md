@@ -94,9 +94,10 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     receives application filesystem requests; one OOFS process serves all
     native volumes. Persisted folders/files never create processes or
     endpoints. Compatibility filesystems represent foreign file contents as
-    one byte-string field. The detailed v1 layout and transaction rules in
-    `docs/protocols/oofs.md` are an approved proposal, not implemented code.
-    OOFS has no build-time fixed file-count limit.
+    one byte-string field. The detailed v1 layout and transaction rules are in
+    `docs/protocols/oofs.md`. The ring-3 reader and redo journal engine are
+    implemented; writable object transactions and VFS mutation routing remain
+    unfinished. OOFS has no build-time fixed file-count limit.
     The block-service endpoint is trusted only through a private kernel
     binding that includes its verified owner and the identity of the assigned
     device capability. VFS requires this binding for native mounts; discovery

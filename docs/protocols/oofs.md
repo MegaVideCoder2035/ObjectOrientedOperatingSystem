@@ -1,8 +1,11 @@
 # OOFS: Object Oriented File System (v1 design proposal)
 
-**Status:** v1 format specified; a host tool formats and checks only an empty
-root volume. A bounded read-only volume reader exists as a module library, but
-no ring-3 OOFS service or transaction implementation exists. The
+**Status:** the host tool formats and checks OOFS volumes, and a bounded
+read-only volume reader is integrated into the ring-3 OOFS service. Host tests
+exercise lookup, enumeration, and range reads against a formatted block image.
+The fixed redo journal now commits metadata images and replays a committed
+transaction after restart. Allocation bitmap pages are specified and decoded;
+the mutable object/index engine and VFS write routing are still in progress. The
 filesystem v2 common envelope and initial field, namespace, and range payload
 codecs are implemented alongside the v4 VFS envelope and dispatcher. VFS
 supports directory lookup, paged listing, and create-directory requests for
@@ -309,7 +312,10 @@ decision.
 borrowed 4 KiB replacement images, deduplicates repeated home-block entries by
 keeping the latest image, rejects blocks 0–17 and addresses outside the volume,
 and refuses a fifteenth distinct metadata image. The caller must keep every
-image alive until the plan is reset. No journal bytes are written yet.
+image alive until the plan is reset. `OofsJournalStore` now writes journal
+images and headers in order, flushes the commit marker before installing home
+blocks, and replays committed images idempotently during recovery. Failures
+after the marker may be durable return `kOutcomeUnknown` and require recovery.
 
 ### On-disk encoding v1
 
@@ -362,33 +368,31 @@ offsets 0, 4, 6, and 8; remaining bytes are zero. Metadata image `i` is in
 journal block `3+i` and replaces home block `i` in the header.
 
 The read-only driver builds an in-memory overlay from a structurally valid
-committed journal and reads matching home blocks from the journal images. It
-does not mutate media. A malformed or ambiguous journal rejects the mount.
-Writable recovery must later replay, flush, and clear the marker using the
-ordered commit protocol above. The journal admission helper's reserved range
-continues to protect blocks 0–17; block 18 root-catalog updates count toward
-the 14-image limit.
+committed journal and reads matching home blocks from the journal images. The
+writer replays committed images to home blocks, flushes, then clears the marker
+and flushes again. A malformed or ambiguous journal rejects writable recovery.
+The journal admission helper's reserved range continues to protect blocks
+0–17; block 18 root-catalog updates count toward the 14-image limit.
 
 `module/oofs_disk_format.cpp` implements bounded decoders for the superblock
 pair, root catalog, journal overlay map, object values, directory keys, extent
-records, and v1 B+ tree page-local invariants. `tools/oofs.cpp` formats a
-zeroed volume with the root object and empty directory index. Its checker walks
-object, directory, and extent B+ tree graphs, checks leaf links and separators,
-validates namespace parentage and extent coverage/non-overlap, and reads a
-structurally valid committed journal through a read-only metadata overlay. The
-tool does not format user files or replay a journal. The ring-3 module still
-does not yet expose the reader through a service endpoint or mutate media.
+records, bitmap blocks, and v1 B+ tree page-local invariants. `tools/oofs.cpp`
+formats a zeroed volume with the root object, empty directory index, and an
+initial allocation bitmap. Its checker walks object, directory, extent, and
+bitmap B+ tree graphs, checks leaf links and separators, validates namespace
+parentage and extent coverage/non-overlap, and reads a structurally valid
+committed journal through a read-only metadata overlay. It does not replay a
+journal into the image.
 
 `module/oofs_readonly.cpp` implements a fixed-memory, callback-backed reader.
 The caller supplies block geometry, a partition range, and a synchronous
 device-block read callback. Mount checks the superblock pair, journal marker,
-root catalog, and root object. Metadata reads apply a structurally validated
-committed journal overlay without writing to the device. The reader then
-supports object lookup, paged directory enumeration, and bounded file range
-reads through the extent tree. It rejects unsupported allocation-bitmap
-features and malformed records encountered along a requested path. The
-callback boundary leaves endpoint ownership and VFS caller authorization to
-the future ring-3 service adapter.
+root catalog, bitmap root page when present, and root object. Metadata reads
+apply a structurally validated committed journal overlay without writing to
+the device. The reader supports object lookup, paged directory enumeration,
+and bounded file range reads through the extent tree. The callback boundary
+leaves endpoint ownership and VFS caller authorization to the ring-3 service
+adapter.
 
 ### B+ tree pages and keys
 
@@ -426,6 +430,17 @@ The first tree shapes are:
 | Object | object ID u64, numeric order | 48 bytes: kind u8, flags u8, reserved 6 bytes, revision u64, parent ID u64, logical size u64, reserved 16 bytes |
 | Directory | parent ID u64, name length u8, name area 31 bytes | child object ID u64; compare parent numerically, then component bytes lexicographically with shorter prefix first |
 | Extent | object ID u64 then logical byte offset u64, numeric tuple order | physical start block u64, block count u32, valid bytes in final block u32 |
+| Bitmap index | allocation group index u64, numeric order | bitmap block address u64 |
+
+An allocation bitmap block begins with `OOBM`, version u16, header size u16
+(16), and group index u64. The remaining 4080 bytes contain 32,640 bits in
+little-endian bit order. Bit 1 means allocated. A bit at group `g`, offset `i`
+represents volume block `g * 32640 + i`. Groups without an index entry are
+free. Blocks 0–18 are reserved and marked allocated in group zero. Every
+object, index, bitmap, and payload block in use is marked allocated. The
+bitmap index uses the normal B+ tree page rules, including internal nodes and
+leaf links. A transaction journals changed bitmap blocks and changed bitmap
+index pages with the object metadata they protect.
 
 Directory names are exact stored component bytes, 1–31 bytes, with zero
 padding after the name. Object kind is directory 1 or file 2. Root object 1 is
@@ -443,11 +458,11 @@ plus its byte span must not overflow u64.
 Field and receipt tree page value formats are reserved until their v2
 operations are implemented. Both roots must be zero in format v1; a v1
 read-only mount rejects nonzero values rather than interpreting unknown
-records. The object value's reserved bytes remain zero in v1. Bitmap pages are
-allocation metadata and are validated
-structurally by the formatter/checker; the read-only path does not allocate
-from them. Internal-node key sizes match their tree kind. A root pointer of
-zero means empty only for optional trees.
+records. The object value's reserved bytes remain zero in v1. The bounded
+read-only path validates the bitmap root page, while writable allocation
+validates bitmap records before using their bits. Internal-node key sizes
+match their tree kind. A root pointer of zero means empty only for optional
+trees.
 
 For v2 Enumerate, the driver descends to the first directory key for the
 parent and walks its leaf chain. The request offset is the zero-based ordinal

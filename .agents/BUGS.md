@@ -595,3 +595,16 @@ full are still open boundaries.
   reply sender/request-ID matching, mount geometry checks, and read-only status
   handling. No other issue was found. `make check` passed; no host unit tests
   were run.
+
+## OOFS formatted-image and journal review (2026-12-26)
+
+- Finding 53 (fixed): `ReadRange` selected the first extent whose start was at
+  or after the requested offset, so a read beginning inside an extent failed
+  as malformed. It now selects the predecessor extent when needed.
+- Finding 54 (fixed): directory enumeration compared a parent-only seek key as
+  a full `(parent,name)` key and returned end before the first child. It now
+  filters entries by parent ID while walking the leaf chain.
+- Finding 55 (fixed): `tests/unit/kernel/service_test.cpp` still used the old
+  mount-table signature after protocol version became a required argument.
+  Updated the test calls. The OOFS image and journal host tests pass; the full
+  suite is being rerun.

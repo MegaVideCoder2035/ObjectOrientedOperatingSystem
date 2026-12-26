@@ -15,6 +15,13 @@ constexpr uint32_t kOofsV1DirectoryKeyBytes = 40;
 constexpr uint32_t kOofsV1DirectoryValueBytes = 8;
 constexpr uint32_t kOofsV1ExtentKeyBytes = 16;
 constexpr uint32_t kOofsV1ExtentValueBytes = 16;
+constexpr uint32_t kOofsV1BitmapKeyBytes = 8;
+constexpr uint32_t kOofsV1BitmapValueBytes = 8;
+constexpr uint32_t kOofsV1BitmapHeaderBytes = 16;
+constexpr uint32_t kOofsV1BitmapPayloadBytes =
+    kOofsV1FilesystemBlockBytes - kOofsV1BitmapHeaderBytes;
+constexpr uint64_t kOofsV1BitmapGroupBlocks =
+    static_cast<uint64_t>(kOofsV1BitmapPayloadBytes) * 8;
 constexpr uint32_t kOofsV1JournalMaximumImages = 14;
 
 enum class OofsV1TreeKind : uint8_t {
@@ -87,6 +94,11 @@ struct OofsV1ExtentView {
   uint32_t valid_bytes_in_final_block;
 };
 
+struct OofsV1BitmapView {
+  uint64_t group_index;
+  const uint8_t* bits;
+};
+
 struct OofsV1JournalView {
   bool committed;
   uint64_t sequence;
@@ -122,6 +134,9 @@ OofsDiskStatus DecodeOofsV1ExtentValue(
 OofsDiskStatus DecodeOofsV1ExtentRecord(
     const uint8_t* key, const uint8_t* value, uint64_t volume_block_count,
     OofsV1ExtentView* extent);
+OofsDiskStatus DecodeOofsV1BitmapBlock(const uint8_t* block,
+                                       uint64_t expected_group_index,
+                                       OofsV1BitmapView* bitmap);
 
 }  // namespace ooos::module
 

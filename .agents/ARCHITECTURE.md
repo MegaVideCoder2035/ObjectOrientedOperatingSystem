@@ -186,8 +186,9 @@ of operation-specific system calls. Those belong in separately loaded service
 modules and are reached through messages. The ring-3 VFS service owns folder
 and mount state. The kernel retains EROFS reading only to load essential boot
 modules; its built-in folder and file services are transitional implementations
-to remove. The in-memory dictionary driver exists only for host tests. No
-durable OOFS implementation exists yet.
+to remove. The in-memory dictionary driver exists only for host tests. OOFS
+now has a ring-3 read path and host-tested journal replay; writable object
+transactions and VFS mutation routing remain incomplete.
 Format parsing for compatibility filesystems and optional drivers belongs in
 modules. The reusable EROFS parser lives in `core/`; the kernel uses it only to
 load essential boot modules and a ring-3 EROFS service exposes the embedded
@@ -401,9 +402,9 @@ listing cursors when a client exits, mark mounts unavailable when a filesystem
 owner exits, and cache trusted filesystem bindings. Filesystem v2 now has a separate 16 KiB-bounded common
 envelope with 64-bit mount-local IDs, revisions, range offsets, and transaction
 IDs. Field, namespace, range, save-ID, and mount payload helpers are encoded;
-typed values use the shared `core` serialization format. Transaction
-admission/recovery, VFS negotiation, and native OOFS storage remain future
-increments.
+typed values use the shared `core` serialization format. The OOFS read path
+and journal admission/replay are implemented; bitmap-backed allocation,
+transaction publication, and VFS mutation routing remain future increments.
 The current fixed namespace and eager mount
 enumeration are prototype behavior; native mounts are planned to load the root
 and page children on demand.
@@ -427,9 +428,13 @@ capability tokens and per-driver namespaces are open work; see
 
 OOFS is the proposed native durable filesystem. Its v1 design uses passive
 dictionary records, B+ tree indexes, 4 KiB blocks, and a 64 KiB redo journal
-with at most 14 replacement metadata blocks per transaction. Its full
-transaction, mount, and failure boundaries are in `docs/protocols/oofs.md`;
-none are implemented yet. Compatibility filesystems can project foreign file
+with at most 14 replacement metadata blocks per transaction. The ring-3 OOFS
+service and read-only lookup/list/range path are implemented and tested against
+a formatted block image. The journal writer and replay logic are implemented
+and host-tested. Allocation uses a journaled B+ tree of bitmap block records;
+transactional object updates and VFS mutation routing remain incomplete. Its
+format and failure boundaries are in `docs/protocols/oofs.md`. Compatibility
+filesystems can project foreign file
 contents as one byte-string field. V1 fields are public; permission checks are
 single-user policy and do not provide application confidentiality.
 

@@ -335,3 +335,10 @@ that same process. For block replies, match both the live endpoint owner and
 request ID before consuming data. Successful directory pages always advance
 the filesystem cursor, including the final nonempty page; return `kEnd` on the
 next request instead of using a nonadvancing sentinel.
+
+For OOFS range lookup, choose the extent whose logical interval contains the
+requested offset; a lower-bound search may need the preceding record. Directory
+enumeration seeks by the parent-ID prefix and filters names after that prefix,
+instead of comparing a partial key as a complete directory key. The host test
+image covers lookup, a read from inside an extent, and the end of a directory
+page.

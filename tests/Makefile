@@ -23,6 +23,9 @@ SHARED_OBJECTS += $(BUILD)/vfs_object_protocol.o
 SHARED_OBJECTS += $(BUILD)/vfs_object_operations.o
 SHARED_OBJECTS += $(BUILD)/vfs_object_dispatcher.o
 SHARED_OBJECTS += $(BUILD)/block_protocol.o
+SHARED_OBJECTS += $(BUILD)/oofs_disk_format.o
+SHARED_OBJECTS += $(BUILD)/oofs_readonly.o
+SHARED_OBJECTS += $(BUILD)/oofs_journal.o
 
 SHARED_OBJECTS += $(BUILD)/elf_loader.o $(BUILD)/module_memory_target.o
 SHARED_OBJECTS += $(BUILD)/iommu.o
@@ -32,6 +35,7 @@ SHARED_OBJECTS += $(BUILD)/virtio_queue.o
 TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/serialization/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/protocol/*_test.cpp) \
+	$(wildcard $(ROOT)/tests/unit/storage/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/object/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/kernel/*_test.cpp)
 TEST_BINARIES := $(patsubst $(ROOT)/tests/unit/%.cpp,$(BUILD)/%,$(TEST_SOURCES))
@@ -97,6 +101,23 @@ $(BUILD)/vfs_object_dispatcher.o: \
 
 $(BUILD)/block_protocol.o: $(ROOT)/module/protocols/block_protocol.cpp \
 	$(ROOT)/module/include/ooos/block_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/oofs_disk_format.o: $(ROOT)/module/oofs_disk_format.cpp \
+	$(ROOT)/module/include/ooos/oofs_disk_format.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/oofs_readonly.o: $(ROOT)/module/oofs_readonly.cpp \
+	$(ROOT)/module/include/ooos/oofs_readonly.h \
+	$(ROOT)/module/include/ooos/oofs_disk_format.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/oofs_journal.o: $(ROOT)/module/oofs_journal.cpp \
+	$(ROOT)/module/include/ooos/oofs_journal.h \
+	$(ROOT)/module/include/ooos/oofs_disk_format.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 

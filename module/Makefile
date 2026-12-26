@@ -228,11 +228,13 @@ $(BUILD)/oofs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/oofs.cpp \
 $(BUILD)/oofs.elf: $(BUILD)/oofs.o $(BUILD)/filesystem_v2_protocol.o \
 	$(BUILD)/discovery_protocol.o $(BUILD)/block_protocol.o \
 	$(BUILD)/oofs_readonly.o $(BUILD)/oofs_disk_format.o \
+	$(BUILD)/oofs_journal.o \
 	$(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/oofs.o $(BUILD)/filesystem_v2_protocol.o \
 		$(BUILD)/discovery_protocol.o $(BUILD)/block_protocol.o \
 		$(BUILD)/oofs_readonly.o $(BUILD)/oofs_disk_format.o \
+		$(BUILD)/oofs_journal.o \
 		$(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 

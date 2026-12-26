@@ -108,9 +108,13 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Mount(
   status = MapDiskStatus(DecodeOofsV1RootCatalog(
       catalog_block, volume_block_count_, &catalog_));
   if (status != OofsReadOnlyStatus::kOk) return status;
-  if (catalog_.allocation_bitmap_root != 0)
-    return OofsReadOnlyStatus::kUnsupported;
   catalog_generation_ = catalog_.generation;
+  if (catalog_.allocation_bitmap_root != 0) {
+    OofsV1BtreePageView bitmap_root{};
+    status = ReadPage(catalog_.allocation_bitmap_root,
+                      OofsV1TreeKind::kBitmap, &bitmap_root);
+    if (status != OofsReadOnlyStatus::kOk) return status;
+  }
 
   OofsV1ObjectView root{};
   status = ReadObject(1, &root);
@@ -307,20 +311,23 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Enumerate(
       &leaf_block, &page);
   if (status != OofsReadOnlyStatus::kOk) return status;
   uint32_t index = 0;
-  while (index < page.entry_count && CompareKey(
-      OofsV1TreeKind::kDirectory,
-      page.entries + index * page.entry_stride, key) < 0) {
+  while (index < page.entry_count &&
+         ooos::wire::Read64(page.entries + index * page.entry_stride) <
+             parent_id) {
     ++index;
   }
   uint64_t seen = 0;
   uint16_t produced = 0;
-  bool more = false;
   uint64_t pages_seen = 0;
   for (;;) {
     while (index < page.entry_count) {
       const uint8_t* record = page.entries + index * page.entry_stride;
-      const int order = CompareKey(OofsV1TreeKind::kDirectory, record, key);
-      if (order > 0) goto finished;
+      const uint64_t record_parent = ooos::wire::Read64(record);
+      if (record_parent > parent_id) goto finished;
+      if (record_parent < parent_id) {
+        ++index;
+        continue;
+      }
       uint8_t record_key[kOofsV1DirectoryKeyBytes]{};
       for (uint32_t byte = 0; byte < sizeof(record_key); ++byte)
         record_key[byte] = record[byte];
@@ -328,7 +335,6 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Enumerate(
       ++index;
       if (seen++ < cursor) continue;
       if (produced == maximum_entries) {
-        more = true;
         goto finished;
       }
       OofsV1ObjectView object{};
@@ -397,6 +403,12 @@ OofsReadOnlyStatus OofsReadOnlyVolume::ReadRange(
          CompareKey(OofsV1TreeKind::kExtent,
                     page.entries + index * page.entry_stride, key) < 0) {
     ++index;
+  }
+  if (index != 0 &&
+      (index == page.entry_count ||
+       CompareKey(OofsV1TreeKind::kExtent,
+                  page.entries + index * page.entry_stride, key) > 0)) {
+    --index;
   }
 
   uint64_t logical_position = offset;

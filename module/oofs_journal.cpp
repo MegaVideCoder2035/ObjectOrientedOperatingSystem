@@ -1,5 +1,7 @@
 #include "ooos/oofs_journal.h"
 
+#include "ooos/wire.h"
+
 namespace ooos::module {
 
 OofsMetadataPlanStatus OofsMetadataPlan::Initialize(
@@ -45,6 +47,139 @@ void OofsMetadataPlan::Reset() {
   }
   volume_block_count_ = 0;
   count_ = 0;
+}
+
+namespace {
+
+void ClearBlock(uint8_t* block) {
+  for (uint32_t index = 0; index < kOofsBlockBytes; ++index) block[index] = 0;
+}
+
+}  // namespace
+
+OofsJournalStatus OofsJournalStore::Initialize(
+    OofsJournalReadBlock read_block, OofsJournalWriteBlock write_block,
+    OofsJournalFlush flush, void* context, uint64_t volume_block_count) {
+  read_block_ = read_block;
+  write_block_ = write_block;
+  flush_ = flush;
+  context_ = context;
+  volume_block_count_ = volume_block_count;
+  if (read_block == nullptr || write_block == nullptr || flush == nullptr ||
+      volume_block_count <= kOofsFirstAllocatableBlock) {
+    read_block_ = nullptr;
+    write_block_ = nullptr;
+    flush_ = nullptr;
+    context_ = nullptr;
+    volume_block_count_ = 0;
+    return OofsJournalStatus::kInvalidArgument;
+  }
+  return OofsJournalStatus::kOk;
+}
+
+OofsJournalStatus OofsJournalStore::ReadJournal(
+    OofsV1JournalView* journal, uint8_t* header, uint8_t* marker) {
+  if (read_block_ == nullptr || journal == nullptr || header == nullptr ||
+      marker == nullptr) {
+    return OofsJournalStatus::kInvalidArgument;
+  }
+  if (!read_block_(context_, 2, header) ||
+      !read_block_(context_, 17, marker)) {
+    return OofsJournalStatus::kIoError;
+  }
+  return DecodeOofsV1Journal(header, marker, volume_block_count_, journal) ==
+                 OofsDiskStatus::kOk
+             ? OofsJournalStatus::kOk
+             : OofsJournalStatus::kMalformed;
+}
+
+OofsJournalStatus OofsJournalStore::Recover() {
+  if (read_block_ == nullptr || write_block_ == nullptr || flush_ == nullptr)
+    return OofsJournalStatus::kInvalidArgument;
+  uint8_t header[kOofsBlockBytes]{};
+  uint8_t marker[kOofsBlockBytes]{};
+  OofsV1JournalView journal{};
+  OofsJournalStatus status = ReadJournal(&journal, header, marker);
+  if (status != OofsJournalStatus::kOk) return status;
+  if (!journal.committed) return OofsJournalStatus::kOk;
+
+  uint8_t image[kOofsBlockBytes]{};
+  for (uint32_t index = 0; index < journal.image_count; ++index) {
+    if (!read_block_(context_, 3 + index, image) ||
+        !write_block_(context_, journal.home_blocks[index], image)) {
+      return OofsJournalStatus::kOutcomeUnknown;
+    }
+  }
+  if (!flush_(context_)) return OofsJournalStatus::kOutcomeUnknown;
+  ClearBlock(marker);
+  if (!write_block_(context_, 17, marker) || !flush_(context_))
+    return OofsJournalStatus::kOutcomeUnknown;
+  return OofsJournalStatus::kOk;
+}
+
+OofsJournalStatus OofsJournalStore::Commit(const OofsMetadataPlan& plan) {
+  if (read_block_ == nullptr || write_block_ == nullptr || flush_ == nullptr ||
+      plan.volume_block_count() != volume_block_count_ || plan.count() == 0) {
+    return OofsJournalStatus::kInvalidArgument;
+  }
+  if (plan.count() > kOofsJournalMaximumMetadataBlocks)
+    return OofsJournalStatus::kTransactionTooLarge;
+  OofsJournalStatus recovered = Recover();
+  if (recovered != OofsJournalStatus::kOk) return recovered;
+
+  uint8_t header[kOofsBlockBytes]{};
+  uint8_t marker[kOofsBlockBytes]{};
+  if (!read_block_(context_, 2, header)) return OofsJournalStatus::kIoError;
+  const uint64_t previous_sequence =
+      header[0] == 'O' && header[1] == 'O' && header[2] == 'J' &&
+              header[3] == 'H' && ooos::wire::Read16(header + 4) == 1
+          ? ooos::wire::Read64(header + 8)
+          : 0;
+  if (previous_sequence == UINT64_MAX)
+    return OofsJournalStatus::kTransactionTooLarge;
+  const uint64_t sequence = previous_sequence + 1;
+
+  // Establish a durable empty marker before overwriting any journal image.
+  ClearBlock(marker);
+  if (!write_block_(context_, 17, marker) || !flush_(context_))
+    return OofsJournalStatus::kOutcomeUnknown;
+
+  ClearBlock(header);
+  header[0] = 'O'; header[1] = 'O'; header[2] = 'J'; header[3] = 'H';
+  ooos::wire::Write16(header + 4, 1);
+  ooos::wire::Write16(header + 6, static_cast<uint16_t>(plan.count()));
+  ooos::wire::Write64(header + 8, sequence);
+  for (uint32_t index = 0; index < plan.count(); ++index) {
+    OofsMetadataReplacement replacement{};
+    if (plan.Get(index, &replacement) != OofsMetadataPlanStatus::kOk ||
+        replacement.image == nullptr ||
+        !write_block_(context_, 3 + index, replacement.image)) {
+      return OofsJournalStatus::kIoError;
+    }
+    ooos::wire::Write64(header + 16 + index * 8, replacement.home_block);
+  }
+  if (!write_block_(context_, 2, header) || !flush_(context_))
+    return OofsJournalStatus::kIoError;
+
+  ClearBlock(marker);
+  marker[0] = 'O'; marker[1] = 'O'; marker[2] = 'O'; marker[3] = 'C';
+  ooos::wire::Write16(marker + 4, 1);
+  ooos::wire::Write64(marker + 8, sequence);
+  if (!write_block_(context_, 17, marker) || !flush_(context_))
+    return OofsJournalStatus::kOutcomeUnknown;
+
+  for (uint32_t index = 0; index < plan.count(); ++index) {
+    OofsMetadataReplacement replacement{};
+    if (plan.Get(index, &replacement) != OofsMetadataPlanStatus::kOk ||
+        !write_block_(context_, replacement.home_block, replacement.image)) {
+      return OofsJournalStatus::kOutcomeUnknown;
+    }
+  }
+  if (!flush_(context_)) return OofsJournalStatus::kOutcomeUnknown;
+  ClearBlock(marker);
+  if (!write_block_(context_, 17, marker) || !flush_(context_))
+    return OofsJournalStatus::kOutcomeUnknown;
+  return OofsJournalStatus::kOk;
 }
 
 }  // namespace ooos::module
