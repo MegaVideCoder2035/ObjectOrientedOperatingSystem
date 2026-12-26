@@ -369,9 +369,12 @@ and file records are passive dictionaries; creating one does not create a
 process, thread, endpoint, mailbox, discovery entry, or permanent IPC handle.
 The object protocol v4 envelope and dispatcher share the VFS listener with
 the current folder v3 and VFS file v1 codecs without changing their wire
-formats. V4 implements directory lookup, paged listing, staged
-create-directory routing, file open tokens, describe, bounded range reads, and
-close. Tokens are sender-bound and tied to a mount instance. The kernel passes
+formats. V4 implements directory and file lookup, paged listing, staged
+create-directory routing, file open tokens, describe, bounded range reads,
+and close. File lookup identities are opaque, VFS-scoped mappings to
+filesystem-local IDs; the bounded table preserves identity across repeated
+lookups during one mount instance. Open tokens are sender-bound and tied to a
+mount instance. The kernel passes
 VFS a private receive handle for process-exit events so VFS can release tokens
 and listing cursors when a client exits and mark mounts unavailable when a
 filesystem owner exits. Typed field reads and native OOFS storage remain

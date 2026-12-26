@@ -55,7 +55,7 @@ one component and follow the same restrictions.
 | 1 | `kMount` | Attach the VFS-assigned mount instance with opaque parameters. |
 | 2 | `kUnmount` | Release one mount instance. |
 | 3 | `kEnumerate` | Return one child of `path` at cursor `offset`; advance the cursor in the reply. |
-| 4 | `kLookup` | Find `name` in `path`; return a filesystem-local file ID and size. |
+| 4 | `kLookup` | Find `name` in `path`; return a filesystem-local file ID, size, and `kFile` entry type. |
 | 5 | `kRead` | Read at most `maximum_result_length` bytes from `object` at `offset`. |
 | 6 | `kCreate` | Create an empty file named `name` in `path`. |
 | 7 | `kWrite` | Write the data bytes to `object` at `offset`. |
@@ -73,9 +73,10 @@ repeats until the service returns `kEnd`. This bounds each response and lets
 the VFS recursively populate its global folder tree. A file entry also carries
 its filesystem-local object ID and total byte length.
 
-`kLookup` and `kCreate` return a filesystem-local file object ID. Reads and
-writes use that ID together with the mount-instance ID, so object IDs from two
-mounts cannot collide. Read and write are chunked. A successful read returns
+`kLookup` and `kCreate` return a filesystem-local file object ID. Lookup also
+returns `entry_type = kFile` and echoes the requested name. Reads and writes
+use that ID together with the mount-instance ID, so object IDs from two mounts
+cannot collide. Read and write are chunked. A successful read returns
 the requested offset, current total file length, and zero to 45 data bytes; a
 successful write returns the new total file length. A read beyond end returns
 an empty successful chunk.

@@ -27,6 +27,7 @@ constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
 constexpr uint32_t kStartupInfoVersion = 2;
 constexpr uint32_t kMaximumOpenTokens = 32;
 constexpr uint32_t kMaximumFilesystemHandles = 16;
+constexpr uint32_t kMaximumFileIdentities = 256;
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
               uint64_t third = 0, uint64_t fourth = 0, uint64_t fifth = 0) {
@@ -83,6 +84,16 @@ struct OpenTokenState {
   uint64_t size;
 };
 
+struct FileIdentityState {
+  bool occupied;
+  uint64_t identity;
+  ooos::FolderId mount_folder;
+  ooos::ServiceId service;
+  uint32_t mount_instance;
+  uint32_t object;
+  uint64_t size;
+};
+
 struct FilesystemHandleState {
   bool occupied;
   ooos::ServiceId service;
@@ -93,11 +104,13 @@ struct FilesystemHandleState {
 VfsState g_vfs;
 ListCursorState g_list_cursors[kMaximumListCursors];
 OpenTokenState g_open_tokens[kMaximumOpenTokens];
+FileIdentityState g_file_identities[kMaximumFileIdentities];
 FilesystemHandleState g_filesystem_handles[kMaximumFilesystemHandles];
 uint32_t g_filesystem_reply_receive = kInvalidHandle;
 uint32_t g_filesystem_reply_endpoint = 0;
 uint64_t g_next_list_token = 1;
 uint64_t g_next_open_token = 1;
+uint64_t g_next_file_identity = 1;
 uint8_t g_request_buffer[ooos::module::kVfsObjectMaximumMessageBytes];
 uint8_t g_reply_buffer[ooos::module::kVfsObjectMaximumMessageBytes];
 uint8_t g_object_reply_payload[
@@ -121,6 +134,36 @@ int FindFreeOpenToken() {
     if (!g_open_tokens[index].occupied) return static_cast<int>(index);
   }
   return -1;
+}
+
+ooos::module::VfsObjectStatus GetFileIdentity(
+    const ooos::MountInfo& mount, uint32_t object, uint64_t size,
+    uint64_t* identity) {
+  if (identity == nullptr || object == 0)
+    return ooos::module::VfsObjectStatus::kIoError;
+  int free_slot = -1;
+  for (uint32_t index = 0; index < kMaximumFileIdentities; ++index) {
+    FileIdentityState& entry = g_file_identities[index];
+    if (!entry.occupied) {
+      if (free_slot < 0) free_slot = static_cast<int>(index);
+      continue;
+    }
+    if (entry.mount_folder == mount.folder &&
+        entry.service == mount.filesystem_service &&
+        entry.mount_instance == mount.instance_id && entry.object == object) {
+      entry.size = size;
+      *identity = entry.identity;
+      return ooos::module::VfsObjectStatus::kOk;
+    }
+  }
+  if (free_slot < 0 || g_next_file_identity == 0)
+    return ooos::module::VfsObjectStatus::kTableFull;
+  FileIdentityState& entry = g_file_identities[free_slot];
+  entry = FileIdentityState{true, g_next_file_identity++, mount.folder,
+                            mount.filesystem_service, mount.instance_id,
+                            object, size};
+  *identity = entry.identity;
+  return ooos::module::VfsObjectStatus::kOk;
 }
 
 bool CurrentTokenMount(const OpenTokenState& token, ooos::MountInfo* mount) {
@@ -584,8 +627,39 @@ ooos::module::VfsObjectStatus HandleObjectLookup(
   if (!FilesystemCall(mount.filesystem_service, file_lookup, &file_reply))
     return ooos::module::VfsObjectStatus::kIoError;
   if (file_reply.status == ooos::module::FilesystemStatus::kOk) {
-    // Filesystem-local IDs remain private until the open-token table is added.
-    return ooos::module::VfsObjectStatus::kUnsupported;
+    uint64_t identity = 0;
+    uint8_t kind = 0;
+    uint64_t size = 0;
+    if (file_reply.entry_type ==
+        ooos::module::FilesystemEntryType::kDirectory) {
+      g_vfs.staged_folders = g_vfs.folders;
+      const ooos::ServiceStatus created =
+          g_vfs.staged_folders.Create(component.folder_id, name, &child);
+      if (created != ooos::ServiceStatus::kOk)
+        return MapFolderStatus(created);
+      g_vfs.folders = g_vfs.staged_folders;
+      kind = static_cast<uint8_t>(
+          ooos::module::VfsObjectTargetKind::kDirectory);
+      identity = child;
+    } else if (file_reply.entry_type ==
+                   ooos::module::FilesystemEntryType::kFile &&
+               file_reply.object != 0) {
+      status = GetFileIdentity(mount, file_reply.object,
+                               file_reply.total_length, &identity);
+      if (status != ooos::module::VfsObjectStatus::kOk) return status;
+      kind = static_cast<uint8_t>(ooos::module::VfsObjectTargetKind::kFile);
+      size = file_reply.total_length;
+    } else {
+      return ooos::module::VfsObjectStatus::kIoError;
+    }
+    uint32_t length = 0;
+    status = ooos::module::EncodeVfsObjectLookupResult(
+        static_cast<ooos::module::VfsObjectTargetKind>(kind), identity, size,
+        g_object_reply_payload, sizeof(g_object_reply_payload), &length);
+    if (status != ooos::module::VfsObjectStatus::kOk) return status;
+    reply->payload = g_object_reply_payload;
+    reply->payload_length = length;
+    return status;
   }
   return MapFilesystemStatus(file_reply.status);
 }
@@ -694,10 +768,9 @@ ooos::module::VfsObjectStatus HandleObjectOpen(
     return ooos::module::VfsObjectStatus::kIoError;
   if (found.status != ooos::module::FilesystemStatus::kOk)
     return MapFilesystemStatus(found.status);
-  // Filesystem v1 lookup returns an object ID for files but does not echo an
-  // entry kind. Its EROFS implementation only resolves regular files here.
-  if (found.object == 0) {
-    return ooos::module::VfsObjectStatus::kInvalidRequest;
+  if (found.entry_type != ooos::module::FilesystemEntryType::kFile ||
+      found.object == 0) {
+    return ooos::module::VfsObjectStatus::kIoError;
   }
 
   OpenTokenState token{};

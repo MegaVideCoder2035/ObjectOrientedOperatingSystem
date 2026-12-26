@@ -144,11 +144,17 @@ Lookup and CreateDirectory share a component payload: parent global folder ID
 u32, component length u8, and one component of 1–31 bytes. Names reject slash,
 backslash, control bytes, `.` and `..`. Lookup replies with kind u8, identity
 u64, and size u64. Directory identity is the global folder ID and size is
-zero. File lookup remains `kUnsupported` because filesystem v1 lookup does
-not return an entry kind. Open uses the same component payload and replies
-with an open token u64 and file size u64. Only regular files resolvable by the
-filesystem v1 lookup path can be opened. CreateDirectory replies with the new
-global folder ID u32.
+zero. File Lookup returns an opaque VFS-scoped u64 identity, never the
+driver's local object ID. The VFS maps the identity to mount folder, service,
+mount instance, and local object ID. Repeated lookups of the same file in one
+mount instance return the same identity; a replacement object or remounted
+instance gets a new identity. IDs are not reused during a VFS lifetime. The
+prototype retains at most 256 identities and returns `kTableFull` before
+issuing another. List keeps file identities at zero until it has an operation
+that can use a global file identity. Open uses the same component payload and
+replies with an open token u64 and file size u64. Only regular files resolvable
+by the filesystem v1 lookup path can be opened. CreateDirectory replies with
+the new global folder ID u32.
 
 Describe and Close use an open-token payload containing token u64. Describe
 replies with size u64. ReadRange uses token u64, offset u64, and requested

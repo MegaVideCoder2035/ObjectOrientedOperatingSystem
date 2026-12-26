@@ -237,8 +237,7 @@ This file tracks concrete readability and maintenance work. It complements
 - 2026-12-26: added explicit codecs and VFS handlers for directory Lookup,
   paged List, and CreateDirectory. The dispatcher and codec status bounds now
   cover `kReadOnly` and `kTableFull`; the QEMU smoke exercises a mounted
-  read-only create and list payload decoding. Keep file IDs private until the
-  VFS open-token lifecycle is implemented.
+  read-only create and list payload decoding.
 - 2026-12-26: replaced the generic serializer's fixed byte, key, and container
   arrays with allocator-owned encoded buffers and decoded documents. Host
   tests cover 256 KiB values, 70 KiB keys, 256-entry lists/maps, allocator
@@ -247,3 +246,7 @@ This file tracks concrete readability and maintenance work. It complements
   incarnation, with Close and private kernel process-exit cleanup. VFS reuses
   its reply endpoint and at most 16 driver handles, avoiding per-range-call
   endpoint growth on large compatibility reads.
+- 2026-12-26: v4 file Lookup returns VFS-scoped opaque IDs from a bounded
+  mount/object mapping; filesystem-local IDs remain inside VFS. Filesystem v1
+  lookup replies carry the file type and echoed name so the VFS can reject
+  malformed driver replies before assigning an identity.

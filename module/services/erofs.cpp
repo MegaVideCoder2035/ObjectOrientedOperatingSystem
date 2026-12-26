@@ -259,6 +259,10 @@ bool Handle(const uint8_t* input, uint32_t input_length, uint8_t* output,
             reply.status = ooos::module::FilesystemStatus::kOk;
             reply.object = entry + 1;
             reply.total_length = file.size;
+            reply.entry_type = ooos::module::FilesystemEntryType::kFile;
+            reply.name_length = request.name_length;
+            for (uint32_t index = 0; index < request.name_length; ++index)
+              reply.name[index] = request.name[index];
             break;
           }
         }
