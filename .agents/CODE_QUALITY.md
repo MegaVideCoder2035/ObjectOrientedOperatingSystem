@@ -12,10 +12,12 @@ This file tracks concrete readability and maintenance work. It complements
   per-folder processes, endpoints, or permanent handles.
 - The object protocol v4 envelope and mockable dispatcher preserve folder v3
   and VFS-file v1 codecs. Directory operations and sender-bound file tokens,
-  Describe, ReadRange, and Close are implemented. VFS reuses one reply
+  Describe, ReadRange, WriteRange, Resize, CreateFile, and Close are
+  implemented. VFS reuses one reply
   endpoint and a bounded cache of driver handles because a range can require
   hundreds of v1 reads. Keep operation codecs and storage interfaces separate
-  as the remaining payloads are added. Every driver reply must also match the
+  as the remaining payloads are added. Mutation tokens carry expected record
+  revisions; ambiguous downstream results fence the mount. Every driver reply must also match the
   trusted owner captured when VFS opens the send handle.
 - Filesystem v2 has a separate bounded envelope from the client-facing object
   protocol. Keep payload parsing operation-specific and preserve the mount,
@@ -30,6 +32,11 @@ This file tracks concrete readability and maintenance work. It complements
 - Filesystem v2 mount helpers reject zero-length and overflowing block ranges,
   but device capability and partition-bound checks still belong to the driver
   and block-service boundary.
+- `OofsVolume` owns journaled storage mutations and refreshes the read view only
+  after durable completion. Its current allocator uses one bitmap group and
+  file data fits one 4 KiB block; keep these bounds explicit until bitmap-tree
+  expansion and multi-block extents land. Do not duplicate disk parsing or
+  allocation policy in the IPC service adapter.
 - `ValidateFilesystemV2Request` rejects opcode/header/payload mismatches before
   dispatch. Preserve the nonzero expected-revision requirement on mutations
   and the distinction between object expectations and absent-name expectations.

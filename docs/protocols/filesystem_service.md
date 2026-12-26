@@ -271,9 +271,11 @@ returns a table-full status instead of reusing an ID.
 
 VFS consumes v2 Enumerate directory pages for List and records local directory
 IDs only as callers visit them. It requests bounded pages and returns opaque
-VFS folder IDs and file identities. Revision rules, transaction admission,
-receipts, and durable save behavior remain proposals in `oofs.md`. No OOFS
-service consumes the v2 mount path yet.
+VFS folder IDs and file identities. It routes create-file, write-range, and
+resize to v2 with a sender-bound token and expected revision. OOFS persists
+these basic mutations through its redo journal, currently for one-block files
+and a single allocation bitmap group. Transaction admission, receipts, general
+B+ tree updates, and complete durable-device verification remain outstanding.
 
 VFS may select v1 or v2 only from a kernel-issued trusted mount binding that
 associates the service endpoint, its verified owner, and the protocol version.
@@ -297,10 +299,7 @@ bound block process exits, VFS marks its OOFS mounts unavailable.
 
 The ring-3 EROFS process obtains the embedded image through the private
 boot-image capability, stages it in its address space, and serves read-only
-operations. It returns `kReadOnly` for create, write, and create-directory;
-flush succeeds as a no-op. The separate ring-3 `virtio-blk` service implements
-the block-device protocol, including read, write, and flush, but no
-filesystem service currently uses it. OOFS is a proposed native filesystem
-format documented in `oofs.md`; its module, disk layout, and block-backed
-mount path are not implemented. The older kernel folder and file services
+operations. The separate ring-3 `virtio-blk` service implements the block
+protocol. The ring-3 OOFS service uses it for native formatted-volume reads
+and journaled basic mutations. The older kernel folder and file services
 remain transitional and are not the current ring-3 VFS route.

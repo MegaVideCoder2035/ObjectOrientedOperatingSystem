@@ -1,0 +1,115 @@
+#ifndef OOOS_MODULE_OOFS_VOLUME_H_
+#define OOOS_MODULE_OOFS_VOLUME_H_
+
+#include <stdint.h>
+
+#include "ooos/oofs_journal.h"
+#include "ooos/oofs_readonly.h"
+
+namespace ooos::module {
+
+using OofsWriteDeviceBlocks = bool (*)(void* context, uint64_t first_block,
+                                      uint32_t block_count,
+                                      const uint8_t* input,
+                                      uint32_t input_length);
+using OofsFlushDevice = bool (*)(void* context);
+
+enum class OofsVolumeStatus {
+  kOk,
+  kEnd,
+  kInvalidArgument,
+  kMalformed,
+  kUnsupported,
+  kOutOfRange,
+  kNotFound,
+  kAlreadyExists,
+  kIoError,
+  kNoSpace,
+  kConflict,
+  kTransactionTooLarge,
+  kOutcomeUnknown,
+};
+
+// Writable OOFS volume adapter. The first mutation operations use in-place
+// leaf updates protected by the redo journal; data-block allocation is added
+// separately so this type never claims a write is durable without a flush.
+class OofsVolume {
+ public:
+  OofsVolume() = default;
+
+  OofsVolumeStatus Mount(OofsReadDeviceBlocks read_blocks,
+                         OofsWriteDeviceBlocks write_blocks,
+                         OofsFlushDevice flush, void* context,
+                         uint64_t device_first_block,
+                         uint64_t device_block_count,
+                         uint32_t device_block_size,
+                         uint64_t partition_first_block,
+                         uint64_t partition_block_count);
+  OofsVolumeStatus Lookup(uint64_t parent_id, const uint8_t* name,
+                          uint8_t name_length, OofsReadOnlyEntry* entry);
+  OofsVolumeStatus Enumerate(uint64_t parent_id, uint64_t cursor,
+                             uint16_t maximum_entries,
+                             OofsReadOnlyEntry* entries,
+                             uint16_t entry_capacity, uint16_t* entry_count,
+                             uint64_t* next_cursor);
+  OofsVolumeStatus ReadRange(uint64_t object_id, uint64_t offset,
+                             uint8_t* output, uint32_t capacity,
+                             uint32_t* bytes_read);
+  OofsVolumeStatus CreateDirectory(uint64_t parent_id, const uint8_t* name,
+                                   uint8_t name_length, uint64_t* object_id,
+                                   uint64_t* revision);
+  OofsVolumeStatus CreateFile(uint64_t parent_id, const uint8_t* name,
+                              uint8_t name_length, uint64_t* object_id,
+                              uint64_t* revision);
+  OofsVolumeStatus WriteRange(uint64_t object_id, uint64_t offset,
+                              const uint8_t* data, uint32_t length,
+                              uint64_t expected_revision,
+                              uint64_t* new_revision,
+                              uint64_t* new_size);
+  OofsVolumeStatus Resize(uint64_t object_id, uint64_t new_size,
+                          uint64_t expected_revision,
+                          uint64_t* new_revision,
+                          uint64_t* committed_size);
+
+  bool mounted() const { return reader_.mounted(); }
+
+ private:
+  static bool JournalReadBlock(void* context, uint64_t block,
+                               uint8_t* output);
+  static bool JournalWriteBlock(void* context, uint64_t block,
+                                const uint8_t* input);
+  static bool JournalFlush(void* context);
+  bool ReadVolumeBlock(uint64_t block, uint8_t* output);
+  bool WriteVolumeBlock(uint64_t block, const uint8_t* input);
+  bool FindLeaf(uint64_t root, OofsV1TreeKind kind, const uint8_t* key,
+                uint16_t key_bytes, uint64_t* leaf_block,
+                uint8_t* leaf_image);
+  OofsVolumeStatus CreateObject(uint64_t parent_id, const uint8_t* name,
+                                uint8_t name_length, uint8_t kind,
+                                uint64_t* object_id, uint64_t* revision);
+  OofsVolumeStatus ReplaceFileData(uint64_t object_id, const uint8_t* data,
+                                   uint64_t new_size,
+                                   uint64_t expected_revision,
+                                   uint64_t* new_revision,
+                                   uint64_t* committed_size);
+  OofsVolumeStatus RefreshReader();
+
+  OofsReadDeviceBlocks read_blocks_ = nullptr;
+  OofsWriteDeviceBlocks write_blocks_ = nullptr;
+  OofsFlushDevice flush_ = nullptr;
+  void* context_ = nullptr;
+  uint64_t device_first_block_ = 0;
+  uint64_t device_block_count_ = 0;
+  uint64_t partition_first_block_ = 0;
+  uint64_t partition_block_count_ = 0;
+  uint32_t device_block_size_ = 0;
+  uint32_t device_blocks_per_oofs_block_ = 0;
+  uint64_t volume_block_count_ = 0;
+  OofsReadOnlyVolume reader_;
+  OofsJournalStore journal_;
+  uint8_t scratch_[kOofsV1FilesystemBlockBytes]{};
+};
+
+}  // namespace ooos::module
+
+#endif  // OOOS_MODULE_OOFS_VOLUME_H_

@@ -119,6 +119,54 @@ VfsObjectStatus DecodeVfsObjectReadRangeRequest(
   return VfsObjectStatus::kOk;
 }
 
+VfsObjectStatus DecodeVfsObjectWriteRangeRequest(
+    const uint8_t* payload, uint32_t length,
+    VfsObjectWriteRangeRequest* request) {
+  if (payload == nullptr || request == nullptr ||
+      length <= kVfsObjectWriteRangeHeaderBytes ||
+      length > kVfsObjectWriteRangeHeaderBytes + kVfsObjectMaximumRangeBytes) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  request->token = wire::Read64(payload);
+  request->expected_revision = wire::Read64(payload + 8);
+  request->offset = wire::Read64(payload + 16);
+  request->data = payload + kVfsObjectWriteRangeHeaderBytes;
+  request->length = length - kVfsObjectWriteRangeHeaderBytes;
+  if (request->token == 0 || request->expected_revision == 0 ||
+      request->offset > UINT64_MAX - request->length) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  return VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus DecodeVfsObjectResizeRequest(
+    const uint8_t* payload, uint32_t length,
+    VfsObjectResizeRequest* request) {
+  if (payload == nullptr || request == nullptr ||
+      length != kVfsObjectResizeRequestBytes) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  request->token = wire::Read64(payload);
+  request->expected_revision = wire::Read64(payload + 8);
+  request->size = wire::Read64(payload + 16);
+  return request->token != 0 && request->expected_revision != 0
+             ? VfsObjectStatus::kOk
+             : VfsObjectStatus::kInvalidRequest;
+}
+
+VfsObjectStatus EncodeVfsObjectMutationResult(
+    uint64_t revision, uint64_t size, uint8_t* output, uint32_t capacity,
+    uint32_t* length) {
+  if (revision == 0 || output == nullptr || length == nullptr)
+    return VfsObjectStatus::kInvalidRequest;
+  if (capacity < kVfsObjectMutationResultBytes)
+    return VfsObjectStatus::kNoSpace;
+  wire::Write64(output, revision);
+  wire::Write64(output + 8, size);
+  *length = kVfsObjectMutationResultBytes;
+  return VfsObjectStatus::kOk;
+}
+
 VfsObjectStatus EncodeVfsObjectOpenResult(uint64_t token, uint64_t size,
                                           uint8_t* output,
                                           uint32_t capacity,

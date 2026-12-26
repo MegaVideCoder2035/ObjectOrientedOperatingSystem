@@ -59,6 +59,43 @@ int EncodeOperationResults() {
   return 0;
 }
 
+int DecodeMutationPayloads() {
+  const uint8_t write_payload[] = {
+      9, 0, 0, 0, 0, 0, 0, 0,
+      3, 0, 0, 0, 0, 0, 0, 0,
+      7, 0, 0, 0, 0, 0, 0, 0,
+      0x41, 0x42, 0x43};
+  VfsObjectWriteRangeRequest write{};
+  OOOS_CHECK(DecodeVfsObjectWriteRangeRequest(
+                 write_payload, sizeof(write_payload), &write) ==
+             VfsObjectStatus::kOk);
+  OOOS_CHECK(write.token == 9 && write.expected_revision == 3 &&
+             write.offset == 7 && write.length == 3 &&
+             write.data[0] == 0x41 && write.data[2] == 0x43);
+  OOOS_CHECK(DecodeVfsObjectWriteRangeRequest(
+                 write_payload, kVfsObjectWriteRangeHeaderBytes, &write) ==
+             VfsObjectStatus::kInvalidRequest);
+
+  const uint8_t resize_payload[] = {
+      9, 0, 0, 0, 0, 0, 0, 0,
+      3, 0, 0, 0, 0, 0, 0, 0,
+      0x00, 0x10, 0, 0, 0, 0, 0, 0};
+  VfsObjectResizeRequest resize{};
+  OOOS_CHECK(DecodeVfsObjectResizeRequest(
+                 resize_payload, sizeof(resize_payload), &resize) ==
+             VfsObjectStatus::kOk);
+  OOOS_CHECK(resize.token == 9 && resize.expected_revision == 3 &&
+             resize.size == 4096);
+  uint8_t result[kVfsObjectMutationResultBytes]{};
+  uint32_t result_length = 0;
+  OOOS_CHECK(EncodeVfsObjectMutationResult(4, 4096, result, sizeof(result),
+                                           &result_length) ==
+             VfsObjectStatus::kOk);
+  OOOS_CHECK(result_length == sizeof(result) && result[0] == 4 &&
+             result[8] == 0 && result[9] == 0x10);
+  return 0;
+}
+
 struct MockStore {
   uint64_t last_sender = 0;
   uint32_t calls = 0;
@@ -278,6 +315,7 @@ int main() {
   const TestCase tests[] = {
       {"vfs_object.component_and_list_payloads", ComponentAndListPayloads},
       {"vfs_object.encode_operation_results", EncodeOperationResults},
+      {"vfs_object.mutation_payloads", DecodeMutationPayloads},
       {"vfs_object.request_reply_round_trip", RequestAndReplyRoundTrip},
       {"vfs_object.reject_malformed_frames", RejectMalformedFrames},
       {"vfs_object.accept_maximum_frame", AcceptMaximumBoundedFrames},

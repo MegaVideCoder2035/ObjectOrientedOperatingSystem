@@ -3,7 +3,7 @@
 #include "ooos/block_protocol.h"
 #include "ooos/discovery_protocol.h"
 #include "ooos/filesystem_v2_protocol.h"
-#include "ooos/oofs_readonly.h"
+#include "ooos/oofs_volume.h"
 #include "ooos/native_syscall.h"
 
 namespace {
@@ -68,7 +68,7 @@ struct MountState {
   uint32_t block_endpoint = 0;
   uint32_t block_send_handle = kInvalidHandle;
   uint64_t block_owner = 0;
-  ooos::module::OofsReadOnlyVolume volume;
+  ooos::module::OofsVolume volume;
 };
 
 MountState g_mounts[kMaximumMounts];
@@ -170,9 +170,42 @@ bool ReadDeviceBlocks(void* context, uint64_t first_block,
   return true;
 }
 
+bool WriteDeviceBlocks(void* context, uint64_t first_block,
+                       uint32_t block_count, const uint8_t* input,
+                       uint32_t input_length) {
+  MountState* mount = static_cast<MountState*>(context);
+  if (mount == nullptr || !mount->occupied || input == nullptr ||
+      block_count == 0 ||
+      block_count > ooos::module::kBlockMaximumBlocksPerRequest ||
+      block_count > UINT32_MAX / g_block_reply.block_size ||
+      input_length != block_count * g_block_reply.block_size ||
+      input_length > sizeof(g_block_request.data)) {
+    return false;
+  }
+  g_block_request = ooos::module::BlockRequest{};
+  g_block_request.operation = ooos::module::BlockOperation::kWrite;
+  g_block_request.first_block = first_block;
+  g_block_request.block_count = block_count;
+  g_block_request.data_length = input_length;
+  for (uint32_t index = 0; index < input_length; ++index)
+    g_block_request.data[index] = input[index];
+  return BlockCall(mount->block_send_handle, mount->block_owner,
+                   &g_block_request, &g_block_reply) &&
+         g_block_reply.transferred_bytes == input_length;
+}
+
+bool FlushDevice(void* context) {
+  MountState* mount = static_cast<MountState*>(context);
+  if (mount == nullptr || !mount->occupied) return false;
+  g_block_request = ooos::module::BlockRequest{};
+  g_block_request.operation = ooos::module::BlockOperation::kFlush;
+  return BlockCall(mount->block_send_handle, mount->block_owner,
+                   &g_block_request, &g_block_reply);
+}
+
 ooos::module::FilesystemV2Status MapReadStatus(
-    ooos::module::OofsReadOnlyStatus status) {
-  using ReadStatus = ooos::module::OofsReadOnlyStatus;
+    ooos::module::OofsVolumeStatus status) {
+  using ReadStatus = ooos::module::OofsVolumeStatus;
   using V2Status = ooos::module::FilesystemV2Status;
   switch (status) {
     case ReadStatus::kOk:
@@ -184,8 +217,16 @@ ooos::module::FilesystemV2Status MapReadStatus(
     case ReadStatus::kOutOfRange:
     case ReadStatus::kInvalidArgument:
       return V2Status::kInvalidRequest;
-    case ReadStatus::kBufferTooSmall:
+    case ReadStatus::kAlreadyExists:
+      return V2Status::kAlreadyExists;
+    case ReadStatus::kNoSpace:
       return V2Status::kNoSpace;
+    case ReadStatus::kConflict:
+      return V2Status::kConflict;
+    case ReadStatus::kTransactionTooLarge:
+      return V2Status::kTransactionTooLarge;
+    case ReadStatus::kOutcomeUnknown:
+      return V2Status::kOutcomeUnknown;
     case ReadStatus::kIoError:
     case ReadStatus::kMalformed:
       return V2Status::kIoError;
@@ -242,11 +283,12 @@ bool MountVolume(const ooos::module::FilesystemV2Request& request,
   mount.block_send_handle = block_send_handle;
   mount.block_owner = block_owner;
   mount.occupied = true;
-  const ooos::module::OofsReadOnlyStatus mounted = mount.volume.Mount(
-      ReadDeviceBlocks, &mount, 0, g_block_reply.total_blocks,
+  const ooos::module::OofsVolumeStatus mounted = mount.volume.Mount(
+      ReadDeviceBlocks, WriteDeviceBlocks, FlushDevice, &mount, 0,
+      g_block_reply.total_blocks,
       g_block_reply.block_size, parameters.first_logical_block,
       parameters.logical_block_count);
-  if (mounted != ooos::module::OofsReadOnlyStatus::kOk) {
+  if (mounted != ooos::module::OofsVolumeStatus::kOk) {
     mount = MountState{};
     (void)Call(kClose, block_send_handle);
     reply->status = MapReadStatus(mounted);
@@ -310,13 +352,13 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
     } else {
       uint16_t entry_count = 0;
       uint64_t next_cursor = 0;
-      const ooos::module::OofsReadOnlyStatus status =
+      const ooos::module::OofsVolumeStatus status =
           g_mounts[slot].volume.Enumerate(
               request.parent_id, request.offset, maximum_entries,
               g_oofs_entries, ooos::module::kFilesystemV2MaximumEnumeratedEntries,
               &entry_count, &next_cursor);
       reply.status = MapReadStatus(status);
-      if (status == ooos::module::OofsReadOnlyStatus::kOk) {
+      if (status == ooos::module::OofsVolumeStatus::kOk) {
         for (uint16_t index = 0; index < entry_count; ++index) {
           const ooos::module::OofsReadOnlyEntry& source =
               g_oofs_entries[index];
@@ -353,11 +395,11 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
       reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
     } else {
       ooos::module::OofsReadOnlyEntry entry{};
-      const ooos::module::OofsReadOnlyStatus status =
+      const ooos::module::OofsVolumeStatus status =
           g_mounts[slot].volume.Lookup(request.parent_id, component.name,
                                        component.name_length, &entry);
       reply.status = MapReadStatus(status);
-      if (status == ooos::module::OofsReadOnlyStatus::kOk) {
+      if (status == ooos::module::OofsVolumeStatus::kOk) {
         reply.object_id = entry.object_id;
         reply.revision = entry.revision;
         reply.logical_size = entry.logical_size;
@@ -379,12 +421,12 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
       reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
     } else {
       uint32_t bytes_read = 0;
-      const ooos::module::OofsReadOnlyStatus status =
+      const ooos::module::OofsVolumeStatus status =
           g_mounts[slot].volume.ReadRange(
               request.object_id, request.offset, g_reply_payload,
               requested_length, &bytes_read);
       reply.status = MapReadStatus(status);
-      if (status == ooos::module::OofsReadOnlyStatus::kOk) {
+      if (status == ooos::module::OofsVolumeStatus::kOk) {
         reply.object_id = request.object_id;
         reply.payload = g_reply_payload;
         reply.payload_length = static_cast<uint16_t>(bytes_read);
@@ -395,9 +437,84 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
     reply.status = FindMount(request.mount_instance) >= 0
                        ? ooos::module::FilesystemV2Status::kOk
                        : ooos::module::FilesystemV2Status::kInvalidMount;
+  } else if (request.operation ==
+                 ooos::module::FilesystemV2Operation::kCreateDirectory ||
+             request.operation ==
+                 ooos::module::FilesystemV2Operation::kCreateFile) {
+    const int slot = FindMount(request.mount_instance);
+    ooos::module::FilesystemV2ComponentRequest component{};
+    if (slot < 0) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
+    } else if (ooos::module::DecodeFilesystemV2ComponentPayload(
+                   request.payload, request.payload_length, &component) !=
+               ooos::module::FilesystemV2CodecStatus::kOk) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
+    } else {
+      uint64_t object_id = 0;
+      uint64_t revision = 0;
+      const ooos::module::OofsVolumeStatus status =
+          request.operation ==
+                  ooos::module::FilesystemV2Operation::kCreateDirectory
+              ? g_mounts[slot].volume.CreateDirectory(
+                    request.parent_id, component.name, component.name_length,
+                    &object_id, &revision)
+              : g_mounts[slot].volume.CreateFile(
+                    request.parent_id, component.name, component.name_length,
+                    &object_id, &revision);
+      reply.status = MapReadStatus(status);
+      if (status == ooos::module::OofsVolumeStatus::kOk) {
+        reply.object_id = object_id;
+        reply.revision = revision;
+        reply.entry_type =
+            request.operation ==
+                    ooos::module::FilesystemV2Operation::kCreateDirectory
+                ? ooos::module::FilesystemV2EntryType::kDirectory
+                : ooos::module::FilesystemV2EntryType::kFile;
+      }
+    }
+  } else if (request.operation ==
+                 ooos::module::FilesystemV2Operation::kWriteRange ||
+             request.operation ==
+                 ooos::module::FilesystemV2Operation::kResize) {
+    const int slot = FindMount(request.mount_instance);
+    if (slot < 0) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
+    } else {
+      uint64_t revision = 0;
+      uint64_t logical_size = 0;
+      ooos::module::OofsVolumeStatus status =
+          ooos::module::OofsVolumeStatus::kInvalidArgument;
+      if (request.operation ==
+          ooos::module::FilesystemV2Operation::kWriteRange) {
+        status = g_mounts[slot].volume.WriteRange(
+            request.object_id, request.offset, request.payload,
+            request.payload_length, request.expected_revision, &revision,
+            &logical_size);
+      } else {
+        uint64_t requested_size = 0;
+        if (ooos::module::DecodeFilesystemV2ResizeLength(
+                request.payload, request.payload_length, &requested_size) !=
+            ooos::module::FilesystemV2CodecStatus::kOk) {
+          reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
+        } else {
+          status = g_mounts[slot].volume.Resize(
+              request.object_id, requested_size, request.expected_revision,
+              &revision, &logical_size);
+        }
+      }
+      if (reply.status != ooos::module::FilesystemV2Status::kInvalidRequest) {
+        reply.status = MapReadStatus(status);
+        if (status == ooos::module::OofsVolumeStatus::kOk) {
+          reply.object_id = request.object_id;
+          reply.revision = revision;
+          reply.logical_size = logical_size;
+          reply.entry_type = ooos::module::FilesystemV2EntryType::kFile;
+        }
+      }
+    }
   } else if (request.operation !=
              ooos::module::FilesystemV2Operation::kUnmount) {
-    reply.status = ooos::module::FilesystemV2Status::kReadOnly;
+    reply.status = ooos::module::FilesystemV2Status::kUnsupported;
   }
 
   uint32_t reply_length = 0;

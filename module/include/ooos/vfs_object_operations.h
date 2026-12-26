@@ -17,6 +17,9 @@ constexpr uint32_t kVfsObjectTokenBytes = 8;
 constexpr uint32_t kVfsObjectOpenResultBytes = 16;
 constexpr uint32_t kVfsObjectDescribeResultBytes = 8;
 constexpr uint32_t kVfsObjectReadRangeRequestBytes = 20;
+constexpr uint32_t kVfsObjectWriteRangeHeaderBytes = 24;
+constexpr uint32_t kVfsObjectResizeRequestBytes = 24;
+constexpr uint32_t kVfsObjectMutationResultBytes = 16;
 
 struct VfsObjectTokenRequest {
   uint64_t token;
@@ -26,6 +29,20 @@ struct VfsObjectReadRangeRequest {
   uint64_t token;
   uint64_t offset;
   uint32_t length;
+};
+
+struct VfsObjectWriteRangeRequest {
+  uint64_t token;
+  uint64_t expected_revision;
+  uint64_t offset;
+  const uint8_t* data;
+  uint32_t length;
+};
+
+struct VfsObjectResizeRequest {
+  uint64_t token;
+  uint64_t expected_revision;
+  uint64_t size;
 };
 
 enum class VfsObjectTargetKind : uint8_t { kDirectory = 1, kFile = 2 };
@@ -63,6 +80,15 @@ VfsObjectStatus DecodeVfsObjectTokenRequest(const uint8_t* payload,
 VfsObjectStatus DecodeVfsObjectReadRangeRequest(
     const uint8_t* payload, uint32_t length,
     VfsObjectReadRangeRequest* request);
+VfsObjectStatus DecodeVfsObjectWriteRangeRequest(
+    const uint8_t* payload, uint32_t length,
+    VfsObjectWriteRangeRequest* request);
+VfsObjectStatus DecodeVfsObjectResizeRequest(
+    const uint8_t* payload, uint32_t length,
+    VfsObjectResizeRequest* request);
+VfsObjectStatus EncodeVfsObjectMutationResult(
+    uint64_t revision, uint64_t size, uint8_t* output, uint32_t capacity,
+    uint32_t* length);
 VfsObjectStatus EncodeVfsObjectOpenResult(uint64_t token, uint64_t size,
                                           uint8_t* output,
                                           uint32_t capacity,

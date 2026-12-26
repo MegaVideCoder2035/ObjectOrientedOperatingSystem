@@ -26,6 +26,7 @@ SHARED_OBJECTS += $(BUILD)/block_protocol.o
 SHARED_OBJECTS += $(BUILD)/oofs_disk_format.o
 SHARED_OBJECTS += $(BUILD)/oofs_readonly.o
 SHARED_OBJECTS += $(BUILD)/oofs_journal.o
+SHARED_OBJECTS += $(BUILD)/oofs_volume.o
 
 SHARED_OBJECTS += $(BUILD)/elf_loader.o $(BUILD)/module_memory_target.o
 SHARED_OBJECTS += $(BUILD)/iommu.o
@@ -118,6 +119,13 @@ $(BUILD)/oofs_readonly.o: $(ROOT)/module/oofs_readonly.cpp \
 $(BUILD)/oofs_journal.o: $(ROOT)/module/oofs_journal.cpp \
 	$(ROOT)/module/include/ooos/oofs_journal.h \
 	$(ROOT)/module/include/ooos/oofs_disk_format.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/oofs_volume.o: $(ROOT)/module/oofs_volume.cpp \
+	$(ROOT)/module/include/ooos/oofs_volume.h \
+	$(ROOT)/module/include/ooos/oofs_journal.h \
+	$(ROOT)/module/include/ooos/oofs_readonly.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 

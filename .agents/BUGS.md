@@ -608,3 +608,16 @@ full are still open boundaries.
   mount-table signature after protocol version became a required argument.
   Updated the test calls. The OOFS image and journal host tests pass; the full
   suite is being rerun.
+
+## OOFS mutation and boot-image review (2026-12-27)
+
+- Finding 56 (fixed): the new writable OOFS service ELF exceeded the kernel's
+  256 KiB staging buffer, so the EROFS boot-image smoke rejected the module
+  before launch. Raised the bounded OOFS image buffer to 512 KiB; `make check`
+  now reaches and passes the full QEMU smoke.
+- VFS mutation dispatch now fences a mount after an ambiguous create/write/
+  resize result, and v4 payload tests cover the revision-bearing request shape.
+  The volume writer is still limited to one allocation bitmap group and one
+  4 KiB file extent; these are known scope limits, not claims of full OOFS
+  completion.
+- `make -C tests test`, `make -C module all`, and `make check` pass.

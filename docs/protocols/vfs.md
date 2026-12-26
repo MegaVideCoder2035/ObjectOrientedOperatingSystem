@@ -1,10 +1,11 @@
 # Virtual File System and Filesystem Routing
 
 Status: implemented prototype. The ring-3 VFS owns the global folder tree and
-mount table, mounts filesystem services through `FilesystemProtocol` v1,
-enumerates their directories into the global tree, and serves path-based file
-reads through `VfsFileProtocol` v1. Create, write, flush, unmount, persistent
-filesystem mounting, and requester permissions are not exposed end to end yet.
+mount table, mounts filesystem services through v1 or trusted v2 bindings,
+enumerates directories, and serves the legacy path-read protocol. Native v4
+supports create-directory/file, sender-bound open tokens, ranged reads/writes,
+resize, and close on the current OOFS v2 path. Remove/move, multi-object
+transactions, and persistent-device restart validation remain incomplete.
 
 OOFS target: all application filesystem requests use the same VFS process and
 one public request endpoint. Folder and file records are passive data, never
@@ -15,9 +16,8 @@ List, CreateDirectory, file Open, Describe, bounded ReadRange, and Close. File
 Lookup returns an opaque VFS-scoped identity backed by a bounded table and
 never exposes a filesystem-local object ID. Open tokens are sender-bound and
 mount-instance-bound. The kernel provides a private process-exit endpoint so
-VFS can reclaim tokens and listing cursors. Typed Get, filesystem v2, native
-storage, and lazy native namespace remain unimplemented. See `oofs.md` for
-details.
+VFS can reclaim tokens and listing cursors. See `oofs.md` for native storage
+limits and the remaining transaction work.
 
 ## Architecture
 
@@ -48,8 +48,8 @@ The current OOOS EROFS module is read-only. The OOFS design proposal is in
 |---|---|---|
 | Clients to VFS namespace and mount control | `folder_protocol.md`, version 3 | Create/lookup folders, mount a filesystem endpoint with opaque parameters, and resolve a path to its nearest mount route. |
 | Clients to VFS file reads | `vfs_file_service.md`, version 1 | Resolve a directory path, perform filesystem-local lookup and a bounded read, and return the requested chunk. |
-| VFS to filesystem service | `filesystem_service.md`, version 1 | Mount/unmount instances, enumerate directories, lookup files, read/write chunks, flush, and create files/directories. The protocol has more operations than the current VFS client API. |
-| Filesystem service to block-device service | `block_device.md`, version 1 | Query geometry and issue bounded block reads, writes, and flushes. `virtio-blk` implements this protocol; no persistent filesystem service consumes it yet. |
+| VFS to filesystem service | `filesystem_service.md`, versions 1 and 2 | Preserve v1 for EROFS and legacy routes. OOFS v2 handles trusted mounts, lookup/enumerate/range reads and basic create/write/resize mutations. |
+| Filesystem service to block-device service | `block_device.md`, version 1 | Query geometry and issue bounded block reads, writes, and flushes. OOFS uses this route for formatted images and journaled mutations. |
 | Kernel boot loader to embedded image | `boot_image_capability.md` and `erofs.md` | Load essential modules and let the ring-3 EROFS service stage the embedded read-only image. |
 
 All protocols use explicit little-endian byte encoding. Endpoint IDs in payloads

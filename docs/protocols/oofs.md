@@ -1,16 +1,15 @@
 # OOFS: Object Oriented File System (v1 design proposal)
 
-**Status:** the host tool formats and checks OOFS volumes, and a bounded
-read-only volume reader is integrated into the ring-3 OOFS service. Host tests
-exercise lookup, enumeration, and range reads against a formatted block image.
-The fixed redo journal now commits metadata images and replays a committed
-transaction after restart. Allocation bitmap pages are specified and decoded;
-the mutable object/index engine and VFS write routing are still in progress. The
-filesystem v2 common envelope and initial field, namespace, and range payload
-codecs are implemented alongside the v4 VFS envelope and dispatcher. VFS
-supports directory lookup, paged listing, and create-directory requests for
-the existing v1 path, plus v2 mount, lookup, list, open, and range reads. Other
-v2-backed v4 operations remain unsupported. The design direction is approved: one
+**Status:** the host tool formats and checks OOFS volumes. The ring-3 OOFS
+service mounts formatted images, reads files, and uses a fixed redo journal for
+metadata commits and replay. Host tests cover create-directory/file and a small
+copy-on-write write/resize across remounts. A single-group allocation bitmap is
+updated in the same journal commit as object and extent metadata. VFS v4 routes
+create-file, write-range, and resize through filesystem v2 with sender-bound
+tokens and revision checks. Bitmap group expansion, tree splits, multi-block
+files, remove/move, multi-object transactions, and durable-device fault tests
+remain incomplete. The filesystem v2 common envelope and v4 dispatcher are
+implemented alongside their payload codecs. The design direction is approved: one
 ring-3 VFS process receives every application filesystem request, and one
 ring-3 OOFS driver process serves all OOFS volumes. OOFS records are passive
 dictionary data. A directory does not create a process, thread, endpoint,

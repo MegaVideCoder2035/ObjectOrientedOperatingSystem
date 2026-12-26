@@ -24,6 +24,7 @@ all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/oofs_journal.o \
 	$(BUILD)/oofs_disk_format.o \
 	$(BUILD)/oofs_readonly.o \
+	$(BUILD)/oofs_volume.o \
 	$(BUILD)/block_protocol.o
 
 $(BUILD)/block_protocol.o: $(ROOT)/module/protocols/block_protocol.cpp \
@@ -43,6 +44,13 @@ $(BUILD)/oofs_disk_format.o: $(ROOT)/module/oofs_disk_format.cpp \
 $(BUILD)/oofs_readonly.o: $(ROOT)/module/oofs_readonly.cpp \
 	$(ROOT)/module/include/ooos/oofs_readonly.h \
 	$(ROOT)/module/include/ooos/oofs_disk_format.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/oofs_volume.o: $(ROOT)/module/oofs_volume.cpp \
+	$(ROOT)/module/include/ooos/oofs_volume.h \
+	$(ROOT)/module/include/ooos/oofs_journal.h \
+	$(ROOT)/module/include/ooos/oofs_readonly.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
@@ -228,12 +236,14 @@ $(BUILD)/oofs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/oofs.cpp \
 $(BUILD)/oofs.elf: $(BUILD)/oofs.o $(BUILD)/filesystem_v2_protocol.o \
 	$(BUILD)/discovery_protocol.o $(BUILD)/block_protocol.o \
 	$(BUILD)/oofs_readonly.o $(BUILD)/oofs_disk_format.o \
+	$(BUILD)/oofs_volume.o \
 	$(BUILD)/oofs_journal.o \
 	$(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/oofs.o $(BUILD)/filesystem_v2_protocol.o \
 		$(BUILD)/discovery_protocol.o $(BUILD)/block_protocol.o \
 		$(BUILD)/oofs_readonly.o $(BUILD)/oofs_disk_format.o \
+		$(BUILD)/oofs_volume.o \
 		$(BUILD)/oofs_journal.o \
 		$(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
