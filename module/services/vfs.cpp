@@ -398,7 +398,9 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
       {
         const TrustedFilesystemBindingState* binding =
             FindAnyFilesystemBinding(request.service);
-        if (binding == nullptr || binding->protocol_version != 1) {
+        if (binding == nullptr ||
+            binding->protocol_version !=
+                ooos::kFilesystemProtocolVersion1) {
           reply.status = ooos::ServiceStatus::kInvalidMount;
           break;
         }
@@ -1227,7 +1229,8 @@ bool FilesystemCall(ooos::ServiceId service_endpoint,
                     ooos::module::FilesystemReply* reply) {
   if (service_endpoint == 0 || reply == nullptr) return false;
   const TrustedFilesystemBindingState* binding =
-      FindFilesystemBinding(service_endpoint, 1);
+      FindFilesystemBinding(service_endpoint,
+                            ooos::kFilesystemProtocolVersion1);
   if (binding == nullptr) return false;
   uint32_t service_send = kInvalidHandle;
   uint64_t service_owner = 0;

@@ -1616,12 +1616,17 @@ bool RunServiceSmokeTest() {
   MountTable mounts;
   mounts.Initialize();
   ServiceId mounted = 0;
-  if (mounts.Mount(system, service) != ServiceStatus::kOk ||
-      mounts.Mount(system, service) != ServiceStatus::kAlreadyMounted ||
+  if (mounts.Mount(system, service, nullptr, 0, nullptr,
+                   kFilesystemProtocolVersion1) != ServiceStatus::kOk ||
+      mounts.Mount(system, service, nullptr, 0, nullptr,
+                   kFilesystemProtocolVersion1) !=
+          ServiceStatus::kAlreadyMounted ||
       mounts.GetMount(system, &mounted) != ServiceStatus::kOk ||
       mounted != service || mounts.Unmount(system) != ServiceStatus::kOk ||
       mounts.GetMount(system, &mounted) != ServiceStatus::kNotFound ||
-      mounts.Mount(99, service) != ServiceStatus::kInvalidMount) {
+      mounts.Mount(99, service, nullptr, 0, nullptr,
+                   kFilesystemProtocolVersion1) !=
+          ServiceStatus::kInvalidMount) {
     return false;
   }
   uint8_t wire[kMaximumFolderMessageSize]{};

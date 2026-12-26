@@ -10,10 +10,6 @@ void MountTable::Initialize() {
   next_instance_id_ = 1;
 }
 
-ServiceStatus MountTable::Mount(FolderId folder, ServiceId service) {
-  return Mount(folder, service, nullptr, 0, nullptr, 1);
-}
-
 ServiceStatus MountTable::Mount(FolderId folder, ServiceId service,
                                 const uint8_t* parameters,
                                 uint32_t parameter_length,

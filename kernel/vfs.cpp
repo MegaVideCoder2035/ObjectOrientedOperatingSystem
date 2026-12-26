@@ -135,7 +135,8 @@ ServiceStatus VirtualFileSystem::Mount(const char* path, ServiceId service) {
 ServiceStatus VirtualFileSystem::MountFolder(FolderId folder,
                                               ServiceId service) {
   if (!folders_.IsValid(folder)) return ServiceStatus::kInvalidMount;
-  return mounts_.Mount(folder, service);
+  return mounts_.Mount(folder, service, nullptr, 0, nullptr,
+                       kFilesystemProtocolVersion1);
 }
 
 ServiceStatus VirtualFileSystem::MountFolder(
@@ -143,7 +144,8 @@ ServiceStatus VirtualFileSystem::MountFolder(
     uint32_t parameter_length, uint32_t* instance_id) {
   if (!folders_.IsValid(folder)) return ServiceStatus::kInvalidMount;
   return mounts_.Mount(folder, filesystem_service, parameters,
-                       parameter_length, instance_id);
+                       parameter_length, instance_id,
+                       kFilesystemProtocolVersion1);
 }
 
 ServiceStatus VirtualFileSystem::MountErofs(FolderId folder,
@@ -162,7 +164,8 @@ ServiceStatus VirtualFileSystem::MountErofs(FolderId folder,
     erofs_image_ = ErofsImage{};
     return ServiceStatus::kInvalidMount;
   }
-  const ServiceStatus status = mounts_.Mount(folder, service);
+  const ServiceStatus status = mounts_.Mount(
+      folder, service, nullptr, 0, nullptr, kFilesystemProtocolVersion1);
   if (status != ServiceStatus::kOk) {
     erofs_.Initialize();
     erofs_image_ = ErofsImage{};

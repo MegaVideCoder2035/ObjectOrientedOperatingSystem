@@ -9,6 +9,8 @@
 namespace ooos {
 
 constexpr uint32_t kMaximumMountParameterBytes = 48;
+constexpr uint16_t kFilesystemProtocolVersion1 = 1;
+constexpr uint16_t kFilesystemProtocolVersion2 = 2;
 
 struct MountInfo {
   FolderId folder;
@@ -24,11 +26,9 @@ struct MountInfo {
 class MountTable {
  public:
   void Initialize();
-  ServiceStatus Mount(FolderId folder, ServiceId service);
   ServiceStatus Mount(FolderId folder, ServiceId service,
                       const uint8_t* parameters, uint32_t parameter_length,
-                      uint32_t* instance_id,
-                      uint16_t protocol_version = 1);
+                      uint32_t* instance_id, uint16_t protocol_version);
   // Returns kNotFound when the folder has no mount and kInvalidMount when the
   // mounted service is marked unavailable.
   ServiceStatus GetMount(FolderId folder, ServiceId* service) const;
