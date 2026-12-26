@@ -536,3 +536,18 @@ full are still open boundaries.
   but did not reject `offset + length` overflow. The shared v2 request
   validator now checks the end offset before dispatch. The module build passed;
   no tests were run.
+
+## Kernel event delivery review (2026-12-26)
+
+- Reviewed subscription ownership, event masks and payloads, queue compaction,
+  deferred retry behavior, sender identity, and process-exit teardown.
+- Finding 46 (fixed): `KernelEventDispatcher::Pump` treated a transient
+  `kOutOfMemory` from nonblocking endpoint delivery as a permanently closed
+  subscriber, clearing its subscription and queued events. It now retains
+  those events for a later syscall-boundary retry.
+- Finding 47 (fixed): the dispatcher accepted unsupported subscription mask
+  bits and malformed typed event payloads. Subscriptions now reject unknown
+  event kinds, and publishing validates the process-exit or filesystem-binding
+  payload before queueing it.
+- Kernel and module compile checks passed before these fixes. A rebuild is
+  pending; no tests were run.
