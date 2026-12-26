@@ -1,7 +1,9 @@
 # OOFS: Object Oriented File System (v1 design proposal)
 
 **Status:** proposed; no OOFS formatter, driver, or transaction implementation
-exists. The v4 envelope codec and mockable dispatcher are implemented, and VFS
+exists. The filesystem v2 common envelope and initial field, namespace, and
+range payload codecs are implemented alongside the v4 VFS envelope and
+dispatcher. VFS
 supports directory lookup, paged listing, and create-directory requests. Other
 v4 operations remain unsupported. The design direction is approved: one
 ring-3 VFS process receives every application filesystem request, and one

@@ -25,6 +25,8 @@ This file tracks concrete readability and maintenance work. It complements
   drivers remain responsible for full deserialization, node/depth limits, and
   managed-field policy. Keep this split explicit so framing is not mistaken
   for semantic validation.
+- Filesystem v2 component payloads share the 1–31 byte stored-name policy;
+  range helpers enforce the 12 KiB transfer limit before driver dispatch.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,

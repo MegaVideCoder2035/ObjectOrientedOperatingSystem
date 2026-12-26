@@ -10,6 +10,8 @@ constexpr uint32_t kFilesystemV2RequestHeaderBytes = 56;
 constexpr uint32_t kFilesystemV2ReplyHeaderBytes = 49;
 constexpr uint32_t kFilesystemV2MaximumMessageBytes = 16 * 1024;
 constexpr uint32_t kFilesystemV2MaximumRangeBytes = 12 * 1024;
+constexpr uint32_t kFilesystemV2MaximumComponentBytes = 31;
+constexpr uint32_t kFilesystemV2MaximumEnumeratedEntries = 128;
 
 enum class FilesystemV2Operation : uint8_t {
   kMount = 1,
@@ -94,6 +96,17 @@ struct FilesystemV2FieldRequest {
   uint16_t encoded_value_length;
 };
 
+struct FilesystemV2ComponentRequest {
+  const uint8_t* name;
+  uint8_t name_length;
+};
+
+struct FilesystemV2MoveRequest {
+  uint64_t destination_parent_id;
+  const uint8_t* name;
+  uint8_t name_length;
+};
+
 enum class FilesystemV2CodecStatus {
   kOk,
   kBufferTooSmall,
@@ -128,6 +141,35 @@ FilesystemV2CodecStatus ValidateFilesystemV2ValuePayload(
     const uint8_t* payload, uint16_t length);
 FilesystemV2CodecStatus ValidateFilesystemV2PatchPayload(
     const uint8_t* payload, uint16_t length);
+FilesystemV2CodecStatus EncodeFilesystemV2ComponentPayload(
+    const uint8_t* name, uint8_t name_length, uint8_t* output,
+    uint32_t capacity, uint16_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2ComponentPayload(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2ComponentRequest* request);
+FilesystemV2CodecStatus EncodeFilesystemV2EnumerationLimit(
+    uint16_t maximum_entries, uint8_t* output, uint32_t capacity,
+    uint16_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2EnumerationLimit(
+    const uint8_t* payload, uint16_t length, uint16_t* maximum_entries);
+FilesystemV2CodecStatus EncodeFilesystemV2ReadRangeLength(
+    uint32_t requested_length, uint8_t* output, uint32_t capacity,
+    uint16_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2ReadRangeLength(
+    const uint8_t* payload, uint16_t length, uint32_t* requested_length);
+FilesystemV2CodecStatus ValidateFilesystemV2WriteRangePayload(
+    const uint8_t* payload, uint16_t length);
+FilesystemV2CodecStatus EncodeFilesystemV2ResizeLength(
+    uint64_t requested_size, uint8_t* output, uint32_t capacity,
+    uint16_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2ResizeLength(
+    const uint8_t* payload, uint16_t length, uint64_t* requested_size);
+FilesystemV2CodecStatus EncodeFilesystemV2MovePayload(
+    uint64_t destination_parent_id, const uint8_t* name, uint8_t name_length,
+    uint8_t* output, uint32_t capacity, uint16_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2MovePayload(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2MoveRequest* request);
 
 }  // namespace ooos::module
 

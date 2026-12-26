@@ -210,11 +210,27 @@ The first operation payload codecs are defined as follows:
   the fields to change. The request carries target object ID, expected
   revision, and optional transaction ID in the common header.
 
+Namespace and range payloads are also encoded:
+
+- `Lookup`, `CreateFile`, and `CreateDirectory` use component length u8
+  followed by one byte-exact component of 1–31 bytes. Components reject
+  slash, backslash, control bytes, `.` and `..`. Their parent is in the
+  `parent_id` header field.
+- `Enumerate` carries maximum entry count u16, from 1 through 128. The parent
+  and cursor are in `parent_id` and `offset`.
+- `ReadRange` carries requested length u32, from 1 through 12 KiB. Object and
+  byte offset are in the common header. `WriteRange` carries 1–12 KiB of raw
+  bytes in its payload with object and offset in the header.
+- `Resize` carries the requested logical size u64.
+- `Move` carries destination parent ID u64, component length u8, and the new
+  component bytes. Source parent and object IDs are in the common header.
+
 The v2 codec checks the outer TLV type and length for these value payloads.
 Drivers still perform full bounded deserialization and enforce `oo.` managed
 field rules. Set/Patch payloads fit within the 16 KiB frame limit; larger byte
 fields use WriteRange. Payload codecs for the other operations remain future
-work.
+work. `Remove`, transaction/save IDs, and OOFS mount parameter payloads are not
+yet encoded by operation-specific helpers.
 
 The common envelope and enum values are now encoded in
 `module/protocols/filesystem_v2_protocol.cpp`. Per-operation payload layouts,

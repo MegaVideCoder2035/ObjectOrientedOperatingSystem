@@ -30,6 +30,22 @@ bool ValidFieldName(const uint8_t* field_name, uint16_t length) {
   return field_name != nullptr && length != 0;
 }
 
+bool ValidComponent(const uint8_t* name, uint8_t length) {
+  if (name == nullptr || length == 0 ||
+      length > kFilesystemV2MaximumComponentBytes ||
+      (length == 1 && name[0] == '.') ||
+      (length == 2 && name[0] == '.' && name[1] == '.')) {
+    return false;
+  }
+  for (uint32_t index = 0; index < length; ++index) {
+    if (name[index] == '/' || name[index] == '\\' || name[index] < 0x20 ||
+        name[index] == 0x7F) {
+      return false;
+    }
+  }
+  return true;
+}
+
 bool ValidEncodedValue(const uint8_t* bytes, uint16_t length,
                        bool require_map) {
   if (bytes == nullptr || length < kValueHeaderBytes ||
@@ -264,6 +280,160 @@ FilesystemV2CodecStatus ValidateFilesystemV2PatchPayload(
                  ValidEncodedValue(payload, length, true)
              ? FilesystemV2CodecStatus::kOk
              : FilesystemV2CodecStatus::kMalformed;
+}
+
+FilesystemV2CodecStatus EncodeFilesystemV2ComponentPayload(
+    const uint8_t* name, uint8_t name_length, uint8_t* output,
+    uint32_t capacity, uint16_t* length) {
+  if (!ValidComponent(name, name_length) || output == nullptr ||
+      length == nullptr) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  const uint32_t payload_length = sizeof(uint8_t) + name_length;
+  if (capacity < payload_length) return FilesystemV2CodecStatus::kBufferTooSmall;
+  output[0] = name_length;
+  for (uint32_t index = 0; index < name_length; ++index)
+    output[sizeof(uint8_t) + index] = name[index];
+  *length = static_cast<uint16_t>(payload_length);
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2ComponentPayload(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2ComponentRequest* request) {
+  if (payload == nullptr || request == nullptr || length < sizeof(uint8_t))
+    return FilesystemV2CodecStatus::kMalformed;
+  const uint8_t name_length = payload[0];
+  if (length != sizeof(uint8_t) + name_length ||
+      !ValidComponent(payload + sizeof(uint8_t), name_length)) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  request->name = payload + sizeof(uint8_t);
+  request->name_length = name_length;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus EncodeFilesystemV2EnumerationLimit(
+    uint16_t maximum_entries, uint8_t* output, uint32_t capacity,
+    uint16_t* length) {
+  if (maximum_entries == 0 ||
+      maximum_entries > kFilesystemV2MaximumEnumeratedEntries ||
+      output == nullptr || length == nullptr) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  if (capacity < sizeof(uint16_t))
+    return FilesystemV2CodecStatus::kBufferTooSmall;
+  wire::Write16(output, maximum_entries);
+  *length = sizeof(uint16_t);
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2EnumerationLimit(
+    const uint8_t* payload, uint16_t length, uint16_t* maximum_entries) {
+  if (payload == nullptr || maximum_entries == nullptr ||
+      length != sizeof(uint16_t)) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  const uint16_t value = wire::Read16(payload);
+  if (value == 0 || value > kFilesystemV2MaximumEnumeratedEntries)
+    return FilesystemV2CodecStatus::kMalformed;
+  *maximum_entries = value;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus EncodeFilesystemV2ReadRangeLength(
+    uint32_t requested_length, uint8_t* output, uint32_t capacity,
+    uint16_t* length) {
+  if (requested_length == 0 || requested_length > kFilesystemV2MaximumRangeBytes ||
+      output == nullptr || length == nullptr) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  if (capacity < sizeof(uint32_t))
+    return FilesystemV2CodecStatus::kBufferTooSmall;
+  wire::Write32(output, requested_length);
+  *length = sizeof(uint32_t);
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2ReadRangeLength(
+    const uint8_t* payload, uint16_t length, uint32_t* requested_length) {
+  if (payload == nullptr || requested_length == nullptr ||
+      length != sizeof(uint32_t)) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  const uint32_t value = wire::Read32(payload);
+  if (value == 0 || value > kFilesystemV2MaximumRangeBytes)
+    return FilesystemV2CodecStatus::kMalformed;
+  *requested_length = value;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus ValidateFilesystemV2WriteRangePayload(
+    const uint8_t* payload, uint16_t length) {
+  return payload != nullptr && length != 0 &&
+                 length <= kFilesystemV2MaximumRangeBytes
+             ? FilesystemV2CodecStatus::kOk
+             : FilesystemV2CodecStatus::kMalformed;
+}
+
+FilesystemV2CodecStatus EncodeFilesystemV2ResizeLength(
+    uint64_t requested_size, uint8_t* output, uint32_t capacity,
+    uint16_t* length) {
+  if (output == nullptr || length == nullptr)
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  if (capacity < sizeof(uint64_t))
+    return FilesystemV2CodecStatus::kBufferTooSmall;
+  wire::Write64(output, requested_size);
+  *length = sizeof(uint64_t);
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2ResizeLength(
+    const uint8_t* payload, uint16_t length, uint64_t* requested_size) {
+  if (payload == nullptr || requested_size == nullptr ||
+      length != sizeof(uint64_t)) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  *requested_size = wire::Read64(payload);
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus EncodeFilesystemV2MovePayload(
+    uint64_t destination_parent_id, const uint8_t* name, uint8_t name_length,
+    uint8_t* output, uint32_t capacity, uint16_t* length) {
+  if (destination_parent_id == 0 || !ValidComponent(name, name_length) ||
+      output == nullptr || length == nullptr) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  const uint32_t payload_length = sizeof(uint64_t) + sizeof(uint8_t) + name_length;
+  if (capacity < payload_length) return FilesystemV2CodecStatus::kBufferTooSmall;
+  wire::Write64(output, destination_parent_id);
+  output[sizeof(uint64_t)] = name_length;
+  for (uint32_t index = 0; index < name_length; ++index)
+    output[sizeof(uint64_t) + sizeof(uint8_t) + index] = name[index];
+  *length = static_cast<uint16_t>(payload_length);
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2MovePayload(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2MoveRequest* request) {
+  if (payload == nullptr || request == nullptr ||
+      length < sizeof(uint64_t) + sizeof(uint8_t)) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  const uint64_t destination_parent_id = wire::Read64(payload);
+  const uint8_t name_length = payload[sizeof(uint64_t)];
+  const uint8_t* name = payload + sizeof(uint64_t) + sizeof(uint8_t);
+  if (destination_parent_id == 0 ||
+      length != sizeof(uint64_t) + sizeof(uint8_t) + name_length ||
+      !ValidComponent(name, name_length)) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  request->destination_parent_id = destination_parent_id;
+  request->name = name;
+  request->name_length = name_length;
+  return FilesystemV2CodecStatus::kOk;
 }
 
 }  // namespace ooos::module
