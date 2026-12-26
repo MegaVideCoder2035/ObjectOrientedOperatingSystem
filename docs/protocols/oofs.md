@@ -302,6 +302,12 @@ available result. Payload data is written separately. A small logical change
 can exceed the journal budget. Increasing journal size requires a format
 decision.
 
+`module/oofs_journal.cpp` implements only this admission boundary. It accepts
+borrowed 4 KiB replacement images, deduplicates repeated home-block entries by
+keeping the latest image, rejects blocks 0–17 and addresses outside the volume,
+and refuses a fifteenth distinct metadata image. The caller must keep every
+image alive until the plan is reset. No journal bytes are written yet.
+
 ### Ordered commit protocol
 
 1. Begin with a durably empty commit marker. Write new payload into reserved

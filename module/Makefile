@@ -20,11 +20,16 @@ all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o \
 	$(BUILD)/vfs_object_dispatcher.o \
 	$(BUILD)/filesystem_v2_protocol.o \
+	$(BUILD)/oofs_journal.o \
 	$(BUILD)/block_protocol.o
 
 $(BUILD)/block_protocol.o: $(ROOT)/module/protocols/block_protocol.cpp \
 	$(ROOT)/module/include/ooos/block_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/oofs_journal.o: $(ROOT)/module/oofs_journal.cpp \
+	$(ROOT)/module/include/ooos/oofs_journal.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD):

@@ -33,6 +33,9 @@ This file tracks concrete readability and maintenance work. It complements
 - `ValidateFilesystemV2Request` rejects opcode/header/payload mismatches before
   dispatch. Preserve the nonzero expected-revision requirement on mutations
   and the distinction between object expectations and absent-name expectations.
+- `OofsMetadataPlan` counts distinct metadata home blocks and borrows 4 KiB
+  images until reset. Journal writers must not release or mutate staged images
+  between admission and durable installation.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,
