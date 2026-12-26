@@ -1,5 +1,6 @@
 #include "ooos/filesystem_v2_protocol.h"
 
+#include "ooos/serialization.h"
 #include "ooos/wire.h"
 
 namespace ooos::module {
@@ -23,6 +24,20 @@ bool ValidEntryType(FilesystemV2EntryType type) {
 
 bool ValidPayload(const uint8_t* payload, uint16_t length) {
   return length == 0 || payload != nullptr;
+}
+
+bool ValidFieldName(const uint8_t* field_name, uint16_t length) {
+  return field_name != nullptr && length != 0;
+}
+
+bool ValidEncodedValue(const uint8_t* bytes, uint16_t length,
+                       bool require_map) {
+  if (bytes == nullptr || length < kValueHeaderBytes ||
+      bytes[0] > static_cast<uint8_t>(ValueType::kMap) ||
+      (require_map && bytes[0] != static_cast<uint8_t>(ValueType::kMap))) {
+    return false;
+  }
+  return wire::Read32(bytes + 1) == length - kValueHeaderBytes;
 }
 
 }  // namespace
@@ -141,6 +156,110 @@ FilesystemV2CodecStatus DecodeFilesystemV2Reply(
   reply->payload = input + kFilesystemV2ReplyHeaderBytes;
   reply->payload_length = payload_length;
   return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus EncodeFilesystemV2GetPayload(
+    const uint8_t* field_name, uint16_t field_name_length, uint8_t* output,
+    uint32_t capacity, uint16_t* length) {
+  if (!ValidFieldName(field_name, field_name_length) || output == nullptr ||
+      length == nullptr) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  const uint32_t payload_length = sizeof(uint16_t) + field_name_length;
+  if (payload_length > kFilesystemV2MaximumMessageBytes -
+                           kFilesystemV2RequestHeaderBytes) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  if (capacity < payload_length) return FilesystemV2CodecStatus::kBufferTooSmall;
+  wire::Write16(output, field_name_length);
+  for (uint32_t index = 0; index < field_name_length; ++index)
+    output[sizeof(uint16_t) + index] = field_name[index];
+  *length = static_cast<uint16_t>(payload_length);
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2GetPayload(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2FieldRequest* request) {
+  if (payload == nullptr || request == nullptr ||
+      length < sizeof(uint16_t) ||
+      length > kFilesystemV2MaximumMessageBytes -
+                   kFilesystemV2RequestHeaderBytes) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  const uint16_t field_length = wire::Read16(payload);
+  if (field_length == 0 || length != sizeof(uint16_t) + field_length)
+    return FilesystemV2CodecStatus::kMalformed;
+  request->field_name = payload + sizeof(uint16_t);
+  request->field_name_length = field_length;
+  request->encoded_value = nullptr;
+  request->encoded_value_length = 0;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus EncodeFilesystemV2SetPayload(
+    const uint8_t* field_name, uint16_t field_name_length,
+    const uint8_t* encoded_value, uint16_t encoded_value_length,
+    uint8_t* output, uint32_t capacity, uint16_t* length) {
+  if (!ValidFieldName(field_name, field_name_length) || output == nullptr ||
+      length == nullptr || !ValidEncodedValue(encoded_value,
+                                              encoded_value_length, false)) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  const uint32_t payload_length = sizeof(uint16_t) + field_name_length +
+                                  encoded_value_length;
+  if (payload_length > kFilesystemV2MaximumMessageBytes -
+                           kFilesystemV2RequestHeaderBytes) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  if (capacity < payload_length) {
+    return FilesystemV2CodecStatus::kBufferTooSmall;
+  }
+  wire::Write16(output, field_name_length);
+  uint32_t cursor = sizeof(uint16_t);
+  for (uint32_t index = 0; index < field_name_length; ++index)
+    output[cursor++] = field_name[index];
+  for (uint32_t index = 0; index < encoded_value_length; ++index)
+    output[cursor++] = encoded_value[index];
+  *length = static_cast<uint16_t>(payload_length);
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2SetPayload(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2FieldRequest* request) {
+  if (payload == nullptr || request == nullptr ||
+      length < sizeof(uint16_t) ||
+      length > kFilesystemV2MaximumMessageBytes -
+                   kFilesystemV2RequestHeaderBytes)
+    return FilesystemV2CodecStatus::kMalformed;
+  const uint16_t field_length = wire::Read16(payload);
+  if (field_length == 0 || length < sizeof(uint16_t) + field_length)
+    return FilesystemV2CodecStatus::kMalformed;
+  const uint16_t value_length =
+      length - static_cast<uint16_t>(sizeof(uint16_t) + field_length);
+  const uint8_t* value = payload + sizeof(uint16_t) + field_length;
+  if (!ValidEncodedValue(value, value_length, false))
+    return FilesystemV2CodecStatus::kMalformed;
+  request->field_name = payload + sizeof(uint16_t);
+  request->field_name_length = field_length;
+  request->encoded_value = value;
+  request->encoded_value_length = value_length;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus ValidateFilesystemV2ValuePayload(
+    const uint8_t* payload, uint16_t length) {
+  return ValidEncodedValue(payload, length, false)
+             ? FilesystemV2CodecStatus::kOk
+             : FilesystemV2CodecStatus::kMalformed;
+}
+
+FilesystemV2CodecStatus ValidateFilesystemV2PatchPayload(
+    const uint8_t* payload, uint16_t length) {
+  return ValidEncodedValue(payload, length, true)
+             ? FilesystemV2CodecStatus::kOk
+             : FilesystemV2CodecStatus::kMalformed;
 }
 
 }  // namespace ooos::module

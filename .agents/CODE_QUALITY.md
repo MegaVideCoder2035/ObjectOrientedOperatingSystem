@@ -21,6 +21,10 @@ This file tracks concrete readability and maintenance work. It complements
   protocol. Keep payload parsing operation-specific and preserve the mount,
   revision, and transaction IDs in explicit little-endian fields; do not cast
   message bytes to C++ structs.
+- V2 field payload helpers validate the outer core-value TLV shape, while
+  drivers remain responsible for full deserialization, node/depth limits, and
+  managed-field policy. Keep this split explicit so framing is not mistaken
+  for semantic validation.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,

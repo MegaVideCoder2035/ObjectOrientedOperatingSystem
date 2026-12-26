@@ -102,6 +102,7 @@ $(BUILD)/filesystem_protocol.o: $(ROOT)/module/protocols/filesystem_protocol.cpp
 $(BUILD)/filesystem_v2_protocol.o: \
 	$(ROOT)/module/protocols/filesystem_v2_protocol.cpp \
 	$(ROOT)/module/include/ooos/filesystem_v2_protocol.h \
+	$(ROOT)/core/include/ooos/serialization.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 

@@ -87,6 +87,13 @@ struct FilesystemV2Reply {
   uint16_t payload_length;
 };
 
+struct FilesystemV2FieldRequest {
+  const uint8_t* field_name;
+  uint16_t field_name_length;
+  const uint8_t* encoded_value;
+  uint16_t encoded_value_length;
+};
+
 enum class FilesystemV2CodecStatus {
   kOk,
   kBufferTooSmall,
@@ -104,6 +111,23 @@ FilesystemV2CodecStatus EncodeFilesystemV2Reply(
     uint32_t* length);
 FilesystemV2CodecStatus DecodeFilesystemV2Reply(
     const uint8_t* input, uint32_t length, FilesystemV2Reply* reply);
+FilesystemV2CodecStatus EncodeFilesystemV2GetPayload(
+    const uint8_t* field_name, uint16_t field_name_length, uint8_t* output,
+    uint32_t capacity, uint16_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2GetPayload(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2FieldRequest* request);
+FilesystemV2CodecStatus EncodeFilesystemV2SetPayload(
+    const uint8_t* field_name, uint16_t field_name_length,
+    const uint8_t* encoded_value, uint16_t encoded_value_length,
+    uint8_t* output, uint32_t capacity, uint16_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2SetPayload(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2FieldRequest* request);
+FilesystemV2CodecStatus ValidateFilesystemV2ValuePayload(
+    const uint8_t* payload, uint16_t length);
+FilesystemV2CodecStatus ValidateFilesystemV2PatchPayload(
+    const uint8_t* payload, uint16_t length);
 
 }  // namespace ooos::module
 

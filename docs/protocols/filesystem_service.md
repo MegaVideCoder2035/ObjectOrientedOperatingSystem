@@ -198,6 +198,24 @@ InvalidRequest 2, NotFound 3, AlreadyExists 4, ReadOnly 5, NoSpace 6,
 Conflict 7, Unsupported 8, IoError 9, PermissionDenied 10,
 TransactionTooLarge 11, OutcomeUnknown 12, InvalidMount 13, and TableFull 14.
 
+The first operation payload codecs are defined as follows:
+
+- `Get` payload: field-name length u16 followed by 1–16,326 field-name bytes.
+  The successful reply payload is one complete core-serialized `Value`; the
+  reply revision is the revision from which it was read.
+- `Set` payload: field-name length u16, field-name bytes, then one complete
+  core-serialized `Value`. The request carries target object ID, expected
+  revision, and optional transaction ID in the common header.
+- `Patch` payload: one complete core-serialized `Map` value whose entries are
+  the fields to change. The request carries target object ID, expected
+  revision, and optional transaction ID in the common header.
+
+The v2 codec checks the outer TLV type and length for these value payloads.
+Drivers still perform full bounded deserialization and enforce `oo.` managed
+field rules. Set/Patch payloads fit within the 16 KiB frame limit; larger byte
+fields use WriteRange. Payload codecs for the other operations remain future
+work.
+
 The common envelope and enum values are now encoded in
 `module/protocols/filesystem_v2_protocol.cpp`. Per-operation payload layouts,
 revision rules, transaction admission, receipts, and durable save behavior
