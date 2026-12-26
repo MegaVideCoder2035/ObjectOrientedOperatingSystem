@@ -278,5 +278,6 @@ Event protocol codecs live in `core/` so kernel and ring-3 consumers share one
 wire definition. The kernel dispatcher checks endpoint ownership at
 subscription time, stores bounded copied messages, and uses nonblocking sends.
 The syscall boundary pumps deferred delivery; keep this out of interrupt
-context because message allocation is not interrupt-safe. Queue exhaustion
-must remain visible to event publishers.
+context because message allocation is not interrupt-safe. Preserve queued
+events across transient allocation failure, and keep queue exhaustion visible
+to event publishers.

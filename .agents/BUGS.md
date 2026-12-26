@@ -549,5 +549,4 @@ full are still open boundaries.
   bits and malformed typed event payloads. Subscriptions now reject unknown
   event kinds, and publishing validates the process-exit or filesystem-binding
   payload before queueing it.
-- Kernel and module compile checks passed before these fixes. A rebuild is
-  pending; no tests were run.
+- The kernel rebuild passed after these fixes; no tests were run.

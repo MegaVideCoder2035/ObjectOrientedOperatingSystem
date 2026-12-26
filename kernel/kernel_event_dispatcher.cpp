@@ -7,6 +7,11 @@ bool KernelEventDispatcher::Subscribe(EndpointTable* endpoints, ObjectId owner,
                                       uint32_t event_mask) {
   if (endpoints == nullptr || owner == 0 || endpoint == 0 || event_mask == 0)
     return false;
+  const uint32_t supported_mask =
+      ooos::core::KernelEventMask(ooos::core::KernelEventKind::kProcessExited) |
+      ooos::core::KernelEventMask(
+          ooos::core::KernelEventKind::kFilesystemBindingAvailable);
+  if ((event_mask & ~supported_mask) != 0) return false;
   ObjectId actual_owner = 0;
   if (endpoints->Owner(endpoint, &actual_owner) != MessageStatus::kOk ||
       actual_owner != owner) {
@@ -56,6 +61,19 @@ bool KernelEventDispatcher::Publish(ooos::core::KernelEventKind kind,
       (payload_bytes != 0 && payload == nullptr)) {
     return false;
   }
+  if (kind == ooos::core::KernelEventKind::kProcessExited) {
+    ooos::core::ProcessExitedEvent event{};
+    if (!ooos::core::DecodeProcessExitedPayload(payload, payload_bytes,
+                                                 &event)) {
+      return false;
+    }
+  } else {
+    ooos::core::FilesystemBindingAvailableEvent event{};
+    if (!ooos::core::DecodeFilesystemBindingPayload(
+            payload, payload_bytes, &event)) {
+      return false;
+    }
+  }
   const uint32_t event_bit = ooos::core::KernelEventMask(kind);
   uint32_t matching = 0;
   for (const Subscription& subscription : subscriptions_)
@@ -97,7 +115,8 @@ uint32_t KernelEventDispatcher::Pump(EndpointTable* endpoints,
       ++delivered;
       continue;
     }
-    if (status == MessageStatus::kQueueFull) {
+    if (status == MessageStatus::kQueueFull ||
+        status == MessageStatus::kOutOfMemory) {
       if (write != read) pending_[write] = delivery;
       ++write;
     } else {
