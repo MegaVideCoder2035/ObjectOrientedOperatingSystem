@@ -12,6 +12,10 @@ constexpr uint32_t kBlockBytes = ooos::module::kOofsV1FilesystemBlockBytes;
 constexpr uint32_t kFileCount = 26;
 constexpr uint32_t kFileBytes = 16 * 1024;
 constexpr uint32_t kLargeFileBytes = 64 * 1024;
+constexpr uint32_t kSecondGroupFileBlocks =
+    static_cast<uint32_t>(ooos::module::kOofsV1BitmapGroupBlocks) - 22;
+constexpr uint64_t kSecondGroupFileBytes =
+    static_cast<uint64_t>(kSecondGroupFileBlocks) * kBlockBytes;
 
 struct FileDevice {
   std::fstream image;
@@ -116,7 +120,8 @@ int main(int argc, char** argv) {
   const bool fault_image = mode.find("fault") != std::string::npos ||
                            mode.find("interrupt") != std::string::npos ||
                            mode.find("verify-") == 0;
-  const uint64_t image_blocks = fault_image ? 32 : 128;
+  const bool group_image = mode.find("group-") == 0;
+  const uint64_t image_blocks = fault_image ? 32 : group_image ? 65536 : 128;
   ooos::module::OofsMutationWorkspace workspace{};
   ooos::module::OofsVolume volume;
   volume.SetMutationWorkspace(&workspace);
@@ -255,6 +260,55 @@ int main(int argc, char** argv) {
       }
     }
     std::cout << "PASS oofs.formatted_large_file_restart\n";
+    return 0;
+  }
+
+  if (mode == "group-write") {
+    const uint8_t group_name[] = {'g', 'r', 'o', 'u', 'p'};
+    uint64_t object_id = 0;
+    uint64_t revision = 0;
+    uint64_t size = 0;
+    if (!Check(volume.CreateFile(1, group_name, sizeof(group_name), &object_id,
+                                 &revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "second-group file create failed") ||
+        !Check(volume.Resize(object_id, kSecondGroupFileBytes, revision,
+                             &revision, &size) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "second-group allocation failed") ||
+        !Check(size == kSecondGroupFileBytes,
+               "second-group file size differs")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.bitmap_group_scan_write\n";
+    return 0;
+  }
+
+  if (mode == "group-verify") {
+    const uint8_t group_name[] = {'g', 'r', 'o', 'u', 'p'};
+    ooos::module::OofsReadOnlyEntry entry{};
+    if (!Check(volume.Lookup(1, group_name, sizeof(group_name), &entry) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "second-group file lookup after restart failed") ||
+        !Check(entry.logical_size == kSecondGroupFileBytes,
+               "second-group file size after restart differs")) {
+      return 1;
+    }
+    uint8_t chunk[kBlockBytes]{};
+    uint32_t bytes_read = 0;
+    if (!Check(volume.ReadRange(entry.object_id, kSecondGroupFileBytes -
+                                                     sizeof(chunk),
+                                chunk, sizeof(chunk), &bytes_read) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "second-group tail read failed") ||
+        !Check(bytes_read == sizeof(chunk), "second-group tail was short")) {
+      return 1;
+    }
+    for (uint8_t byte : chunk) {
+      if (!Check(byte == 0, "second-group tail was not zero-filled"))
+        return 1;
+    }
+    std::cout << "PASS oofs.bitmap_group_scan_restart\n";
     return 0;
   }
 

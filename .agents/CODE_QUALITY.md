@@ -115,6 +115,11 @@ This file tracks concrete readability and maintenance work. It complements
   block boundary, restarts the verifier process, and checks the image. Keep the
   one-contiguous-extent/one-bitmap-group limit explicit until multi-extent
   allocation is implemented.
+- 2026-12-27: added a formatted 256 MiB image case whose contiguous allocation
+  is two blocks larger than the free run in bitmap group 0. OOFS allocates in
+  group 1, survives a process restart, and passes the full image checker. This
+  covers cross-group search; it does not add multi-extent files or groups at
+  mount time.
 - 2026-12-27: moved OOFS mutation scratch out of static storage and out of each
   volume object. The service now obtains one process-heap extent at startup and
   passes that shared workspace to mounted volumes; host tests cover supplied

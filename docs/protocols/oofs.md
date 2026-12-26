@@ -12,7 +12,9 @@ file with a cross-block write across process restart. Mutable files can use one
 contiguous extent up to one bitmap group (128 MiB), streamed through one 4 KiB
 workspace; fragmented multi-extent files are not implemented. The formatter
 initializes one indexed bitmap block per allocation
-group, and allocation can cross groups;
+group, and allocation can cross groups. An image-backed test requests a
+contiguous run larger than the remaining space in group 0, verifies allocation
+from group 1 after restart, and runs the checker;
 every modified bitmap page is journaled with object and extent metadata. The
 bitmap index currently fits in one leaf and groups are established at format
 time. The ring-3 service allocates one heap-backed mutation workspace at
