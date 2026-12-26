@@ -1,0 +1,146 @@
+#include "ooos/filesystem_v2_protocol.h"
+
+#include "ooos/wire.h"
+
+namespace ooos::module {
+namespace {
+
+bool ValidOperation(FilesystemV2Operation operation) {
+  const uint8_t value = static_cast<uint8_t>(operation);
+  return value >= static_cast<uint8_t>(FilesystemV2Operation::kMount) &&
+         value <= static_cast<uint8_t>(FilesystemV2Operation::kSync);
+}
+
+bool ValidStatus(FilesystemV2Status status) {
+  return static_cast<uint8_t>(status) <=
+         static_cast<uint8_t>(FilesystemV2Status::kTableFull);
+}
+
+bool ValidEntryType(FilesystemV2EntryType type) {
+  return static_cast<uint8_t>(type) <=
+         static_cast<uint8_t>(FilesystemV2EntryType::kFile);
+}
+
+bool ValidPayload(const uint8_t* payload, uint16_t length) {
+  return length == 0 || payload != nullptr;
+}
+
+}  // namespace
+
+FilesystemV2CodecStatus EncodeFilesystemV2Request(
+    const FilesystemV2Request& request, uint8_t* output, uint32_t capacity,
+    uint32_t* length) {
+  if (output == nullptr || length == nullptr ||
+      !ValidOperation(request.operation) || request.mount_instance == 0 ||
+      request.reply_endpoint == 0 ||
+      !ValidPayload(request.payload, request.payload_length)) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  const uint32_t frame_length =
+      kFilesystemV2RequestHeaderBytes + request.payload_length;
+  if (frame_length > kFilesystemV2MaximumMessageBytes)
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  if (capacity < frame_length) return FilesystemV2CodecStatus::kBufferTooSmall;
+
+  output[0] = kFilesystemV2ProtocolVersion;
+  wire::Write32(output + 1, request.request_id);
+  output[5] = static_cast<uint8_t>(request.operation);
+  wire::Write32(output + 6, request.mount_instance);
+  wire::Write32(output + 10, request.reply_endpoint);
+  wire::Write64(output + 14, request.object_id);
+  wire::Write64(output + 22, request.parent_id);
+  wire::Write64(output + 30, request.expected_revision);
+  wire::Write64(output + 38, request.offset);
+  wire::Write64(output + 46, request.transaction_id);
+  wire::Write16(output + 54, request.payload_length);
+  for (uint32_t index = 0; index < request.payload_length; ++index)
+    output[kFilesystemV2RequestHeaderBytes + index] = request.payload[index];
+  *length = frame_length;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2Request(
+    const uint8_t* input, uint32_t length, FilesystemV2Request* request) {
+  if (input == nullptr || request == nullptr ||
+      length < kFilesystemV2RequestHeaderBytes ||
+      length > kFilesystemV2MaximumMessageBytes ||
+      input[0] != kFilesystemV2ProtocolVersion || input[5] < 1 ||
+      input[5] > static_cast<uint8_t>(FilesystemV2Operation::kSync)) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  const uint16_t payload_length = wire::Read16(input + 54);
+  if (length != kFilesystemV2RequestHeaderBytes + payload_length ||
+      wire::Read32(input + 6) == 0 || wire::Read32(input + 10) == 0) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  request->request_id = wire::Read32(input + 1);
+  request->operation = static_cast<FilesystemV2Operation>(input[5]);
+  request->mount_instance = wire::Read32(input + 6);
+  request->reply_endpoint = wire::Read32(input + 10);
+  request->object_id = wire::Read64(input + 14);
+  request->parent_id = wire::Read64(input + 22);
+  request->expected_revision = wire::Read64(input + 30);
+  request->offset = wire::Read64(input + 38);
+  request->transaction_id = wire::Read64(input + 46);
+  request->payload = input + kFilesystemV2RequestHeaderBytes;
+  request->payload_length = payload_length;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus EncodeFilesystemV2Reply(
+    const FilesystemV2Reply& reply, uint8_t* output, uint32_t capacity,
+    uint32_t* length) {
+  if (output == nullptr || length == nullptr || !ValidStatus(reply.status) ||
+      !ValidEntryType(reply.entry_type) ||
+      !ValidPayload(reply.payload, reply.payload_length)) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  const uint32_t frame_length =
+      kFilesystemV2ReplyHeaderBytes + reply.payload_length;
+  if (frame_length > kFilesystemV2MaximumMessageBytes)
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  if (capacity < frame_length) return FilesystemV2CodecStatus::kBufferTooSmall;
+
+  output[0] = kFilesystemV2ProtocolVersion;
+  wire::Write32(output + 1, reply.request_id);
+  output[5] = static_cast<uint8_t>(reply.status);
+  wire::Write64(output + 6, reply.object_id);
+  wire::Write64(output + 14, reply.transaction_id);
+  wire::Write64(output + 22, reply.revision);
+  wire::Write64(output + 30, reply.logical_size);
+  wire::Write64(output + 38, reply.cursor);
+  output[46] = static_cast<uint8_t>(reply.entry_type);
+  wire::Write16(output + 47, reply.payload_length);
+  for (uint32_t index = 0; index < reply.payload_length; ++index)
+    output[kFilesystemV2ReplyHeaderBytes + index] = reply.payload[index];
+  *length = frame_length;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2Reply(
+    const uint8_t* input, uint32_t length, FilesystemV2Reply* reply) {
+  if (input == nullptr || reply == nullptr ||
+      length < kFilesystemV2ReplyHeaderBytes ||
+      length > kFilesystemV2MaximumMessageBytes ||
+      input[0] != kFilesystemV2ProtocolVersion ||
+      input[5] > static_cast<uint8_t>(FilesystemV2Status::kTableFull) ||
+      input[46] > static_cast<uint8_t>(FilesystemV2EntryType::kFile)) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  const uint16_t payload_length = wire::Read16(input + 47);
+  if (length != kFilesystemV2ReplyHeaderBytes + payload_length)
+    return FilesystemV2CodecStatus::kMalformed;
+  reply->request_id = wire::Read32(input + 1);
+  reply->status = static_cast<FilesystemV2Status>(input[5]);
+  reply->object_id = wire::Read64(input + 6);
+  reply->transaction_id = wire::Read64(input + 14);
+  reply->revision = wire::Read64(input + 22);
+  reply->logical_size = wire::Read64(input + 30);
+  reply->cursor = wire::Read64(input + 38);
+  reply->entry_type = static_cast<FilesystemV2EntryType>(input[46]);
+  reply->payload = input + kFilesystemV2ReplyHeaderBytes;
+  reply->payload_length = payload_length;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+}  // namespace ooos::module

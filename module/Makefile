@@ -19,6 +19,7 @@ all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/filesystem_protocol.o $(BUILD)/vfs_file_protocol.o \
 	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o \
 	$(BUILD)/vfs_object_dispatcher.o \
+	$(BUILD)/filesystem_v2_protocol.o \
 	$(BUILD)/block_protocol.o
 
 $(BUILD)/block_protocol.o: $(ROOT)/module/protocols/block_protocol.cpp \
@@ -95,6 +96,12 @@ $(BUILD)/mount_table.o: $(ROOT)/module/services/mount_table.cpp \
 
 $(BUILD)/filesystem_protocol.o: $(ROOT)/module/protocols/filesystem_protocol.cpp \
 	$(ROOT)/module/include/ooos/filesystem_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/filesystem_v2_protocol.o: \
+	$(ROOT)/module/protocols/filesystem_v2_protocol.cpp \
+	$(ROOT)/module/include/ooos/filesystem_v2_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 

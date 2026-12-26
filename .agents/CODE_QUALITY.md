@@ -17,6 +17,10 @@ This file tracks concrete readability and maintenance work. It complements
   hundreds of v1 reads. Keep operation codecs and storage interfaces separate
   as the remaining payloads are added. Every driver reply must also match the
   trusted owner captured when VFS opens the send handle.
+- Filesystem v2 has a separate bounded envelope from the client-facing object
+  protocol. Keep payload parsing operation-specific and preserve the mount,
+  revision, and transaction IDs in explicit little-endian fields; do not cast
+  message bytes to C++ structs.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,

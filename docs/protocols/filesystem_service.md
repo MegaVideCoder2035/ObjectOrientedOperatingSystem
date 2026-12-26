@@ -140,6 +140,70 @@ path-based client read, VFS derives a mount-relative directory path and calls
 `kLookup` then `kRead`. The QEMU smoke mounts embedded EROFS and verifies a
 complete path-based read through VFS.
 
+## Filesystem protocol v2 envelope
+
+Version 2 is the native object interface for OOFS. Version 1 remains unchanged
+for EROFS and compatibility mounts. The first byte selects the version. Both
+versions use explicit little-endian encoding, verify that the reply endpoint
+belongs to the request sender, and keep local object IDs inside VFS/driver
+traffic. V2 uses 64-bit filesystem-local object IDs, revisions, offsets,
+logical sizes, cursors, and transaction IDs. It does not expose those IDs to
+applications.
+
+Request and reply frames are limited to 16 KiB. A byte-range operation is
+limited to 12 KiB per request. Payloads are borrowed byte views in the codec;
+field-value payloads use the shared allocator-backed `core` value encoding.
+The common envelope codec checks version, operation/status range, endpoint and
+mount IDs, exact frame length, and payload bounds. Operation-specific codecs
+must validate required and forbidden common fields and payload structure.
+
+The 56-byte request header is:
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 1 | version, value 2 |
+| 1 | 4 | downstream request ID |
+| 5 | 1 | operation |
+| 6 | 4 | VFS mount-instance ID |
+| 10 | 4 | VFS reply endpoint ID |
+| 14 | 8 | filesystem-local object ID, or zero when unused |
+| 22 | 8 | filesystem-local parent ID, or zero when unused |
+| 30 | 8 | expected revision, or zero when unused |
+| 38 | 8 | byte offset, or zero when unused |
+| 46 | 8 | driver transaction ID, or zero when unused |
+| 54 | 2 | payload length |
+| 56 | variable | operation payload |
+
+The 49-byte reply header is:
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 1 | version, value 2 |
+| 1 | 4 | request ID copied from request |
+| 5 | 1 | status |
+| 6 | 8 | filesystem-local object ID, or zero when unused |
+| 14 | 8 | transaction ID, or zero when unused |
+| 22 | 8 | current/new object revision, or zero when unused |
+| 30 | 8 | logical object size, or zero when unused |
+| 38 | 8 | next enumeration cursor, or zero when unused |
+| 46 | 1 | entry type: none, directory, or file |
+| 47 | 2 | payload length |
+| 49 | variable | operation result payload |
+
+Operation byte assignments are Mount 1, Unmount 2, Enumerate 3, Lookup 4,
+ReadRange 5, CreateFile 6, CreateDirectory 7, Get 8, Set 9, Patch 10,
+WriteRange 11, Resize 12, Move 13, Remove 14, Begin 15, Expect 16, Commit 17,
+Abort 18, QuerySave 19, and Sync 20. Status bytes are Ok 0, End 1,
+InvalidRequest 2, NotFound 3, AlreadyExists 4, ReadOnly 5, NoSpace 6,
+Conflict 7, Unsupported 8, IoError 9, PermissionDenied 10,
+TransactionTooLarge 11, OutcomeUnknown 12, InvalidMount 13, and TableFull 14.
+
+The common envelope and enum values are now encoded in
+`module/protocols/filesystem_v2_protocol.cpp`. Per-operation payload layouts,
+revision rules, transaction admission, receipts, and durable save behavior
+remain proposals in `oofs.md`; VFS does not yet negotiate or dispatch v2, and
+no OOFS service consumes this codec yet.
+
 The ring-3 EROFS process obtains the embedded image through the private
 boot-image capability, stages it in its address space, and serves read-only
 operations. It returns `kReadOnly` for create, write, and create-directory;

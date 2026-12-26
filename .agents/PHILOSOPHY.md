@@ -167,4 +167,9 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     `malloc`, `calloc`, `realloc`, `free`, `qsort`, and `bsearch`; broader
     cstdlib and POSIX compatibility remain a long-term porting goal.
 
+31. Persistent filesystem IDs are local to one mounted volume and never serve
+    as application authority. VFS gives applications opaque IDs in its own
+    namespace, while filesystem drivers own record revisions and durable
+    transaction state. Typed field values use the shared `core/` encoding.
+
 

@@ -1,0 +1,110 @@
+#ifndef OOOS_MODULE_FILESYSTEM_V2_PROTOCOL_H_
+#define OOOS_MODULE_FILESYSTEM_V2_PROTOCOL_H_
+
+#include <stdint.h>
+
+namespace ooos::module {
+
+constexpr uint8_t kFilesystemV2ProtocolVersion = 2;
+constexpr uint32_t kFilesystemV2RequestHeaderBytes = 56;
+constexpr uint32_t kFilesystemV2ReplyHeaderBytes = 49;
+constexpr uint32_t kFilesystemV2MaximumMessageBytes = 16 * 1024;
+constexpr uint32_t kFilesystemV2MaximumRangeBytes = 12 * 1024;
+
+enum class FilesystemV2Operation : uint8_t {
+  kMount = 1,
+  kUnmount = 2,
+  kEnumerate = 3,
+  kLookup = 4,
+  kReadRange = 5,
+  kCreateFile = 6,
+  kCreateDirectory = 7,
+  kGet = 8,
+  kSet = 9,
+  kPatch = 10,
+  kWriteRange = 11,
+  kResize = 12,
+  kMove = 13,
+  kRemove = 14,
+  kBegin = 15,
+  kExpect = 16,
+  kCommit = 17,
+  kAbort = 18,
+  kQuerySave = 19,
+  kSync = 20,
+};
+
+enum class FilesystemV2Status : uint8_t {
+  kOk = 0,
+  kEnd = 1,
+  kInvalidRequest = 2,
+  kNotFound = 3,
+  kAlreadyExists = 4,
+  kReadOnly = 5,
+  kNoSpace = 6,
+  kConflict = 7,
+  kUnsupported = 8,
+  kIoError = 9,
+  kPermissionDenied = 10,
+  kTransactionTooLarge = 11,
+  kOutcomeUnknown = 12,
+  kInvalidMount = 13,
+  kTableFull = 14,
+};
+
+enum class FilesystemV2EntryType : uint8_t {
+  kNone = 0,
+  kDirectory = 1,
+  kFile = 2,
+};
+
+// Payloads are borrowed views into the caller's frame. Operation-specific
+// payload codecs validate their structure after the envelope is decoded.
+struct FilesystemV2Request {
+  uint32_t request_id;
+  FilesystemV2Operation operation;
+  uint32_t mount_instance;
+  uint32_t reply_endpoint;
+  uint64_t object_id;
+  uint64_t parent_id;
+  uint64_t expected_revision;
+  uint64_t offset;
+  uint64_t transaction_id;
+  const uint8_t* payload;
+  uint16_t payload_length;
+};
+
+struct FilesystemV2Reply {
+  uint32_t request_id;
+  FilesystemV2Status status;
+  uint64_t object_id;
+  uint64_t transaction_id;
+  uint64_t revision;
+  uint64_t logical_size;
+  uint64_t cursor;
+  FilesystemV2EntryType entry_type;
+  const uint8_t* payload;
+  uint16_t payload_length;
+};
+
+enum class FilesystemV2CodecStatus {
+  kOk,
+  kBufferTooSmall,
+  kMalformed,
+  kInvalidFrame,
+};
+
+FilesystemV2CodecStatus EncodeFilesystemV2Request(
+    const FilesystemV2Request& request, uint8_t* output, uint32_t capacity,
+    uint32_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2Request(
+    const uint8_t* input, uint32_t length, FilesystemV2Request* request);
+FilesystemV2CodecStatus EncodeFilesystemV2Reply(
+    const FilesystemV2Reply& reply, uint8_t* output, uint32_t capacity,
+    uint32_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2Reply(
+    const uint8_t* input, uint32_t length, FilesystemV2Reply* reply);
+
+}  // namespace ooos::module
+
+#endif  // OOOS_MODULE_FILESYSTEM_V2_PROTOCOL_H_
