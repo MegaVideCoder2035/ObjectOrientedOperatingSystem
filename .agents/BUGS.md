@@ -527,3 +527,13 @@ full are still open boundaries.
   checked TLV structure but did not independently enforce the maximum frame
   payload size. They now apply the request and reply header-specific limits.
   The module build passed; no tests were run.
+
+## Filesystem v2 operation validation review (2026-12-26)
+
+- Reviewed operation/header combinations, expected-revision enforcement,
+  transaction IDs, component constraints, and range payload limits.
+- Finding 45: ReadRange and WriteRange check requested byte counts but do not
+  reject `offset + length` overflow. A driver that computes the end before
+  comparing against logical size could wrap the range. Validate the addition
+  at the shared protocol boundary. Fix is pending; this review did not run
+  tests.
