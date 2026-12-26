@@ -239,6 +239,13 @@ Namespace and range payloads are also encoded:
 - `Remove` carries no payload; target object and source parent are in the
   common header.
 
+The request validator enforces header/payload combinations. Unused object,
+parent, revision, offset, and transaction fields are zero. Mutations carry a
+nonzero expected revision. Begin, Commit, Abort, Expect, and QuerySave use the
+transaction/save fields described above; component and value payloads are not
+accepted under unrelated opcodes. Drivers repeat validation at their trust
+boundary and then apply mount policy.
+
 The v2 codec checks the outer TLV type and length for these value payloads.
 Drivers still perform full bounded deserialization and enforce `oo.` managed
 field rules. Set/Patch payloads fit within the 16 KiB frame limit; larger byte
@@ -251,6 +258,12 @@ The common envelope and enum values are now encoded in
 revision rules, transaction admission, receipts, and durable save behavior
 remain proposals in `oofs.md`; VFS does not yet negotiate or dispatch v2, and
 no OOFS service consumes this codec yet.
+
+VFS may select v1 or v2 only from a kernel-issued trusted mount binding that
+associates the service endpoint, its verified owner, and the protocol version.
+Discovery endpoint numbers and service-name strings alone do not establish
+the version or authorize a mount. The kernel-to-VFS binding and negotiation
+path are not implemented yet.
 
 The ring-3 EROFS process obtains the embedded image through the private
 boot-image capability, stages it in its address space, and serves read-only

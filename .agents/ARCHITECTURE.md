@@ -364,6 +364,12 @@ selected driver process. Each filesystem type has one process that can serve
 multiple mount instances. Filesystem drivers parse their own formats and
 answer VFS messages; the kernel contains no per-format logic.
 
+Protocol selection is part of a kernel-issued trusted mount binding. The
+binding associates the filesystem endpoint, verified process owner, and
+protocol version. Discovery names and endpoint numbers alone do not establish
+version or authority. VFS must fail closed when the binding is absent or the
+service owner does not match.
+
 For OOFS, all application operations target one VFS public endpoint. Folder
 and file records are passive dictionaries; creating one does not create a
 process, thread, endpoint, mailbox, discovery entry, or permanent IPC handle.

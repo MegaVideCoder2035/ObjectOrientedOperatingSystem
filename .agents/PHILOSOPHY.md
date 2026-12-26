@@ -172,4 +172,9 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     namespace, while filesystem drivers own record revisions and durable
     transaction state. Typed field values use the shared `core/` encoding.
 
+32. VFS selects a filesystem protocol only from a kernel-issued binding of
+    service endpoint, verified owner, and protocol version. Discovery names
+    and numeric endpoint IDs alone do not grant mount authority or establish
+    which wire protocol a driver implements.
+
 

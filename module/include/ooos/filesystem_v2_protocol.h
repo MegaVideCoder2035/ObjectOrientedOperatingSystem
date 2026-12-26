@@ -132,6 +132,8 @@ FilesystemV2CodecStatus EncodeFilesystemV2Reply(
     uint32_t* length);
 FilesystemV2CodecStatus DecodeFilesystemV2Reply(
     const uint8_t* input, uint32_t length, FilesystemV2Reply* reply);
+FilesystemV2CodecStatus ValidateFilesystemV2Request(
+    const FilesystemV2Request& request);
 FilesystemV2CodecStatus EncodeFilesystemV2GetPayload(
     const uint8_t* field_name, uint16_t field_name_length, uint8_t* output,
     uint32_t capacity, uint16_t* length);

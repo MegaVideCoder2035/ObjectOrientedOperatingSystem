@@ -104,8 +104,10 @@ smoke tests remain separate from the application API.
 Filesystem v1 uses u32 IDs, offsets, and lengths. A compatibility mount may
 use a mount-local u32 alias table for u64 object IDs, but must explicitly
 reject unrepresentable sizes or exhausted aliases. Never truncate. Never
-compose separate v1 writes into an atomic save. Select protocol version from
-trusted service configuration and confirm it during mount.
+compose separate v1 writes into an atomic save. Select protocol version only
+from a kernel-issued trusted mount binding that associates the service
+endpoint, verified owner, and protocol version. Confirm the selected version
+during mount; fail closed if the binding is absent or mismatched.
 
 ### Proposed v4 envelope
 

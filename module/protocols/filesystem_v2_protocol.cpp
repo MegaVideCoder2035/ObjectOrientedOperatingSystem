@@ -174,6 +174,170 @@ FilesystemV2CodecStatus DecodeFilesystemV2Reply(
   return FilesystemV2CodecStatus::kOk;
 }
 
+FilesystemV2CodecStatus ValidateFilesystemV2Request(
+    const FilesystemV2Request& request) {
+  if (!ValidOperation(request.operation) || request.mount_instance == 0 ||
+      request.reply_endpoint == 0 ||
+      !ValidPayload(request.payload, request.payload_length) ||
+      kFilesystemV2RequestHeaderBytes + request.payload_length >
+          kFilesystemV2MaximumMessageBytes) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  switch (request.operation) {
+    case FilesystemV2Operation::kMount: {
+      if (request.object_id != 0 || request.parent_id != 0 ||
+          request.expected_revision != 0 || request.offset != 0 ||
+          request.transaction_id != 0) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      OofsV2MountParameters parameters{};
+      return DecodeOofsV2MountParameters(request.payload,
+                                         request.payload_length,
+                                         &parameters);
+    }
+    case FilesystemV2Operation::kUnmount:
+    case FilesystemV2Operation::kSync:
+      return request.object_id == 0 && request.parent_id == 0 &&
+                     request.expected_revision == 0 && request.offset == 0 &&
+                     request.transaction_id == 0
+                 ? ValidateFilesystemV2EmptyPayload(request.payload,
+                                                    request.payload_length)
+                 : FilesystemV2CodecStatus::kInvalidFrame;
+    case FilesystemV2Operation::kEnumerate: {
+      uint16_t maximum_entries = 0;
+      if (request.object_id != 0 || request.parent_id == 0 ||
+          request.expected_revision != 0 || request.transaction_id != 0) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      return DecodeFilesystemV2EnumerationLimit(
+          request.payload, request.payload_length, &maximum_entries);
+    }
+    case FilesystemV2Operation::kLookup:
+    case FilesystemV2Operation::kCreateFile:
+    case FilesystemV2Operation::kCreateDirectory: {
+      FilesystemV2ComponentRequest component{};
+      if (request.object_id != 0 || request.parent_id == 0 ||
+          request.offset != 0 ||
+          (request.operation == FilesystemV2Operation::kLookup &&
+           (request.expected_revision != 0 || request.transaction_id != 0)) ||
+          (request.operation != FilesystemV2Operation::kLookup &&
+           request.expected_revision == 0)) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      return DecodeFilesystemV2ComponentPayload(
+          request.payload, request.payload_length, &component);
+    }
+    case FilesystemV2Operation::kReadRange: {
+      uint32_t requested_length = 0;
+      if (request.object_id == 0 || request.parent_id != 0 ||
+          request.expected_revision != 0) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      return DecodeFilesystemV2ReadRangeLength(
+          request.payload, request.payload_length, &requested_length);
+    }
+    case FilesystemV2Operation::kGet: {
+      FilesystemV2FieldRequest field{};
+      if (request.object_id == 0 || request.parent_id != 0 ||
+          request.expected_revision != 0 || request.offset != 0) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      return DecodeFilesystemV2GetPayload(request.payload,
+                                          request.payload_length, &field);
+    }
+    case FilesystemV2Operation::kSet: {
+      FilesystemV2FieldRequest field{};
+      if (request.object_id == 0 || request.parent_id != 0 ||
+          request.expected_revision == 0 || request.offset != 0) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      return DecodeFilesystemV2SetPayload(request.payload,
+                                          request.payload_length, &field);
+    }
+    case FilesystemV2Operation::kPatch:
+      if (request.object_id == 0 || request.parent_id != 0 ||
+          request.expected_revision == 0 || request.offset != 0) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      return ValidateFilesystemV2PatchPayload(request.payload,
+                                              request.payload_length);
+    case FilesystemV2Operation::kWriteRange:
+      return request.object_id != 0 && request.parent_id == 0 &&
+                     request.expected_revision != 0
+                 ? ValidateFilesystemV2WriteRangePayload(
+                       request.payload, request.payload_length)
+                 : FilesystemV2CodecStatus::kInvalidFrame;
+    case FilesystemV2Operation::kResize: {
+      uint64_t requested_size = 0;
+      if (request.object_id == 0 || request.parent_id != 0 ||
+          request.expected_revision == 0 || request.offset != 0) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      return DecodeFilesystemV2ResizeLength(
+          request.payload, request.payload_length, &requested_size);
+    }
+    case FilesystemV2Operation::kMove: {
+      FilesystemV2MoveRequest move{};
+      if (request.object_id == 0 || request.parent_id == 0 ||
+          request.expected_revision == 0 || request.offset != 0) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      return DecodeFilesystemV2MovePayload(request.payload,
+                                           request.payload_length, &move);
+    }
+    case FilesystemV2Operation::kRemove:
+      return request.object_id != 0 && request.parent_id != 0 &&
+                     request.expected_revision != 0 && request.offset == 0
+                 ? ValidateFilesystemV2EmptyPayload(request.payload,
+                                                    request.payload_length)
+                 : FilesystemV2CodecStatus::kInvalidFrame;
+    case FilesystemV2Operation::kBegin: {
+      const uint8_t* save_id = nullptr;
+      return request.object_id == 0 && request.parent_id == 0 &&
+                     request.expected_revision == 0 && request.offset == 0 &&
+                     request.transaction_id == 0
+                 ? DecodeFilesystemV2SaveId(request.payload,
+                                            request.payload_length, &save_id)
+                 : FilesystemV2CodecStatus::kInvalidFrame;
+    }
+    case FilesystemV2Operation::kExpect: {
+      if (request.transaction_id == 0 || request.offset != 0 ||
+          request.expected_revision == 0) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      if (request.object_id != 0) {
+        return request.parent_id == 0
+                   ? ValidateFilesystemV2EmptyPayload(request.payload,
+                                                      request.payload_length)
+                   : FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      FilesystemV2ComponentRequest component{};
+      return request.parent_id != 0
+                 ? DecodeFilesystemV2ComponentPayload(
+                       request.payload, request.payload_length, &component)
+                 : FilesystemV2CodecStatus::kInvalidFrame;
+    }
+    case FilesystemV2Operation::kCommit:
+    case FilesystemV2Operation::kAbort:
+      return request.object_id == 0 && request.parent_id == 0 &&
+                     request.expected_revision == 0 && request.offset == 0 &&
+                     request.transaction_id != 0
+                 ? ValidateFilesystemV2EmptyPayload(request.payload,
+                                                    request.payload_length)
+                 : FilesystemV2CodecStatus::kInvalidFrame;
+    case FilesystemV2Operation::kQuerySave: {
+      const uint8_t* save_id = nullptr;
+      return request.object_id == 0 && request.parent_id == 0 &&
+                     request.expected_revision == 0 && request.offset == 0 &&
+                     request.transaction_id == 0
+                 ? DecodeFilesystemV2SaveId(request.payload,
+                                            request.payload_length, &save_id)
+                 : FilesystemV2CodecStatus::kInvalidFrame;
+    }
+  }
+  return FilesystemV2CodecStatus::kInvalidFrame;
+}
+
 FilesystemV2CodecStatus EncodeFilesystemV2GetPayload(
     const uint8_t* field_name, uint16_t field_name_length, uint8_t* output,
     uint32_t capacity, uint16_t* length) {

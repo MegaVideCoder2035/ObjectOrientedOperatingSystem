@@ -30,6 +30,9 @@ This file tracks concrete readability and maintenance work. It complements
 - Filesystem v2 mount helpers reject zero-length and overflowing block ranges,
   but device capability and partition-bound checks still belong to the driver
   and block-service boundary.
+- `ValidateFilesystemV2Request` rejects opcode/header/payload mismatches before
+  dispatch. Preserve the nonzero expected-revision requirement on mutations
+  and the distinction between object expectations and absent-name expectations.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,
