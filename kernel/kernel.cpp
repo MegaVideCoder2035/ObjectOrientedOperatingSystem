@@ -56,6 +56,7 @@ EndpointId g_vfs_lifecycle_endpoint = 0;
 ProcessId g_erofs_process = 0;
 ProcessId g_ram_block_process = 0;
 ProcessId g_virtio_block_process = 0;
+uint64_t g_next_filesystem_binding_id = 1;
 EndpointId g_boot_image_endpoint = 0;
 uint8_t g_boot_image_request_buffer[kMaximumMessageSize]{};
 
@@ -74,7 +75,7 @@ extern "C" [[noreturn]] void EnterUserFromKernel(
 bool PublishProcessExitEvent(void*, ObjectId process) {
   if (process == 0) return false;
   g_kernel_events.UnsubscribeOwner(process);
-  uint8_t payload[4]{};
+  uint8_t payload[8]{};
   if (!ooos::core::EncodeProcessExitedPayload(process, payload,
                                                sizeof(payload)) ||
       !g_kernel_events.Publish(ooos::core::KernelEventKind::kProcessExited,
@@ -87,6 +88,55 @@ bool PublishProcessExitEvent(void*, ObjectId process) {
                              g_processes.RootProcess(), &wakes);
   ApplyMessageWakes(wakes);
   return true;
+}
+
+MessageStatus RegisterFilesystemService(ProcessId process,
+                                        EndpointId endpoint) {
+  ProcessInfo info{};
+  ObjectId endpoint_owner = 0;
+  bool public_endpoint = false;
+  if (!g_processes.Get(process, &info) ||
+      info.trusted_filesystem_protocol_version == 0) {
+    return MessageStatus::kPermissionDenied;
+  }
+  if (g_messages.Endpoints().Owner(endpoint, &endpoint_owner) !=
+          MessageStatus::kOk ||
+      endpoint_owner != process ||
+      g_messages.Endpoints().Access(endpoint, &public_endpoint) !=
+          MessageStatus::kOk ||
+      !public_endpoint) {
+    return MessageStatus::kPermissionDenied;
+  }
+  if (info.trusted_filesystem_endpoint != 0) {
+    return info.trusted_filesystem_endpoint == endpoint
+               ? MessageStatus::kOk
+               : MessageStatus::kPermissionDenied;
+  }
+  if (g_next_filesystem_binding_id == 0)
+    return MessageStatus::kOutOfMemory;
+
+  const ooos::core::FilesystemBindingAvailableEvent binding{
+      endpoint, process, info.trusted_filesystem_protocol_version, 0,
+      g_next_filesystem_binding_id};
+  uint8_t payload[24]{};
+  if (!ooos::core::EncodeFilesystemBindingPayload(binding, payload,
+                                                   sizeof(payload)) ||
+      !g_kernel_events.Publish(
+          ooos::core::KernelEventKind::kFilesystemBindingAvailable, payload,
+          sizeof(payload))) {
+    return MessageStatus::kQueueFull;
+  }
+  if (g_processes.SetTrustedFilesystemBinding(
+          process, endpoint, g_next_filesystem_binding_id) !=
+      ProcessStatus::kOk) {
+    return MessageStatus::kPermissionDenied;
+  }
+  ++g_next_filesystem_binding_id;
+  WakeList wakes;
+  (void)g_kernel_events.Pump(&g_messages.Endpoints(),
+                             g_processes.RootProcess(), &wakes);
+  ApplyMessageWakes(wakes);
+  return MessageStatus::kOk;
 }
 
 void PumpKernelEvents() {
@@ -2560,7 +2610,8 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
                              ProcessId existing_process = 0,
                              EndpointId boot_image_endpoint = 0,
                              uint32_t device_capability_id = 0,
-                             EndpointId* out_lifecycle_endpoint = nullptr) {
+                             EndpointId* out_lifecycle_endpoint = nullptr,
+                             uint16_t trusted_filesystem_protocol = 0) {
   if (image == nullptr || image_size == 0 || out_process == nullptr)
     return false;
   ProcessId process = existing_process;
@@ -2578,6 +2629,13 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
         g_processes.Destroy(process) != ProcessStatus::kOk) {
       Panic("unable to roll back missing module process");
     }
+    return false;
+  }
+  if (trusted_filesystem_protocol != 0 &&
+      g_processes.SetTrustedFilesystemProtocolVersion(
+          process, trusted_filesystem_protocol) != ProcessStatus::kOk) {
+    (void)g_scheduler.Exit(process);
+    (void)g_processes.Destroy(process);
     return false;
   }
 
@@ -3026,7 +3084,7 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   if (g_erofs_module_image_size == 0 ||
       !LaunchErofsImageProcess(g_erofs_module_image, g_erofs_module_image_size,
                                discovery_endpoint, &g_erofs_process, 0,
-                               g_boot_image_endpoint)) {
+                               g_boot_image_endpoint, 0, nullptr, 1)) {
     Panic("unable to launch ring-3 EROFS service");
   }
   WriteSerialLine("OOOS: ring-3 EROFS service launched");
@@ -4069,6 +4127,13 @@ extern "C" void SyscallDispatch(uint64_t* registers, uint64_t* frame) {
   }
   if (call == NativeSyscall::kExit) {
     ExitUserProcess(registers, frame, caller);
+    return;
+  }
+  if (call == NativeSyscall::kRegisterFilesystemService) {
+    const EndpointId endpoint = static_cast<EndpointId>(registers[8]);
+    const MessageStatus status = RegisterFilesystemService(caller, endpoint);
+    registers[14] = MessageStatusValue(status);
+    if (status != MessageStatus::kOk) WriteRejectionMarker(status);
     return;
   }
   const SyscallOutcome outcome = g_syscalls.Dispatch(caller, registers);

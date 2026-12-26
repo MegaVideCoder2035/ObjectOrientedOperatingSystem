@@ -31,12 +31,12 @@ struct KernelEventView {
 };
 
 struct ProcessExitedEvent {
-  uint32_t process_id;
+  uint64_t process_id;
 };
 
 struct FilesystemBindingAvailableEvent {
   uint32_t endpoint_id;
-  uint32_t owner_process_id;
+  uint64_t owner_process_id;
   uint16_t protocol_version;
   uint16_t reserved;
   uint64_t binding_id;
@@ -54,10 +54,10 @@ inline bool EncodeKernelEvent(KernelEventKind kind, uint64_t sequence,
   }
   const uint8_t event_kind = static_cast<uint8_t>(kind);
   if ((event_kind == static_cast<uint8_t>(KernelEventKind::kProcessExited) &&
-       payload_bytes != 4) ||
+       payload_bytes != 8) ||
       (event_kind == static_cast<uint8_t>(
                          KernelEventKind::kFilesystemBindingAvailable) &&
-       payload_bytes != 20) ||
+       payload_bytes != 24) ||
       (event_kind != static_cast<uint8_t>(KernelEventKind::kProcessExited) &&
        event_kind != static_cast<uint8_t>(
                          KernelEventKind::kFilesystemBindingAvailable))) {
@@ -91,10 +91,10 @@ inline bool DecodeKernelEvent(const uint8_t* input, uint32_t length,
     return false;
   }
   if ((input[1] == static_cast<uint8_t>(KernelEventKind::kProcessExited) &&
-       payload_bytes != 4) ||
+       payload_bytes != 8) ||
       (input[1] == static_cast<uint8_t>(
                        KernelEventKind::kFilesystemBindingAvailable) &&
-       payload_bytes != 20)) {
+       payload_bytes != 24)) {
     return false;
   }
   uint64_t sequence = 0;
@@ -108,21 +108,20 @@ inline bool DecodeKernelEvent(const uint8_t* input, uint32_t length,
   return true;
 }
 
-inline bool EncodeProcessExitedPayload(uint32_t process_id, uint8_t* output,
+inline bool EncodeProcessExitedPayload(uint64_t process_id, uint8_t* output,
                                        uint32_t capacity) {
-  if (process_id == 0 || output == nullptr || capacity < 4) return false;
-  for (uint32_t index = 0; index < 4; ++index)
+  if (process_id == 0 || output == nullptr || capacity < 8) return false;
+  for (uint32_t index = 0; index < 8; ++index)
     output[index] = static_cast<uint8_t>(process_id >> (index * 8));
   return true;
 }
 
 inline bool DecodeProcessExitedPayload(const uint8_t* input, uint32_t length,
                                        ProcessExitedEvent* event) {
-  if (input == nullptr || event == nullptr || length != 4) return false;
-  const uint32_t process_id = static_cast<uint32_t>(input[0]) |
-                              (static_cast<uint32_t>(input[1]) << 8) |
-                              (static_cast<uint32_t>(input[2]) << 16) |
-                              (static_cast<uint32_t>(input[3]) << 24);
+  if (input == nullptr || event == nullptr || length != 8) return false;
+  uint64_t process_id = 0;
+  for (uint32_t index = 0; index < 8; ++index)
+    process_id |= static_cast<uint64_t>(input[index]) << (index * 8);
   if (process_id == 0) return false;
   event->process_id = process_id;
   return true;
@@ -131,21 +130,22 @@ inline bool DecodeProcessExitedPayload(const uint8_t* input, uint32_t length,
 inline bool DecodeFilesystemBindingPayload(
     const uint8_t* input, uint32_t length,
     FilesystemBindingAvailableEvent* event) {
-  if (input == nullptr || event == nullptr || length != 20) return false;
+  if (input == nullptr || event == nullptr || length != 24) return false;
   uint32_t endpoint = 0;
-  uint32_t owner = 0;
+  uint64_t owner = 0;
   uint16_t protocol = 0;
   uint64_t binding = 0;
   for (uint32_t index = 0; index < 4; ++index) {
     endpoint |= static_cast<uint32_t>(input[index]) << (index * 8);
-    owner |= static_cast<uint32_t>(input[4 + index]) << (index * 8);
   }
-  protocol = static_cast<uint16_t>(input[8]) |
-             (static_cast<uint16_t>(input[9]) << 8);
-  const uint16_t reserved = static_cast<uint16_t>(input[10]) |
-                            (static_cast<uint16_t>(input[11]) << 8);
   for (uint32_t index = 0; index < 8; ++index)
-    binding |= static_cast<uint64_t>(input[12 + index]) << (index * 8);
+    owner |= static_cast<uint64_t>(input[4 + index]) << (index * 8);
+  protocol = static_cast<uint16_t>(input[12]) |
+             (static_cast<uint16_t>(input[13]) << 8);
+  const uint16_t reserved = static_cast<uint16_t>(input[14]) |
+                            (static_cast<uint16_t>(input[15]) << 8);
+  for (uint32_t index = 0; index < 8; ++index)
+    binding |= static_cast<uint64_t>(input[16 + index]) << (index * 8);
   if (endpoint == 0 || owner == 0 || protocol == 0 || reserved != 0 ||
       binding == 0) {
     return false;
@@ -161,22 +161,23 @@ inline bool DecodeFilesystemBindingPayload(
 inline bool EncodeFilesystemBindingPayload(
     const FilesystemBindingAvailableEvent& event, uint8_t* output,
     uint32_t capacity) {
-  if (output == nullptr || capacity < 20 || event.endpoint_id == 0 ||
+  if (output == nullptr || capacity < 24 || event.endpoint_id == 0 ||
       event.owner_process_id == 0 || event.protocol_version == 0 ||
       event.reserved != 0 || event.binding_id == 0) {
     return false;
   }
   for (uint32_t index = 0; index < 4; ++index) {
     output[index] = static_cast<uint8_t>(event.endpoint_id >> (index * 8));
+  }
+  for (uint32_t index = 0; index < 8; ++index)
     output[4 + index] =
         static_cast<uint8_t>(event.owner_process_id >> (index * 8));
-  }
-  output[8] = static_cast<uint8_t>(event.protocol_version);
-  output[9] = static_cast<uint8_t>(event.protocol_version >> 8);
-  output[10] = 0;
-  output[11] = 0;
+  output[12] = static_cast<uint8_t>(event.protocol_version);
+  output[13] = static_cast<uint8_t>(event.protocol_version >> 8);
+  output[14] = 0;
+  output[15] = 0;
   for (uint32_t index = 0; index < 8; ++index)
-    output[12 + index] = static_cast<uint8_t>(event.binding_id >> (index * 8));
+    output[16 + index] = static_cast<uint8_t>(event.binding_id >> (index * 8));
   return true;
 }
 

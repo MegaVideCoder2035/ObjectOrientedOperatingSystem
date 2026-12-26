@@ -281,3 +281,8 @@ The syscall boundary pumps deferred delivery; keep this out of interrupt
 context because message allocation is not interrupt-safe. Preserve queued
 events across transient allocation failure, and keep queue exhaustion visible
 to event publishers.
+
+Filesystem bindings derive their protocol version from kernel launch metadata.
+Syscall 19 validates one public endpoint per authorized process. Keep VFS
+lookup keyed by endpoint, verified owner, and protocol version; do not infer
+protocol selection from discovery names.

@@ -262,8 +262,12 @@ no OOFS service consumes this codec yet.
 VFS may select v1 or v2 only from a kernel-issued trusted mount binding that
 associates the service endpoint, its verified owner, and the protocol version.
 Discovery endpoint numbers and service-name strings alone do not establish
-the version or authorize a mount. The kernel-to-VFS binding and negotiation
-path are not implemented yet.
+the version or authorize a mount. The kernel authorizes a protocol version at
+module launch; syscall 19 lets that module register an endpoint it owns. The
+kernel validates ownership and publishes a private
+`FilesystemBindingAvailable` event. VFS stores the verified binding and
+requires protocol v1 for its current filesystem bridge. V2 negotiation and
+dispatch remain unimplemented.
 
 The ring-3 EROFS process obtains the embedded image through the private
 boot-image capability, stages it in its address space, and serves read-only

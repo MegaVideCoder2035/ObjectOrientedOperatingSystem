@@ -31,6 +31,9 @@ enum class NativeSyscall : uint64_t {
   kDevicePciSetBusMaster = 17,
   // Extend the calling process's mapped user heap by a page-rounded extent.
   kHeapExpand = 18,
+  // Publish a kernel-verified filesystem endpoint binding. The kernel derives
+  // the protocol version from trusted launch metadata; rdi is the endpoint.
+  kRegisterFilesystemService = 19,
 };
 
 }  // namespace ooos

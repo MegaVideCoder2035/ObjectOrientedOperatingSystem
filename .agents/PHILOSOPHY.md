@@ -175,7 +175,8 @@ Example: file contents and size are mutable fields, driver's type - an immutable
 32. VFS selects a filesystem protocol only from a kernel-issued binding of
     service endpoint, verified owner, and protocol version. Discovery names
     and numeric endpoint IDs alone do not grant mount authority or establish
-    which wire protocol a driver implements.
+    which wire protocol a driver implements. The kernel assigns the version
+    at module launch and sends VFS the verified binding as a private event.
 
 33. Kernel-originated notifications use one typed event framework with
     explicit kernel-controlled subscriptions. An event subscription binds to

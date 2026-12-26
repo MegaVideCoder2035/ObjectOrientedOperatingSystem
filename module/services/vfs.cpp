@@ -27,6 +27,7 @@ constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
 constexpr uint32_t kStartupInfoVersion = 2;
 constexpr uint32_t kMaximumOpenTokens = 32;
 constexpr uint32_t kMaximumFilesystemHandles = 16;
+constexpr uint32_t kMaximumFilesystemBindings = 16;
 constexpr uint32_t kMaximumFileIdentities = 256;
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
@@ -101,11 +102,20 @@ struct FilesystemHandleState {
   uint64_t owner;
 };
 
+struct TrustedFilesystemBindingState {
+  bool occupied;
+  uint32_t endpoint;
+  uint64_t owner;
+  uint16_t protocol_version;
+  uint64_t binding_id;
+};
+
 VfsState g_vfs;
 ListCursorState g_list_cursors[kMaximumListCursors];
 OpenTokenState g_open_tokens[kMaximumOpenTokens];
 FileIdentityState g_file_identities[kMaximumFileIdentities];
 FilesystemHandleState g_filesystem_handles[kMaximumFilesystemHandles];
+TrustedFilesystemBindingState g_filesystem_bindings[kMaximumFilesystemBindings];
 uint32_t g_filesystem_reply_receive = kInvalidHandle;
 uint32_t g_filesystem_reply_endpoint = 0;
 uint64_t g_next_list_token = 1;
@@ -1069,14 +1079,53 @@ ooos::module::VfsObjectStatus HandleObjectOperation(
   }
 }
 
-void HandleProcessExitNotification(const uint8_t* bytes, uint32_t length,
+void HandleKernelEventNotification(const uint8_t* bytes, uint32_t length,
                                    uint64_t sender) {
   ooos::core::KernelEventView wire_event{};
-  ooos::core::ProcessExitedEvent event{};
   if (sender != 1 || !ooos::core::DecodeKernelEvent(bytes, length,
-                                                    &wire_event) ||
-      wire_event.kind != ooos::core::KernelEventKind::kProcessExited ||
-      !ooos::core::DecodeProcessExitedPayload(wire_event.payload,
+                                                    &wire_event)) {
+    return;
+  }
+  if (wire_event.kind ==
+      ooos::core::KernelEventKind::kFilesystemBindingAvailable) {
+    ooos::core::FilesystemBindingAvailableEvent binding{};
+    if (!ooos::core::DecodeFilesystemBindingPayload(
+            wire_event.payload, wire_event.payload_bytes, &binding) ||
+        (binding.protocol_version != 1 && binding.protocol_version != 2)) {
+      return;
+    }
+    uint32_t send_handle = kInvalidHandle;
+    uint64_t actual_owner = 0;
+    if (Call(kOpenSendHandleWithOwner, binding.endpoint_id,
+             reinterpret_cast<uint64_t>(&send_handle),
+             reinterpret_cast<uint64_t>(&actual_owner)) != 0 ||
+        actual_owner != binding.owner_process_id) {
+      if (send_handle != kInvalidHandle) (void)Call(kClose, send_handle);
+      return;
+    }
+    (void)Call(kClose, send_handle);
+    for (uint32_t index = 0; index < kMaximumFilesystemBindings; ++index) {
+      TrustedFilesystemBindingState& existing = g_filesystem_bindings[index];
+      if (existing.occupied && existing.endpoint == binding.endpoint_id &&
+          existing.owner == binding.owner_process_id) {
+        existing.protocol_version = binding.protocol_version;
+        existing.binding_id = binding.binding_id;
+        return;
+      }
+    }
+    for (uint32_t index = 0; index < kMaximumFilesystemBindings; ++index) {
+      if (!g_filesystem_bindings[index].occupied) {
+        g_filesystem_bindings[index] = TrustedFilesystemBindingState{
+            true, binding.endpoint_id, binding.owner_process_id,
+            binding.protocol_version, binding.binding_id};
+        return;
+      }
+    }
+    return;
+  }
+  if (wire_event.kind != ooos::core::KernelEventKind::kProcessExited) return;
+  ooos::core::ProcessExitedEvent event{};
+  if (!ooos::core::DecodeProcessExitedPayload(wire_event.payload,
                                                wire_event.payload_bytes,
                                                &event)) {
     return;
@@ -1100,6 +1149,12 @@ void HandleProcessExitNotification(const uint8_t* bytes, uint32_t length,
           g_filesystem_handles[index].service, false);
       (void)Call(kClose, g_filesystem_handles[index].send_handle);
       g_filesystem_handles[index] = FilesystemHandleState{};
+    }
+  }
+  for (uint32_t index = 0; index < kMaximumFilesystemBindings; ++index) {
+    if (g_filesystem_bindings[index].occupied &&
+        g_filesystem_bindings[index].owner == event.process_id) {
+      g_filesystem_bindings[index] = TrustedFilesystemBindingState{};
     }
   }
 }
@@ -1140,10 +1195,24 @@ bool HandleObjectRequest(const uint8_t* input, uint32_t input_length,
   return encoded;
 }
 
+const TrustedFilesystemBindingState* FindFilesystemBinding(
+    uint32_t endpoint, uint16_t protocol_version) {
+  for (const TrustedFilesystemBindingState& binding : g_filesystem_bindings) {
+    if (binding.occupied && binding.endpoint == endpoint &&
+        binding.protocol_version == protocol_version) {
+      return &binding;
+    }
+  }
+  return nullptr;
+}
+
 bool FilesystemCall(ooos::ServiceId service_endpoint,
                     const ooos::module::FilesystemRequest& request,
                     ooos::module::FilesystemReply* reply) {
   if (service_endpoint == 0 || reply == nullptr) return false;
+  const TrustedFilesystemBindingState* binding =
+      FindFilesystemBinding(service_endpoint, 1);
+  if (binding == nullptr) return false;
   uint32_t service_send = kInvalidHandle;
   uint64_t service_owner = 0;
   int handle_slot = -1;
@@ -1163,8 +1232,11 @@ bool FilesystemCall(ooos::ServiceId service_endpoint,
     if (free_slot < 0 ||
         Call(kOpenSendHandleWithOwner, service_endpoint,
              reinterpret_cast<uint64_t>(&service_send),
-             reinterpret_cast<uint64_t>(&service_owner)) != 0 ||
-        service_owner == 0) {
+             reinterpret_cast<uint64_t>(&service_owner)) != 0) {
+      return false;
+    }
+    if (service_owner == 0 || service_owner != binding->owner) {
+      if (service_send != kInvalidHandle) (void)Call(kClose, service_send);
       return false;
     }
     g_filesystem_handles[free_slot] =
@@ -1173,6 +1245,11 @@ bool FilesystemCall(ooos::ServiceId service_endpoint,
   }
   if (handle_slot >= 0) {
     service_owner = g_filesystem_handles[handle_slot].owner;
+    if (service_owner != binding->owner) {
+      (void)Call(kClose, service_send);
+      g_filesystem_handles[handle_slot] = FilesystemHandleState{};
+      return false;
+    }
   }
   if (g_filesystem_reply_receive == kInvalidHandle &&
       Call(kCreateEndpoint, 1,
@@ -1345,7 +1422,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
                reinterpret_cast<uint64_t>(&sender)) != 0) {
         Fail();
       }
-      HandleProcessExitNotification(g_request_buffer, event_length, sender);
+      HandleKernelEventNotification(g_request_buffer, event_length, sender);
       continue;
     }
     if (service_ready == 0) {

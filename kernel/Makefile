@@ -66,6 +66,7 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/kernel/include/ooos/kernel_allocator.h \
 	$(ROOT)/kernel/include/ooos/memory.h \
 	$(ROOT)/kernel/include/ooos/message.h $(ROOT)/kernel/include/ooos/process_launch.h \
+	$(ROOT)/kernel/include/ooos/process.h \
 	$(ROOT)/kernel/include/ooos/native_messages.h \
 	$(ROOT)/kernel/include/ooos/iommu.h \
 	$(ROOT)/kernel/include/ooos/serial.h \

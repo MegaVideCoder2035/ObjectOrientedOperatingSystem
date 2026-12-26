@@ -179,6 +179,52 @@ ProcessStatus ProcessTable::AdvanceUserHeap(ProcessId process_id,
   return ProcessStatus::kInvalidProcess;
 }
 
+ProcessStatus ProcessTable::SetTrustedFilesystemProtocolVersion(
+    ProcessId process_id, uint16_t version) {
+  if (version != 1 && version != 2)
+    return ProcessStatus::kInvalidStartupInfo;
+  for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
+    if (!slots_[index].occupied || slots_[index].info.id != process_id)
+      continue;
+    ProcessInfo& info = slots_[index].info;
+    if (info.privilege != Privilege::kUser ||
+        info.state == ProcessState::kExited ||
+        info.trusted_filesystem_protocol_version != 0) {
+      return ProcessStatus::kPrivilegeViolation;
+    }
+    info.trusted_filesystem_protocol_version = version;
+    return ProcessStatus::kOk;
+  }
+  return ProcessStatus::kInvalidProcess;
+}
+
+ProcessStatus ProcessTable::SetTrustedFilesystemBinding(ProcessId process_id,
+                                                         uint32_t endpoint,
+                                                         uint64_t binding_id) {
+  if (endpoint == 0 || binding_id == 0)
+    return ProcessStatus::kInvalidStartupInfo;
+  for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
+    if (!slots_[index].occupied || slots_[index].info.id != process_id)
+      continue;
+    ProcessInfo& info = slots_[index].info;
+    if (info.privilege != Privilege::kUser ||
+        info.state == ProcessState::kExited ||
+        info.trusted_filesystem_protocol_version == 0) {
+      return ProcessStatus::kPrivilegeViolation;
+    }
+    if (info.trusted_filesystem_endpoint != 0) {
+      return info.trusted_filesystem_endpoint == endpoint &&
+                     info.trusted_filesystem_binding_id == binding_id
+                 ? ProcessStatus::kOk
+                 : ProcessStatus::kInvalidState;
+    }
+    info.trusted_filesystem_endpoint = endpoint;
+    info.trusted_filesystem_binding_id = binding_id;
+    return ProcessStatus::kOk;
+  }
+  return ProcessStatus::kInvalidProcess;
+}
+
 ProcessStatus ProcessTable::SetWakeResult(ProcessId process_id,
                                            uint64_t result) {
   for (uint32_t index = 0; index < kMaximumProcesses; ++index) {

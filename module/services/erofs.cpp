@@ -15,6 +15,7 @@ constexpr uint64_t kCreateEndpoint = 8;
 constexpr uint64_t kOpenSendHandle = 9;
 constexpr uint64_t kReceiveWithSender = 10;
 constexpr uint64_t kOpenSendHandleWithOwner = 11;
+constexpr uint64_t kRegisterFilesystemService = 19;
 constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
 constexpr uint32_t kStartupInfoVersion = 2;
 constexpr uint32_t kImageCapacity = 8U * 1024U * 1024U;
@@ -352,6 +353,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   uint32_t service_endpoint = 0;
   if (Call(kCreateEndpoint, 1, reinterpret_cast<uint64_t>(&receive_handle),
            reinterpret_cast<uint64_t>(&service_endpoint)) != 0 ||
+      Call(kRegisterFilesystemService, service_endpoint) != 0 ||
       !Register(Read32(startup_info + 8), service_endpoint)) {
     Fail();
   }

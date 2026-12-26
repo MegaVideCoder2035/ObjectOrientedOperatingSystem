@@ -41,6 +41,7 @@ memory. The kernel validates every user pointer and length before it writes.
 | 16 | `DeviceMmioWrite` | `rdi` = device handle, `rsi` = virtio region type (1-4), `rdx` = region-relative offset, `r10` = width (1, 2, or 4), `r8` = value (u32) |
 | 17 | `DevicePciSetBusMaster` | `rdi` = device handle, `rsi` = enabled (0 or 1) |
 | 18 | `HeapExpand` | `rdi` = requested byte count, `rsi` = output base address (u64) |
+| 19 | `RegisterFilesystemService` | `rdi` = filesystem service endpoint ID; protocol version comes from kernel launch authorization |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -95,6 +96,15 @@ available only to launched user processes with an initialized heap; kernel
 processes and hand-built smoke processes without a heap receive an error. The
 kernel maps pages only into the caller's address space and advances the heap
 break after the full extent is mapped.
+
+`RegisterFilesystemService` is available only to a module that the kernel
+launched with trusted filesystem protocol metadata. The module supplies one
+public endpoint it owns. The kernel verifies endpoint ownership, derives the
+protocol version from the launch record, and sends a private
+`FilesystemBindingAvailable` event to VFS. Repeating registration for the
+same endpoint is idempotent; registering another endpoint from that process is
+denied. The module cannot choose the version or publish a binding for another
+process's endpoint.
 
 `Yield`, `Close`, and `Exit` stay as syscalls. Device operations use syscalls
 because they require kernel mediation and are scoped by a device capability.

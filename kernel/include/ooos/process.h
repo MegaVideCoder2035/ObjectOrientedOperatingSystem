@@ -60,6 +60,11 @@ struct ProcessInfo {
     bool valid;
   } user_context;
   KernelContext kernel_context;
+  // Assigned only by the kernel launcher for filesystem-driver processes.
+  // A module cannot choose or modify its trusted wire protocol version.
+  uint16_t trusted_filesystem_protocol_version = 0;
+  uint32_t trusted_filesystem_endpoint = 0;
+  uint64_t trusted_filesystem_binding_id = 0;
 };
 
 class ProcessTable {
@@ -80,6 +85,11 @@ class ProcessTable {
   ProcessStatus SetUserHeap(ProcessId process_id, uint64_t heap_start,
                             uint64_t heap_limit);
   ProcessStatus AdvanceUserHeap(ProcessId process_id, uint64_t new_end);
+  ProcessStatus SetTrustedFilesystemProtocolVersion(ProcessId process_id,
+                                                     uint16_t version);
+  ProcessStatus SetTrustedFilesystemBinding(ProcessId process_id,
+                                             uint32_t endpoint,
+                                             uint64_t binding_id);
   bool GetUserContext(ProcessId process_id,
                       ProcessInfo::UserContext* context) const;
   // Stores a message wake result in the saved user frame. Kernel processes

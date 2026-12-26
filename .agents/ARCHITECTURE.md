@@ -309,10 +309,11 @@ file bootstrap endpoints before scheduling clients. The kernel root process
 may register those endpoints on behalf of their kernel bootstrap owners;
 ordinary registrations still require endpoint ownership.
 
-The kernel sends generic process-exit messages to live bootstrap service
-endpoints. The bounded event format is in `docs/protocols/process_events.md`.
-Ring-3 discovery uses these events to reclaim registrations for exited owners
-without adding process-lifecycle rules to the discovery request wire protocol.
+The kernel sends typed process-exit events to subscribed bootstrap and ring-3
+service endpoints. The bounded event format is in
+`docs/protocols/process_events.md`. Ring-3 discovery uses these events to
+reclaim registrations for exited owners without adding process-lifecycle rules
+to the discovery request wire protocol.
 
 The kernel implements the service process lifecycle with `ensure_alive`
 backoff, the discovery protocol codec, and
@@ -364,11 +365,12 @@ selected driver process. Each filesystem type has one process that can serve
 multiple mount instances. Filesystem drivers parse their own formats and
 answer VFS messages; the kernel contains no per-format logic.
 
-Protocol selection is part of a kernel-issued trusted mount binding. The
-binding associates the filesystem endpoint, verified process owner, and
+Protocol selection is part of a kernel-issued trusted mount binding. A
+filesystem driver receives its protocol version from kernel launch metadata
+and registers an endpoint it owns with syscall 19. The kernel verifies the
+owner and sends VFS a private binding event associating endpoint, owner, and
 protocol version. Discovery names and endpoint numbers alone do not establish
-version or authority. VFS must fail closed when the binding is absent or the
-service owner does not match.
+version or authority. VFS v1 filesystem calls now require a matching binding.
 
 For OOFS, all application operations target one VFS public endpoint. Folder
 and file records are passive dictionaries; creating one does not create a
@@ -381,9 +383,9 @@ and close. File lookup identities are opaque, VFS-scoped mappings to
 filesystem-local IDs; the bounded table preserves identity across repeated
 lookups during one mount instance. Open tokens are sender-bound and tied to a
 mount instance. The kernel passes
-VFS a private receive handle for process-exit events so VFS can release tokens
-and listing cursors when a client exits and mark mounts unavailable when a
-filesystem owner exits. Filesystem v2 now has a separate 16 KiB-bounded common
+VFS a private receive handle for kernel events so it can release tokens and
+listing cursors when a client exits, mark mounts unavailable when a filesystem
+owner exits, and cache trusted filesystem bindings. Filesystem v2 now has a separate 16 KiB-bounded common
 envelope with 64-bit mount-local IDs, revisions, range offsets, and transaction
 IDs. Field, namespace, range, save-ID, and mount payload helpers are encoded;
 typed values use the shared `core` serialization format. Transaction
@@ -514,7 +516,6 @@ choices in protocol documentation and cover them with tests.
 Kernel-originated service notifications use a shared typed event envelope and
 a kernel-owned subscription dispatcher. Subscriptions bind an event mask to a
 verified service endpoint owner. Delivery is deferred and nonblocking so a
-slow service cannot stall process exit or another subscriber. Process exit is
-the first event kind; trusted filesystem binding availability is defined for
-the next integration. Ordinary processes cannot subscribe themselves to
-private kernel events.
+slow service cannot stall process exit or another subscriber. Process exit
+and trusted filesystem binding availability are implemented event kinds.
+Ordinary processes cannot subscribe themselves to private kernel events.

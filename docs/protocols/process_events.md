@@ -26,8 +26,8 @@ shared codec is `core/include/ooos/kernel_event_protocol.h`.
 
 | Kind | Payload |
 |---|---|
-| `1` ProcessExited | Exited process ID, u32 and nonzero |
-| `2` FilesystemBindingAvailable | Endpoint ID u32, owner process ID u32, filesystem protocol version u16, reserved u16 zero, binding ID u64 and nonzero |
+| `1` ProcessExited | Exited process ID, u64 and nonzero |
+| `2` FilesystemBindingAvailable | Endpoint ID u32, owner process ID u64, filesystem protocol version u16, reserved u16 zero, binding ID u64 and nonzero |
 
 Process-exit notifications let subscribed services release state owned by an
 exited client. The filesystem-binding event carries kernel-verified routing
@@ -59,6 +59,9 @@ The general envelope and kernel dispatcher are implemented. VFS, discovery,
 and the legacy bootstrap services receive process-exit events through
 kernel-registered subscriptions. The boot manager retains its old direct-send
 fallback when no event sink is configured, for standalone manager use.
-Filesystem binding events are defined but not yet emitted by the mount-binding
-path. The next integration step is to publish trusted bindings from the kernel
-and consume them in VFS.
+Filesystem drivers receive an authorized protocol version from kernel launch
+metadata. Syscall 19 registers one public endpoint owned by that process; the
+kernel derives the protocol version, rejects a second endpoint, and publishes
+a private binding event. VFS checks the kernel sender and live endpoint owner,
+caches the binding, and requires a matching v1 binding for its current
+filesystem bridge. V2 negotiation remains future work.
