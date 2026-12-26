@@ -898,6 +898,8 @@ ooos::module::VfsObjectStatus HandleObjectCreateDirectory(
   if (mounted == ooos::ServiceStatus::kInvalidMount)
     return MapFolderStatus(mounted);
   if (mounted == ooos::ServiceStatus::kOk) {
+    if (mount.protocol_version == ooos::kFilesystemProtocolVersion2)
+      return ooos::module::VfsObjectStatus::kUnsupported;
     char path[ooos::kMaximumFolderPath + 1]{};
     uint32_t path_length = 0;
     if (g_vfs.folders.RelativePath(mount.folder, component.folder_id, path,

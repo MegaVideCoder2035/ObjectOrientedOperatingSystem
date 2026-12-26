@@ -550,3 +550,11 @@ full are still open boundaries.
   event kinds, and publishing validates the process-exit or filesystem-binding
   payload before queueing it.
 - The kernel rebuild passed after these fixes; no tests were run.
+
+## Filesystem v2 VFS dispatch review (2026-12-26)
+
+- Finding 48 (fixed): CreateDirectory on a v2 mount fell through to the v1
+  filesystem bridge. Since v2 endpoints have no v1 trusted binding, VFS
+  returned `kIoError` without sending a request. The VFS now returns the
+  explicit `kUnsupported` status until transactional v2 mutation dispatch is
+  implemented. The module build passed; no tests were run.
