@@ -40,15 +40,34 @@ TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/object/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/kernel/*_test.cpp)
 TEST_BINARIES := $(patsubst $(ROOT)/tests/unit/%.cpp,$(BUILD)/%,$(TEST_SOURCES))
+OOFS_TOOL := $(ROOT)/build/tools/oofs
+OOFS_IMAGE_TEST := $(BUILD)/integration/oofs_image_test
 
 .PHONY: test clean
 
-test: $(TEST_BINARIES)
+test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	@set -e; for binary in $(TEST_BINARIES); do \
 		echo "RUN $$binary"; \
 		"$$binary"; \
 	done; \
+	$(OOFS_TOOL) format $(BUILD)/oofs-integration.img 128 \
+		00000000000000000000000000000001; \
+	$(OOFS_IMAGE_TEST) $(BUILD)/oofs-integration.img; \
+	$(OOFS_TOOL) check $(BUILD)/oofs-integration.img; \
 	echo "Host unit tests passed"
+
+$(OOFS_IMAGE_TEST): $(ROOT)/tests/integration/oofs_image_test.cpp \
+		$(SHARED_OBJECTS) $(ROOT)/module/include/ooos/oofs_volume.h | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(HOST_CXXFLAGS) $< $(SHARED_OBJECTS) -o $@
+
+$(OOFS_TOOL): $(ROOT)/tools/oofs.cpp $(ROOT)/module/oofs_disk_format.cpp \
+		$(ROOT)/module/include/ooos/oofs_disk_format.h \
+		$(ROOT)/core/include/ooos/wire.h
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -I$(ROOT)/module/include \
+		-I$(ROOT)/core/include $(ROOT)/tools/oofs.cpp \
+		$(ROOT)/module/oofs_disk_format.cpp -o $@
 
 $(BUILD):
 	mkdir -p $@

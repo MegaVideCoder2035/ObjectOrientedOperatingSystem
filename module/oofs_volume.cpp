@@ -653,13 +653,29 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   if (catalog.extent_root == 0 && new_size != 0) {
     if (!allocate_run(1, &updated_extent_leaf)) return bitmap_status;
     if (updated_extent_leaf == 0) return OofsVolumeStatus::kNoSpace;
-    updated_extent_image[0] = 'O'; updated_extent_image[1] = 'O';
-    updated_extent_image[2] = 'B'; updated_extent_image[3] = 'T';
+    updated_extent_image[0] = 'O';
+    updated_extent_image[1] = 'O';
+    updated_extent_image[2] = 'B';
+    updated_extent_image[3] = 'T';
     ooos::wire::Write16(updated_extent_image + 4, 1);
     updated_extent_image[6] = static_cast<uint8_t>(OofsV1TreeKind::kExtent);
     ooos::wire::Write16(updated_extent_image + 10, kOofsV1ExtentKeyBytes);
     ooos::wire::Write16(updated_extent_image + 12, kOofsV1ExtentValueBytes);
     ooos::wire::Write64(updated_extent_image + 16, catalog.generation);
+    uint8_t extent_value[kOofsV1ExtentValueBytes]{};
+    ooos::wire::Write64(extent_value, new_data_block);
+    ooos::wire::Write32(extent_value + 8, new_data_blocks);
+    ooos::wire::Write32(
+        extent_value + 12,
+        static_cast<uint32_t>(new_size -
+                              static_cast<uint64_t>(new_data_blocks - 1) *
+                                  kOofsV1FilesystemBlockBytes));
+    if (!InsertLeaf(updated_extent_image, updated_extent_leaf,
+                    volume_block_count_, catalog.generation, generation,
+                    OofsV1TreeKind::kExtent, extent_key, sizeof(extent_key),
+                    extent_value, sizeof(extent_value))) {
+      return OofsVolumeStatus::kMalformed;
+    }
     has_extent_update = true;
     catalog.extent_root = updated_extent_leaf;
   } else if (catalog.extent_root != 0) {
@@ -730,23 +746,6 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
       }
     }
   }
-  if (catalog.extent_root == 0 && new_size != 0) {
-    uint8_t extent_value[kOofsV1ExtentValueBytes]{};
-    ooos::wire::Write64(extent_value, new_data_block);
-    ooos::wire::Write32(extent_value + 8, new_data_blocks);
-    ooos::wire::Write32(
-        extent_value + 12,
-        static_cast<uint32_t>(new_size -
-                              static_cast<uint64_t>(new_data_blocks - 1) *
-                                  kOofsV1FilesystemBlockBytes));
-    if (!InsertLeaf(updated_extent_image, updated_extent_leaf,
-                    volume_block_count_, catalog.generation, generation,
-                    OofsV1TreeKind::kExtent, extent_key, sizeof(extent_key),
-                    extent_value, sizeof(extent_value))) {
-      return OofsVolumeStatus::kMalformed;
-    }
-  }
-
   uint8_t* object_record = object_image + kOofsV1BtreePageHeaderBytes +
                            object_index * object_page.entry_stride +
                            object_page.key_bytes;
@@ -754,6 +753,7 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   ooos::wire::Write64(object_record + 24, new_size);
   ooos::wire::Write64(object_image + 16, generation);
   ooos::wire::Write64(catalog_image + 8, generation);
+  ooos::wire::Write64(catalog_image + 32, catalog.extent_root);
 
   OofsMetadataPlan plan;
   if (plan.Initialize(volume_block_count_) != OofsMetadataPlanStatus::kOk ||

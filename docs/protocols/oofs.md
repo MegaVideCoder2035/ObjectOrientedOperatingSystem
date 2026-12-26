@@ -4,7 +4,9 @@
 service mounts formatted images, reads files, and uses a fixed redo journal for
 metadata commits and replay. Host tests cover create-directory/file and
 copy-on-write writes/resizes across remounts, including crossing a 4 KiB block
-boundary. Mutable files currently have a 16 KiB limit and use one contiguous
+boundary. A file-backed integration test formats an image with `tools/oofs`,
+writes a 6,000-byte file through the volume adapter, remounts it, and validates
+the full image with `oofs check`. Mutable files currently have a 16 KiB limit and use one contiguous
 extent. The formatter initializes one indexed bitmap block per allocation
 group, and allocation can cross groups;
 every modified bitmap page is journaled with object and extent metadata. The

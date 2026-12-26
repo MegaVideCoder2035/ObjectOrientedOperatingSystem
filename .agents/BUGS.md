@@ -671,3 +671,14 @@ full are still open boundaries.
   the old file in the first case and replayed the new file in the second. This
   is callback-backed host coverage; persistent QEMU restart and real device
   interruption remain untested.
+
+## OOFS formatted-image integration review (2026-12-27)
+
+- Finding 62 (fixed): writing the first non-empty file on a freshly formatted
+  volume allocated an extent-tree page but did not insert the initial extent
+  or persist the new root pointer in the catalog. Existing mutation tests
+  started from an image that already had an extent root, so they missed this
+  path. A formatter-to-volume integration test now creates a 6,000-byte file,
+  destroys and remounts the volume adapter, compares the full contents, and
+  runs the image checker. All steps pass. This checks a real formatted file
+  image and process-level remount; it is not a power-loss durability test.
