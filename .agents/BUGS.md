@@ -523,9 +523,7 @@ full are still open boundaries.
 
 - Reviewed v2 header offsets, exact message lengths, operation/status ranges,
   field-key encoding, Value TLV lengths, and VFS file identity lifetime.
-- Finding 44: the public Patch and generic Value payload validators check TLV
-  structure but do not independently enforce the maximum frame payload size.
-  A caller using these helpers without first decoding the envelope can accept
-  data the v2 transport cannot carry. Enforce request-size bounds for Patch
-  and reply-size bounds for returned Values. Fix is pending; this review did
-  not run tests.
+- Finding 44 (fixed): the public Patch and generic Value payload validators
+  checked TLV structure but did not independently enforce the maximum frame
+  payload size. They now apply the request and reply header-specific limits.
+  The module build passed; no tests were run.

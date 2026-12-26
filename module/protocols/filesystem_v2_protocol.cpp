@@ -250,14 +250,18 @@ FilesystemV2CodecStatus DecodeFilesystemV2SetPayload(
 
 FilesystemV2CodecStatus ValidateFilesystemV2ValuePayload(
     const uint8_t* payload, uint16_t length) {
-  return ValidEncodedValue(payload, length, false)
+  return length <= kFilesystemV2MaximumMessageBytes -
+                         kFilesystemV2ReplyHeaderBytes &&
+                 ValidEncodedValue(payload, length, false)
              ? FilesystemV2CodecStatus::kOk
              : FilesystemV2CodecStatus::kMalformed;
 }
 
 FilesystemV2CodecStatus ValidateFilesystemV2PatchPayload(
     const uint8_t* payload, uint16_t length) {
-  return ValidEncodedValue(payload, length, true)
+  return length <= kFilesystemV2MaximumMessageBytes -
+                         kFilesystemV2RequestHeaderBytes &&
+                 ValidEncodedValue(payload, length, true)
              ? FilesystemV2CodecStatus::kOk
              : FilesystemV2CodecStatus::kMalformed;
 }
