@@ -157,6 +157,13 @@ The common envelope codec checks version, operation/status range, endpoint and
 mount IDs, exact frame length, and payload bounds. Operation-specific codecs
 must validate required and forbidden common fields and payload structure.
 
+V2 Enumerate reply payloads begin with an entry count u16. Each entry then
+contains type u8, name length u8, local object ID u64, revision u64, logical
+size u64, and the name bytes. Names use the same 1–31 byte component rules as
+other v2 namespace operations. IDs and revisions must be nonzero. Pages carry
+at most 128 entries and fit within the 16 KiB v2 frame limit. The shared codec
+returns borrowed name views into the reply payload.
+
 The 56-byte request header is:
 
 | Offset | Size | Field |

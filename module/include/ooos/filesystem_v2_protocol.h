@@ -103,6 +103,15 @@ struct FilesystemV2ComponentRequest {
   uint8_t name_length;
 };
 
+struct FilesystemV2DirectoryEntryView {
+  FilesystemV2EntryType type;
+  uint64_t object_id;
+  uint64_t revision;
+  uint64_t logical_size;
+  const uint8_t* name;
+  uint8_t name_length;
+};
+
 struct FilesystemV2MoveRequest {
   uint64_t destination_parent_id;
   const uint8_t* name;
@@ -162,6 +171,13 @@ FilesystemV2CodecStatus EncodeFilesystemV2EnumerationLimit(
     uint16_t* length);
 FilesystemV2CodecStatus DecodeFilesystemV2EnumerationLimit(
     const uint8_t* payload, uint16_t length, uint16_t* maximum_entries);
+FilesystemV2CodecStatus EncodeFilesystemV2DirectoryPage(
+    const FilesystemV2DirectoryEntryView* entries, uint16_t entry_count,
+    uint8_t* output, uint32_t capacity, uint16_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2DirectoryPage(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2DirectoryEntryView* entries, uint16_t entry_capacity,
+    uint16_t* entry_count);
 FilesystemV2CodecStatus EncodeFilesystemV2ReadRangeLength(
     uint32_t requested_length, uint8_t* output, uint32_t capacity,
     uint16_t* length);

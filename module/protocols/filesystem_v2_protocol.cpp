@@ -513,6 +513,93 @@ FilesystemV2CodecStatus DecodeFilesystemV2EnumerationLimit(
   return FilesystemV2CodecStatus::kOk;
 }
 
+FilesystemV2CodecStatus EncodeFilesystemV2DirectoryPage(
+    const FilesystemV2DirectoryEntryView* entries, uint16_t entry_count,
+    uint8_t* output, uint32_t capacity, uint16_t* length) {
+  constexpr uint32_t kPageCountBytes = sizeof(uint16_t);
+  constexpr uint32_t kEntryHeaderBytes = 26;
+  if (output == nullptr || length == nullptr ||
+      entry_count > kFilesystemV2MaximumEnumeratedEntries ||
+      (entry_count != 0 && entries == nullptr)) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+
+  uint32_t page_bytes = kPageCountBytes;
+  for (uint32_t index = 0; index < entry_count; ++index) {
+    const FilesystemV2DirectoryEntryView& entry = entries[index];
+    if (entry.type == FilesystemV2EntryType::kNone ||
+        !ValidEntryType(entry.type) || entry.object_id == 0 ||
+        entry.revision == 0 || !ValidComponent(entry.name, entry.name_length)) {
+      return FilesystemV2CodecStatus::kInvalidFrame;
+    }
+    page_bytes += kEntryHeaderBytes + entry.name_length;
+  }
+  if (page_bytes > kFilesystemV2MaximumMessageBytes -
+                       kFilesystemV2ReplyHeaderBytes) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  if (capacity < page_bytes) return FilesystemV2CodecStatus::kBufferTooSmall;
+
+  wire::Write16(output, entry_count);
+  uint32_t cursor = kPageCountBytes;
+  for (uint32_t index = 0; index < entry_count; ++index) {
+    const FilesystemV2DirectoryEntryView& entry = entries[index];
+    output[cursor] = static_cast<uint8_t>(entry.type);
+    output[cursor + 1] = entry.name_length;
+    wire::Write64(output + cursor + 2, entry.object_id);
+    wire::Write64(output + cursor + 10, entry.revision);
+    wire::Write64(output + cursor + 18, entry.logical_size);
+    cursor += kEntryHeaderBytes;
+    for (uint32_t name_index = 0; name_index < entry.name_length; ++name_index)
+      output[cursor + name_index] = entry.name[name_index];
+    cursor += entry.name_length;
+  }
+  *length = static_cast<uint16_t>(page_bytes);
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2DirectoryPage(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2DirectoryEntryView* entries, uint16_t entry_capacity,
+    uint16_t* entry_count) {
+  constexpr uint32_t kPageCountBytes = sizeof(uint16_t);
+  constexpr uint32_t kEntryHeaderBytes = 26;
+  if (payload == nullptr || entry_count == nullptr ||
+      length < kPageCountBytes ||
+      length > kFilesystemV2MaximumMessageBytes -
+                   kFilesystemV2ReplyHeaderBytes) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  const uint16_t count = wire::Read16(payload);
+  if (count > kFilesystemV2MaximumEnumeratedEntries || count > entry_capacity ||
+      (count != 0 && entries == nullptr)) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  uint32_t cursor = kPageCountBytes;
+  for (uint32_t index = 0; index < count; ++index) {
+    if (length - cursor < kEntryHeaderBytes)
+      return FilesystemV2CodecStatus::kMalformed;
+    const FilesystemV2EntryType type =
+        static_cast<FilesystemV2EntryType>(payload[cursor]);
+    const uint8_t name_length = payload[cursor + 1];
+    const uint64_t object_id = wire::Read64(payload + cursor + 2);
+    const uint64_t revision = wire::Read64(payload + cursor + 10);
+    const uint64_t logical_size = wire::Read64(payload + cursor + 18);
+    cursor += kEntryHeaderBytes;
+    if (type == FilesystemV2EntryType::kNone || !ValidEntryType(type) ||
+        object_id == 0 || revision == 0 || name_length > length - cursor ||
+        !ValidComponent(payload + cursor, name_length)) {
+      return FilesystemV2CodecStatus::kMalformed;
+    }
+    entries[index] = FilesystemV2DirectoryEntryView{
+        type, object_id, revision, logical_size, payload + cursor, name_length};
+    cursor += name_length;
+  }
+  if (cursor != length) return FilesystemV2CodecStatus::kMalformed;
+  *entry_count = count;
+  return FilesystemV2CodecStatus::kOk;
+}
+
 FilesystemV2CodecStatus EncodeFilesystemV2ReadRangeLength(
     uint32_t requested_length, uint8_t* output, uint32_t capacity,
     uint16_t* length) {

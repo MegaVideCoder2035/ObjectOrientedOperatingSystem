@@ -290,3 +290,5 @@ protocol selection from discovery names.
 Mount records retain the protocol version selected from a trusted binding.
 Reject unsupported versions before installing mount state, so a failed mount
 cannot leave a route that later code might interpret with another codec.
+V2 directory-page decoding returns borrowed name slices; consumers must finish
+reading or copy those names before the reply buffer is reused.
