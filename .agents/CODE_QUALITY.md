@@ -33,15 +33,16 @@ This file tracks concrete readability and maintenance work. It complements
   but device capability and partition-bound checks still belong to the driver
   and block-service boundary.
 - `OofsVolume` owns journaled storage mutations and refreshes the read view only
-  after durable completion. It scans existing indexed bitmap groups and adds
-  every modified bitmap page to the same journal plan. The formatter currently
-  builds a single-leaf bitmap index, and mutable files fit four contiguous
-  blocks in one extent; keep both bounds explicit until tree splits and general
-  extents land. The OOFS service allocates one heap-backed mutation workspace
-  at startup and shares it across mounts. A volume without a supplied workspace
-  rejects mutations. Preserve request serialization or add per-request
-  workspaces before introducing concurrent dispatch. Do not duplicate disk
-  parsing or allocation policy in the IPC service adapter.
+  after durable completion. It streams copy-on-write data through a 4 KiB
+  workspace and supports one contiguous extent up to one bitmap group. Bitmap
+  scans evict clean pages from a bounded cache; all dirty bitmap pages enter
+  the same journal plan. The formatter still builds a single-leaf bitmap index
+  and establishes all groups at format time. The OOFS service allocates one
+  heap-backed mutation workspace at startup and shares it across mounts. A
+  volume without a supplied workspace rejects mutations. Preserve request
+  serialization or add per-request workspaces before introducing concurrent
+  dispatch. Do not duplicate disk parsing or allocation policy in the IPC
+  service adapter.
 - `ValidateFilesystemV2Request` rejects opcode/header/payload mismatches before
   dispatch. Preserve the nonzero expected-revision requirement on mutations
   and the distinction between object expectations and absent-name expectations.
@@ -109,6 +110,11 @@ This file tracks concrete readability and maintenance work. It complements
   transition and failed copy-on-write preservation that synthetic fixtures did
   not cover. File-backed flushes do not substitute for hardware power-loss
   testing.
+- 2026-12-27: replaced whole-file staging with one-block streaming for OOFS
+  copy-on-write. A formatted-image test grows a file to 64 KiB, writes across a
+  block boundary, restarts the verifier process, and checks the image. Keep the
+  one-contiguous-extent/one-bitmap-group limit explicit until multi-extent
+  allocation is implemented.
 - 2026-12-27: moved OOFS mutation scratch out of static storage and out of each
   volume object. The service now obtains one process-heap extent at startup and
   passes that shared workspace to mounted volumes; host tests cover supplied

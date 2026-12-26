@@ -328,11 +328,11 @@ int MutationRequiresCallerWorkspace() {
 }
 
 int WriteAcrossBlocksAndResize() {
-  BuildImage();
+  BuildImage(128);
   OofsVolume volume;
   volume.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
-                          kBlockCount, kBlockBytes, 0, kBlockCount) ==
+                          128, kBlockBytes, 0, 128) ==
              OofsVolumeStatus::kOk);
   const uint8_t replacement[] = {'X', 'Y'};
   uint64_t revision = 0;
@@ -345,7 +345,7 @@ int WriteAcrossBlocksAndResize() {
   OofsVolume reopened;
   reopened.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(reopened.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
-                            kBlockCount, kBlockBytes, 0, kBlockCount) ==
+                            128, kBlockBytes, 0, 128) ==
              OofsVolumeStatus::kOk);
   uint8_t tail[16]{};
   uint32_t bytes_read = 0;
@@ -369,12 +369,12 @@ int WriteAcrossBlocksAndResize() {
   OOOS_CHECK(reopened.ReadRange(2, kBlockBytes - 1, tail, sizeof(tail),
                                 &bytes_read) == OofsVolumeStatus::kOk);
   OOOS_CHECK(bytes_read == 1 && tail[0] == 'X');
-  OOOS_CHECK(reopened.Resize(2, kOofsV1MaximumMutableFileBytes, revision,
+  constexpr uint64_t kExpandedFileBytes = 64 * 1024;
+  OOOS_CHECK(reopened.Resize(2, kExpandedFileBytes, revision,
                              &revision, &logical_size) ==
              OofsVolumeStatus::kOk);
-  OOOS_CHECK(revision == 5 &&
-             logical_size == kOofsV1MaximumMutableFileBytes);
-  OOOS_CHECK(reopened.ReadRange(2, kOofsV1MaximumMutableFileBytes - 8, tail,
+  OOOS_CHECK(revision == 5 && logical_size == kExpandedFileBytes);
+  OOOS_CHECK(reopened.ReadRange(2, kExpandedFileBytes - 8, tail,
                                 sizeof(tail), &bytes_read) ==
              OofsVolumeStatus::kOk);
   OOOS_CHECK(bytes_read == 8);

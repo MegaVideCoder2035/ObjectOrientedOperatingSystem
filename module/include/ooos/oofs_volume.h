@@ -8,10 +8,12 @@
 
 namespace ooos::module {
 
-constexpr uint32_t kOofsV1MaximumMutableFileBlocks = 4;
+constexpr uint32_t kOofsV1MaximumMutableFileBlocks =
+    static_cast<uint32_t>(kOofsV1BitmapGroupBlocks);
 constexpr uint64_t kOofsV1MaximumMutableFileBytes =
     static_cast<uint64_t>(kOofsV1MaximumMutableFileBlocks) *
     kOofsV1FilesystemBlockBytes;
+constexpr uint32_t kOofsV1MutationBitmapStateCount = 8;
 
 struct OofsMutationWorkspace {
   struct BitmapState {
@@ -22,8 +24,8 @@ struct OofsMutationWorkspace {
     uint8_t image[kOofsV1FilesystemBlockBytes];
   };
 
-  uint8_t data[kOofsV1MaximumMutableFileBytes];
-  BitmapState bitmap_states[kOofsV1MaximumMutableFileBlocks + 4];
+  uint8_t data[kOofsV1FilesystemBlockBytes];
+  BitmapState bitmap_states[kOofsV1MutationBitmapStateCount];
 };
 
 using OofsWriteDeviceBlocks = bool (*)(void* context, uint64_t first_block,
@@ -108,8 +110,10 @@ class OofsVolume {
   OofsVolumeStatus CreateObject(uint64_t parent_id, const uint8_t* name,
                                 uint8_t name_length, uint8_t kind,
                                 uint64_t* object_id, uint64_t* revision);
-  OofsVolumeStatus ReplaceFileData(uint64_t object_id, const uint8_t* data,
-                                   uint64_t new_size,
+  OofsVolumeStatus ReplaceFileData(uint64_t object_id, uint64_t new_size,
+                                   uint64_t write_offset,
+                                   const uint8_t* write_data,
+                                   uint32_t write_length,
                                    uint64_t expected_revision,
                                    uint64_t* new_revision,
                                    uint64_t* committed_size);

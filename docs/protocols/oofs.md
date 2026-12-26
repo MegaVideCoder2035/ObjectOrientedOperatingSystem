@@ -7,9 +7,11 @@ copy-on-write writes/resizes across remounts, including crossing a 4 KiB block
 boundary. A file-backed integration test formats an image with `tools/oofs`,
 writes 26 four-block files through the volume adapter, checks no-space
 preservation, verifies all contents from a fresh process, and validates the
-full image with `oofs check`. Mutable files currently have a 16 KiB limit and
-use one contiguous
-extent. The formatter initializes one indexed bitmap block per allocation
+full image with `oofs check`. A separate formatted image persists a 64 KiB
+file with a cross-block write across process restart. Mutable files can use one
+contiguous extent up to one bitmap group (128 MiB), streamed through one 4 KiB
+workspace; fragmented multi-extent files are not implemented. The formatter
+initializes one indexed bitmap block per allocation
 group, and allocation can cross groups;
 every modified bitmap page is journaled with object and extent metadata. The
 bitmap index currently fits in one leaf and groups are established at format
@@ -21,7 +23,7 @@ and committed replay, and the image checker accepts both results. These tests
 do not establish power-loss behavior on a persistent QEMU disk. VFS v4 routes
 create-file, write-range, and resize through filesystem v2 with sender-bound
 tokens and revision checks. Bitmap-index splits, on-demand group creation,
-files beyond the 16 KiB limit, remove/move, multi-object transactions, and
+files beyond one contiguous bitmap group, remove/move, multi-object transactions, and
 durable-device fault tests remain incomplete. The filesystem v2 common envelope and v4 dispatcher are
 implemented alongside their payload codecs. The design direction is approved: one
 ring-3 VFS process receives every application filesystem request, and one

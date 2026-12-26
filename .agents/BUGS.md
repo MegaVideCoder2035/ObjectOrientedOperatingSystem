@@ -647,11 +647,10 @@ full are still open boundaries.
   Creating omitted groups and splitting the bitmap index remain planned work.
 - Finding 59 (fixed): the volume mutation path rejected every file larger than
   one filesystem block even though the disk format supports multi-block
-  extents. Writes and resizes now copy on write up to four contiguous blocks,
-  update the extent's block count and final-byte length in the journal, and
-  zero unused tails. Tests cross a block boundary, grow to two blocks, and
-  shrink back to one. The 16 KiB ceiling and single-extent policy remain
-  explicit implementation limits.
+  extents. Writes and resizes now stream copy-on-write data with a 4 KiB buffer
+  and update the extent's block count and final-byte length in the journal.
+  Tests cross a block boundary and persist 64 KiB through process restart. The
+  one-contiguous-extent/one-bitmap-group policy remains an explicit limit.
 - Finding 60 (fixed): increasing per-volume mutation workspace made whole
   `MountState{}` resets materialize a roughly 57 KiB temporary on the 32 KiB
   service stack. Unmount and failed mount now clear routing fields in place;
@@ -688,3 +687,8 @@ full are still open boundaries.
   checks that a no-space copy-on-write attempt preserved the old contents, and
   runs the image checker. All steps pass. This checks a formatted image across
   process restart; it is not a power-loss durability test.
+- Finding 63 (fixed): the full-volume integration fixture sized its stack
+  payload from the maximum mutable file size. Raising the extent ceiling made
+  that test reserve 128 MiB on the stack. The fixture now uses an explicit 16
+  KiB payload and a separate 64 KiB sparse-resize test verifies block-streamed
+  persistence across process restart.

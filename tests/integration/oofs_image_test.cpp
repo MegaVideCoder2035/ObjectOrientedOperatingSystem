@@ -10,8 +10,8 @@ namespace {
 
 constexpr uint32_t kBlockBytes = ooos::module::kOofsV1FilesystemBlockBytes;
 constexpr uint32_t kFileCount = 26;
-constexpr uint32_t kFileBytes =
-    static_cast<uint32_t>(ooos::module::kOofsV1MaximumMutableFileBytes);
+constexpr uint32_t kFileBytes = 16 * 1024;
+constexpr uint32_t kLargeFileBytes = 64 * 1024;
 
 struct FileDevice {
   std::fstream image;
@@ -112,23 +112,24 @@ int main(int argc, char** argv) {
   if (!Check(device.image.is_open(), "could not open formatted image"))
     return 1;
 
-  const bool fault_image = std::string(argv[1]).find("fault") != std::string::npos ||
-                           std::string(argv[1]).find("interrupt") !=
-                               std::string::npos ||
-                           std::string(argv[1]).find("verify-") == 0;
+  const std::string mode(argv[1]);
+  const bool fault_image = mode.find("fault") != std::string::npos ||
+                           mode.find("interrupt") != std::string::npos ||
+                           mode.find("verify-") == 0;
   const uint64_t image_blocks = fault_image ? 32 : 128;
   ooos::module::OofsMutationWorkspace workspace{};
   ooos::module::OofsVolume volume;
   volume.SetMutationWorkspace(&workspace);
-  if (!Check(volume.Mount(ReadBlocks, WriteBlocks, Flush, &device, 0,
-                          image_blocks, kBlockBytes, 0, image_blocks) ==
-                 ooos::module::OofsVolumeStatus::kOk,
+  const auto mount_status = volume.Mount(
+      ReadBlocks, WriteBlocks, Flush, &device, 0, image_blocks, kBlockBytes,
+      0, image_blocks);
+  if (!Check(mount_status == ooos::module::OofsVolumeStatus::kOk,
              "mount failed")) {
     return 1;
   }
 
   const uint8_t fault_name[] = {'f', 'a', 'u', 'l', 't'};
-  if (std::string(argv[1]) == "prepare-fault") {
+  if (mode == "prepare-fault") {
     uint64_t object_id = 0;
     uint64_t revision = 0;
     uint64_t size = 0;
@@ -148,8 +149,7 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  if (std::string(argv[1]) == "interrupt-before" ||
-      std::string(argv[1]) == "interrupt-after") {
+  if (mode == "interrupt-before" || mode == "interrupt-after") {
     ooos::module::OofsReadOnlyEntry entry{};
     if (!Check(volume.Lookup(1, fault_name, sizeof(fault_name), &entry) ==
                    ooos::module::OofsVolumeStatus::kOk,
@@ -160,7 +160,7 @@ int main(int argc, char** argv) {
     uint64_t revision = 0;
     uint64_t size = 0;
     device.flush_count = 0;
-    device.fail_flush_at = std::string(argv[1]) == "interrupt-before" ? 3 : 4;
+    device.fail_flush_at = mode == "interrupt-before" ? 3 : 4;
     const auto status = volume.WriteRange(entry.object_id, 0, &replacement, 1,
                                           entry.revision, &revision, &size);
     const auto expected = device.fail_flush_at == 3
@@ -172,13 +172,12 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  if (std::string(argv[1]) == "verify-old" ||
-      std::string(argv[1]) == "verify-new") {
+  if (mode == "verify-old" || mode == "verify-new") {
     ooos::module::OofsReadOnlyEntry entry{};
     uint8_t actual = 0;
     uint32_t bytes_read = 0;
     const uint8_t expected =
-        std::string(argv[1]) == "verify-old" ? 'A' : 'B';
+        mode == "verify-old" ? 'A' : 'B';
     if (!Check(volume.Lookup(1, fault_name, sizeof(fault_name), &entry) ==
                    ooos::module::OofsVolumeStatus::kOk,
                "recovered fault file lookup failed") ||
@@ -193,7 +192,73 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  if (std::string(argv[1]) == "write") {
+  if (mode == "large-write") {
+    const uint8_t large_name[] = {'l', 'a', 'r', 'g', 'e'};
+    uint64_t object_id = 0;
+    uint64_t revision = 0;
+    if (!Check(volume.CreateFile(1, large_name, sizeof(large_name), &object_id,
+                                 &revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "large file create failed")) {
+      return 1;
+    }
+    uint64_t size = 0;
+    if (!Check(volume.Resize(object_id, kLargeFileBytes, revision, &revision,
+                             &size) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "large file resize failed") ||
+        !Check(size == kLargeFileBytes, "large file size differs")) {
+      return 1;
+    }
+    const uint8_t crossing_write[] = {'X', 'Y'};
+    if (!Check(volume.WriteRange(object_id, kBlockBytes - 1, crossing_write,
+                                 sizeof(crossing_write), revision, &revision,
+                                 &size) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "large file cross-block write failed")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.formatted_large_file_write\n";
+    return 0;
+  }
+
+  if (mode == "large-verify") {
+    const uint8_t large_name[] = {'l', 'a', 'r', 'g', 'e'};
+    ooos::module::OofsReadOnlyEntry entry{};
+    if (!Check(volume.Lookup(1, large_name, sizeof(large_name), &entry) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "large file lookup after restart failed") ||
+        !Check(entry.logical_size == kLargeFileBytes,
+               "large file size after restart differs")) {
+      return 1;
+    }
+    uint8_t chunk[kBlockBytes]{};
+    for (uint32_t offset = 0; offset < kLargeFileBytes; offset += sizeof(chunk)) {
+      uint32_t bytes_read = 0;
+      if (!Check(volume.ReadRange(entry.object_id, offset, chunk,
+                                  sizeof(chunk), &bytes_read) ==
+                     ooos::module::OofsVolumeStatus::kOk,
+                 "large file chunk read failed") ||
+          !Check(bytes_read == sizeof(chunk), "large file chunk was short")) {
+        return 1;
+      }
+      for (uint32_t index = 0; index < bytes_read; ++index) {
+        const uint64_t file_offset = offset + index;
+        const uint8_t expected =
+            file_offset == kBlockBytes - 1
+                ? 'X'
+                : file_offset == kBlockBytes ? 'Y' : 0;
+        if (!Check(chunk[index] == expected,
+                   "large file contents differ after restart")) {
+          return 1;
+        }
+      }
+    }
+    std::cout << "PASS oofs.formatted_large_file_restart\n";
+    return 0;
+  }
+
+  if (mode == "write") {
     uint8_t payload[kFileBytes]{};
     uint64_t first_file_id = 0;
     for (uint32_t file_index = 0; file_index < kFileCount; ++file_index) {
@@ -234,7 +299,7 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  if (std::string(argv[1]) == "verify") {
+  if (mode == "verify") {
     uint8_t actual[kFileBytes]{};
     for (uint32_t file_index = 0; file_index < kFileCount; ++file_index) {
       uint8_t name[7]{};
