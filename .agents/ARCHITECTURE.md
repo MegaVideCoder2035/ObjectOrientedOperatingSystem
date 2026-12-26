@@ -330,7 +330,8 @@ Discovery, VFS, EROFS, and virtio-blk run as ring-3 processes loaded from
 embedded EROFS. Legacy kernel folder and file services remain transitional.
 The timer interrupt calls
 `ServiceProcessManager::Poll` to restart failed `ensure_alive` services. User
-processes receive the discovery endpoint ID in startup info version 2, open a
+processes receive the discovery endpoint ID in startup info version 2 (or the
+same prefix in version 3 when a trusted peer is bound), open a
 send handle, create a public reply endpoint, and receive the discovery reply.
 A QEMU user process uses this path to discover the folder service, resolve
 `/erofs/etc` to the mounted EROFS file endpoint, look up and read
@@ -449,7 +450,8 @@ them to a transactional address-space target. It rejects dynamic linking,
 relocations, overlapping segments, and segments requesting both write and
 execute access. Page tables do not yet enforce NX; EFER.NXE and per-page
 execute permissions are a long-term memory-protection goal. The version 1
-entry receives startup-info version 2 in `RDI` and runs in ring 3. Modules
+entry receives startup-info version 2, or version 3 with an optional trusted
+peer binding, in `RDI` and runs in ring 3. Modules
 terminate through the process exit syscall; returning from the entry function
 is not a supported exit path. The smoke module exercises this syscall. Loaded
 modules request privileged operations through kernel syscalls or message

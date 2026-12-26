@@ -154,7 +154,10 @@ bool VfsObjectListCall(uint32_t send_handle, uint32_t reply_receive,
 }  // namespace
 
 extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
-  if (startup_info == nullptr || Read32(startup_info) != 2) Fail();
+  if (startup_info == nullptr ||
+      (Read32(startup_info) != 2 && Read32(startup_info) != 3)) {
+    Fail();
+  }
   const uint32_t startup_handle_count = Read32(startup_info + 4);
   if (startup_handle_count < 1) Fail();
   const uint32_t boot_image_handle = Read32(startup_info + 12);

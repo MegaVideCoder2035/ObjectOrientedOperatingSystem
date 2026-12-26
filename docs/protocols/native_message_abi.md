@@ -290,7 +290,7 @@ process. The kernel launcher follows this contract:
 4. The launch routine sets the first user context and enqueues the process.
    The first run starts at the entry point with the stack top.
 
-The startup info block version is 2 and is little-endian:
+Startup info version 2 is little-endian:
 
 | Offset | Size | Field |
 |---|---|---|
@@ -299,14 +299,22 @@ The startup info block version is 2 and is little-endian:
 | 8 | 4 | Discovery service public endpoint ID (0 means none). |
 | 12 | 4 * count | Initial handle numbers, in handle order (0, 1, 2, ...). |
 
-The block size is `12 + 4 * handle_count` bytes. The whole block must be in
-writable user memory of the child. A user process reads the discovery endpoint
-ID and calls `OpenSendHandle` to get a send handle to the discovery service.
+The block size is `12 + 4 * handle_count` bytes. Version 3 has the same prefix
+and appends an 8-byte trusted peer process ID after the initial handles. The
+kernel emits version 3 only when it binds the child to a live peer process;
+version 2 remains the default. The whole block must be in writable user memory
+of the child. A user process reads the discovery endpoint ID and calls
+`OpenSendHandle` to get a send handle to the discovery service.
 The discovery service handoff is documented in
 `docs/protocols/service_discovery.md`. Device handles cannot be used with
 endpoint operations and are resolved only by device syscalls. The boot image
 reader capability is documented in
 `docs/protocols/boot_image_capability.md`.
+
+The trusted peer process ID is written only by the kernel launcher and cannot
+be supplied by a client. A service that receives version 3 can compare it
+against the sender ID returned by `ReceiveWithSender` to restrict requests to
+the configured peer. OOFS uses this for its VFS-only request boundary.
 
 The VFS receives one private receive handle in its initial handle list for
 kernel process-exit events. The endpoint ID is not published to clients. Its

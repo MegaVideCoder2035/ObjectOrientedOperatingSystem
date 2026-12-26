@@ -53,9 +53,11 @@ void ooos_module_main(const uint8_t* startup_info);
 ```
 
 The process starts with the startup-info address in `RDI`. The pointed-to
-little-endian block uses startup-info version 2 from
+little-endian block uses startup-info version 2, or version 3 when the kernel
+provides a trusted peer process binding, as specified in
 `docs/protocols/native_message_abi.md`: version, initial handle count,
-discovery endpoint ID, then initial handle numbers. The entry is a process
+discovery endpoint ID, initial handle numbers, and the optional v3 peer ID.
+The entry is a process
 entry point and must terminate through the process exit syscall; returning
 from it is unsupported. Kernel services and hardware operations are accessed
 through kernel syscalls or message protocols; module images do not link
@@ -63,8 +65,8 @@ against kernel symbols or receive kernel function pointers.
 
 This version defines the entry signature and image contract. The boot smoke
 launcher supplies a user stack and startup-info block, then tears down the
-process after the exit syscall. General stack policy, capability handoff for
-services, and lifetime supervision remain open. The smoke module exercises
+process after the exit syscall. General capability handoff for services and
+lifetime supervision remain open. The smoke module exercises
 service registration through the discovery message protocol. Owner exit
 automatically removes registrations.
 

@@ -13,6 +13,14 @@ bool WriteU32(const ProcessMemoryWriter& writer, ObjectId process,
                             sizeof(bytes));
 }
 
+bool WriteU64(const ProcessMemoryWriter& writer, ObjectId process,
+              uint64_t address, uint64_t value) {
+  uint8_t bytes[8];
+  wire::Write64(bytes, value);
+  return writer.write_bytes(writer.context, process, address, bytes,
+                            sizeof(bytes));
+}
+
 }  // namespace
 
 void ProcessLauncher::Initialize(ProcessTable* processes, Scheduler* scheduler,
@@ -26,7 +34,8 @@ ProcessStatus ProcessLauncher::Launch(ProcessId process, uint64_t entry_point,
                                       uint64_t stack_pointer,
                                       uint64_t startup_info_address,
                                       const ProcessMemoryWriter& writer,
-                                      uint32_t discovery_endpoint) {
+                                      uint32_t discovery_endpoint,
+                                      ProcessId trusted_peer_process) {
   if (processes_ == nullptr || scheduler_ == nullptr || handles_ == nullptr) {
     return ProcessStatus::kInvalidProcess;
   }
@@ -38,6 +47,14 @@ ProcessStatus ProcessLauncher::Launch(ProcessId process, uint64_t entry_point,
   }
   ProcessInfo info{};
   if (!processes_->Get(process, &info)) return ProcessStatus::kInvalidProcess;
+  if (trusted_peer_process != 0) {
+    ProcessInfo peer_info{};
+    if (trusted_peer_process == process ||
+        !processes_->Get(trusted_peer_process, &peer_info) ||
+        peer_info.state == ProcessState::kExited) {
+      return ProcessStatus::kInvalidProcess;
+    }
+  }
   if (info.state != ProcessState::kRunnable || info.user_context.valid) {
     return ProcessStatus::kInvalidState;
   }
@@ -53,13 +70,15 @@ ProcessStatus ProcessLauncher::Launch(ProcessId process, uint64_t entry_point,
   }
   const uint64_t startup_bytes =
       StartupInfoLayout::kHandlesOffset +
-      static_cast<uint64_t>(handle_count) * sizeof(uint32_t);
+      static_cast<uint64_t>(handle_count) * sizeof(uint32_t) +
+      (trusted_peer_process == 0 ? 0 : StartupInfoLayout::kTrustedPeerBytes);
   if (startup_info_address > UINT64_MAX - startup_bytes) {
     return ProcessStatus::kInvalidStartupInfo;
   }
 
   if (!WriteU32(writer, process, startup_info_address,
-                StartupInfoLayout::kVersion) ||
+                trusted_peer_process == 0 ? StartupInfoLayout::kVersion
+                                          : StartupInfoLayout::kTrustedPeerVersion) ||
       !WriteU32(writer, process,
                 startup_info_address + StartupInfoLayout::kHandleCountOffset,
                 handle_count) ||
@@ -76,6 +95,13 @@ ProcessStatus ProcessLauncher::Launch(ProcessId process, uint64_t entry_point,
     if (!WriteU32(writer, process, address, handle)) {
       return ProcessStatus::kInvalidStartupInfo;
     }
+  }
+  if (trusted_peer_process != 0 &&
+      !WriteU64(writer, process,
+                startup_info_address + StartupInfoLayout::kHandlesOffset +
+                    static_cast<uint64_t>(handle_count) * sizeof(uint32_t),
+                trusted_peer_process)) {
+    return ProcessStatus::kInvalidStartupInfo;
   }
 
   ProcessInfo::UserContext context{};

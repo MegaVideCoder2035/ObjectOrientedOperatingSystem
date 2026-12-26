@@ -160,7 +160,8 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     syscall that manages its listening endpoint.
 
 29. Version 1 modules use static little-endian x86-64 ELF64 `ET_EXEC` images.
-    Their entry point receives the version 2 startup-info block in `RDI` and
+    Their entry point receives startup-info version 2 in `RDI`, or version 3
+    when the kernel binds a trusted peer process, and
     exits through the process exit syscall. Dynamic linking, relocations, and writable
     executable segments are outside the initial module ABI.
 

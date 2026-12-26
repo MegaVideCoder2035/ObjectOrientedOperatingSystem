@@ -1945,7 +1945,10 @@ bool RegisterVfs(uint32_t discovery_endpoint, uint32_t service_endpoint) {
 }  // namespace
 
 extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
-  if (startup_info == nullptr || Read32(startup_info) != kStartupInfoVersion ||
+  const uint32_t startup_version =
+      startup_info == nullptr ? 0 : Read32(startup_info);
+  if (startup_info == nullptr ||
+      (startup_version != kStartupInfoVersion && startup_version != 3) ||
       Read32(startup_info + 4) != 1) {
     Fail();
   }

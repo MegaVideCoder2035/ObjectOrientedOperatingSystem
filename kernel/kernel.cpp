@@ -2690,7 +2690,8 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
                              EndpointId boot_image_endpoint = 0,
                              uint32_t device_capability_id = 0,
                              EndpointId* out_lifecycle_endpoint = nullptr,
-                             uint16_t trusted_filesystem_protocol = 0) {
+                             uint16_t trusted_filesystem_protocol = 0,
+                             ProcessId trusted_peer_process = 0) {
   if (image == nullptr || image_size == 0 || out_process == nullptr)
     return false;
   ProcessId process = existing_process;
@@ -2849,7 +2850,8 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
   }
   if (g_launcher.Launch(process, loaded.entry_point, stack_top - 8,
                         kModuleStartupAddress, KernelProcessMemoryWriter(),
-                        discovery_endpoint) != ProcessStatus::kOk) {
+                        discovery_endpoint, trusted_peer_process) !=
+      ProcessStatus::kOk) {
     WakeList wakes;
     g_messages.DestroyProcess(process, &wakes);
     ApplyMessageWakes(wakes);
