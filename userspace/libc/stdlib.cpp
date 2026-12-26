@@ -100,6 +100,37 @@ void* AllocateFromPool(Pool* pool, uint64_t requested_size,
   return reinterpret_cast<void*>(user_address);
 }
 
+uint8_t* ElementAt(uint8_t* base, uint64_t index, uint64_t size) {
+  return base + index * size;
+}
+
+void SwapElements(uint8_t* left, uint8_t* right, uint64_t size) {
+  for (uint64_t index = 0; index < size; ++index) {
+    const uint8_t temporary = left[index];
+    left[index] = right[index];
+    right[index] = temporary;
+  }
+}
+
+void SiftDown(uint8_t* base, uint64_t root, uint64_t end, uint64_t size,
+              int (*compare)(const void*, const void*)) {
+  while (root < end / 2) {
+    uint64_t child = root * 2 + 1;
+    if (child + 1 < end &&
+        compare(ElementAt(base, child, size),
+                ElementAt(base, child + 1, size)) < 0) {
+      ++child;
+    }
+    if (compare(ElementAt(base, root, size), ElementAt(base, child, size)) >=
+        0) {
+      return;
+    }
+    SwapElements(ElementAt(base, root, size), ElementAt(base, child, size),
+                 size);
+    root = child;
+  }
+}
+
 }  // namespace
 
 extern "C" void* malloc(size_t size) {
@@ -161,4 +192,49 @@ extern "C" void* realloc(void* memory, size_t size) {
     destination[index] = source[index];
   free(memory);
   return replacement;
+}
+
+extern "C" void qsort(void* base, size_t count, size_t size,
+                      int (*compare)(const void*, const void*)) {
+  if (base == nullptr || compare == nullptr || count < 2 || size == 0 ||
+      count > UINT64_MAX / size) {
+    return;
+  }
+  auto* bytes = static_cast<uint8_t*>(base);
+  uint64_t root = count / 2;
+  while (root > 0) {
+    --root;
+    SiftDown(bytes, root, count, size, compare);
+  }
+  uint64_t end = count;
+  while (end > 1) {
+    --end;
+    SwapElements(bytes, ElementAt(bytes, end, size), size);
+    SiftDown(bytes, 0, end, size, compare);
+  }
+}
+
+extern "C" void* bsearch(const void* key, const void* base, size_t count,
+                         size_t size,
+                         int (*compare)(const void*, const void*)) {
+  if (key == nullptr || base == nullptr || compare == nullptr || size == 0 ||
+      count > UINT64_MAX / size) {
+    return nullptr;
+  }
+  auto* bytes = const_cast<uint8_t*>(static_cast<const uint8_t*>(base));
+  uint64_t first = 0;
+  uint64_t last = count;
+  while (first < last) {
+    const uint64_t middle = first + (last - first) / 2;
+    uint8_t* element = ElementAt(bytes, middle, size);
+    const int order = compare(key, element);
+    if (order < 0) {
+      last = middle;
+    } else if (order > 0) {
+      first = middle + 1;
+    } else {
+      return element;
+    }
+  }
+  return nullptr;
 }

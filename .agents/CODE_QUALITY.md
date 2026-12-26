@@ -31,6 +31,9 @@ This file tracks concrete readability and maintenance work. It complements
 - Userspace now compiles the shared `core/runtime.cpp` and exposes its memory
   and string functions through `userspace/include/string.h`. Keep one
   implementation so kernel and userspace behavior do not drift.
+- The userspace `qsort` uses in-place heapsort and performs no allocation.
+  Keep element-offset multiplication checked before comparator calls and avoid
+  recursion so large arrays do not consume the small process stack.
 - Loader and protocol inputs remain explicitly bounded. Kernel code stays
   freestanding and does not rely on exceptions, RTTI, or hidden allocation.
 - The generic value codec allocates serialized buffers and decoded documents

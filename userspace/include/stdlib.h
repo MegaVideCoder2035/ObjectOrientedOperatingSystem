@@ -11,6 +11,10 @@ void* malloc(size_t size);
 void* calloc(size_t count, size_t size);
 void* realloc(void* memory, size_t size);
 void free(void* memory);
+void qsort(void* base, size_t count, size_t size,
+           int (*compare)(const void*, const void*));
+void* bsearch(const void* key, const void* base, size_t count, size_t size,
+              int (*compare)(const void*, const void*));
 
 #ifdef __cplusplus
 }
