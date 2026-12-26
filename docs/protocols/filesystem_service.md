@@ -266,8 +266,10 @@ the version or authorize a mount. The kernel authorizes a protocol version at
 module launch; syscall 19 lets that module register an endpoint it owns. The
 kernel validates ownership and publishes a private
 `FilesystemBindingAvailable` event. VFS stores the verified binding and
-requires protocol v1 for its current filesystem bridge. V2 negotiation and
-dispatch remain unimplemented.
+requires protocol v1 for its current filesystem bridge. A mount is admitted
+only after VFS finds a trusted binding, and its mount record stores the
+selected protocol version with the endpoint and parameters. Bindings for v2
+are recognized but rejected by mount until v2 dispatch is available.
 
 The ring-3 EROFS process obtains the embedded image through the private
 boot-image capability, stages it in its address space, and serves read-only

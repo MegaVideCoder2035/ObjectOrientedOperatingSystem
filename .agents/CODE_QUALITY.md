@@ -286,3 +286,7 @@ Filesystem bindings derive their protocol version from kernel launch metadata.
 Syscall 19 validates one public endpoint per authorized process. Keep VFS
 lookup keyed by endpoint, verified owner, and protocol version; do not infer
 protocol selection from discovery names.
+
+Mount records retain the protocol version selected from a trusted binding.
+Reject unsupported versions before installing mount state, so a failed mount
+cannot leave a route that later code might interpret with another codec.

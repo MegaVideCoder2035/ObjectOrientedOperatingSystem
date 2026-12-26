@@ -11,14 +11,16 @@ void MountTable::Initialize() {
 }
 
 ServiceStatus MountTable::Mount(FolderId folder, ServiceId service) {
-  return Mount(folder, service, nullptr, 0, nullptr);
+  return Mount(folder, service, nullptr, 0, nullptr, 1);
 }
 
 ServiceStatus MountTable::Mount(FolderId folder, ServiceId service,
                                 const uint8_t* parameters,
                                 uint32_t parameter_length,
-                                uint32_t* instance_id) {
+                                uint32_t* instance_id,
+                                uint16_t protocol_version) {
   if (folder == 0 || folder > FolderTree::kMaximumFolders || service == 0 ||
+      (protocol_version != 1 && protocol_version != 2) ||
       parameter_length > kMaximumMountParameterBytes ||
       (parameter_length != 0 && parameters == nullptr) ||
       count_ >= FolderTree::kMaximumFolders || next_instance_id_ == 0) {
@@ -32,6 +34,7 @@ ServiceStatus MountTable::Mount(FolderId folder, ServiceId service,
   entry = Entry{};
   entry.folder = folder;
   entry.service = service;
+  entry.protocol_version = protocol_version;
   entry.instance_id = next_instance_id_++;
   entry.parameter_length = parameter_length;
   for (uint32_t index = 0; index < parameter_length; ++index)
@@ -61,6 +64,7 @@ ServiceStatus MountTable::GetMountInfo(FolderId folder,
       if (!entries_[index].available) return ServiceStatus::kInvalidMount;
       info->folder = entries_[index].folder;
       info->filesystem_service = entries_[index].service;
+      info->protocol_version = entries_[index].protocol_version;
       info->instance_id = entries_[index].instance_id;
       info->parameter_length = entries_[index].parameter_length;
       for (uint32_t parameter = 0;

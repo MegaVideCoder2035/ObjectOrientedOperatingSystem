@@ -130,6 +130,8 @@ uint8_t g_range_reply_payload[ooos::module::kVfsObjectMaximumRangeBytes];
 
 ooos::ServiceStatus FindMount(ooos::FolderId folder,
                               ooos::MountInfo* mount);
+const TrustedFilesystemBindingState* FindAnyFilesystemBinding(
+    uint32_t endpoint);
 
 int FindOpenToken(uint64_t token) {
   for (uint32_t index = 0; index < kMaximumOpenTokens; ++index) {
@@ -394,10 +396,16 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
         break;
       }
       {
+        const TrustedFilesystemBindingState* binding =
+            FindAnyFilesystemBinding(request.service);
+        if (binding == nullptr || binding->protocol_version != 1) {
+          reply.status = ooos::ServiceStatus::kInvalidMount;
+          break;
+        }
         uint32_t instance = 0;
         reply.status = g_vfs.mounts.Mount(
             request.folder, request.service, request.parameters,
-            request.parameter_length, &instance);
+            request.parameter_length, &instance, binding->protocol_version);
         if (reply.status != ooos::ServiceStatus::kOk) break;
         ooos::module::FilesystemRequest mount{};
         mount.request_id = request.request_id;
@@ -1202,6 +1210,14 @@ const TrustedFilesystemBindingState* FindFilesystemBinding(
         binding.protocol_version == protocol_version) {
       return &binding;
     }
+  }
+  return nullptr;
+}
+
+const TrustedFilesystemBindingState* FindAnyFilesystemBinding(
+    uint32_t endpoint) {
+  for (const TrustedFilesystemBindingState& binding : g_filesystem_bindings) {
+    if (binding.occupied && binding.endpoint == endpoint) return &binding;
   }
   return nullptr;
 }

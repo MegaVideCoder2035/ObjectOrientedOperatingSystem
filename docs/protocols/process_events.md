@@ -64,4 +64,5 @@ metadata. Syscall 19 registers one public endpoint owned by that process; the
 kernel derives the protocol version, rejects a second endpoint, and publishes
 a private binding event. VFS checks the kernel sender and live endpoint owner,
 caches the binding, and requires a matching v1 binding for its current
-filesystem bridge. V2 negotiation remains future work.
+filesystem bridge. Mount admission stores the selected version in its mount
+record and rejects v2 bindings until v2 transport is ready.

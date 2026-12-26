@@ -13,6 +13,7 @@ constexpr uint32_t kMaximumMountParameterBytes = 48;
 struct MountInfo {
   FolderId folder;
   ServiceId filesystem_service;
+  uint16_t protocol_version;
   uint32_t instance_id;
   uint32_t parameter_length;
   uint8_t parameters[kMaximumMountParameterBytes];
@@ -26,7 +27,8 @@ class MountTable {
   ServiceStatus Mount(FolderId folder, ServiceId service);
   ServiceStatus Mount(FolderId folder, ServiceId service,
                       const uint8_t* parameters, uint32_t parameter_length,
-                      uint32_t* instance_id);
+                      uint32_t* instance_id,
+                      uint16_t protocol_version = 1);
   // Returns kNotFound when the folder has no mount and kInvalidMount when the
   // mounted service is marked unavailable.
   ServiceStatus GetMount(FolderId folder, ServiceId* service) const;
@@ -43,6 +45,7 @@ class MountTable {
   struct Entry {
     FolderId folder;
     ServiceId service;
+    uint16_t protocol_version;
     uint32_t instance_id;
     uint32_t parameter_length;
     uint8_t parameters[kMaximumMountParameterBytes];
