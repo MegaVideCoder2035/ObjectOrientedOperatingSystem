@@ -292,3 +292,14 @@ Reject unsupported versions before installing mount state, so a failed mount
 cannot leave a route that later code might interpret with another codec.
 V2 directory-page decoding returns borrowed name slices; consumers must finish
 reading or copy those names before the reply buffer is reused.
+
+## OOFS disk format
+
+The v1 disk codec in `module/oofs_disk_format.cpp` validates byte offsets and
+little-endian fields without mapping disk bytes onto C++ structs or allocating
+memory. Views into B+ tree pages and directory keys borrow the caller's 4 KiB
+block; finish use or copy them before reusing the read buffer. Keep local page
+checks in this codec and cross-page invariants in the tree walker/checker:
+separator bounds, global child uniqueness, sibling ordering, parent/child
+consistency, and physical extent overlap require traversal state. Checksum and
+digest work remains deferred per the accepted storage plan.

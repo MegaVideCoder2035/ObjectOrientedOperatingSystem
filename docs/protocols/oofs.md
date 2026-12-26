@@ -339,7 +339,7 @@ rest of its 4096-byte block is a sequence of u64 block numbers at offsets 16,
 24, 32, 40, 48, and 56: object tree root, directory tree root, extent tree
 root, field-index root, allocation-bitmap root, and receipt-index root. Zero
 means the optional tree is empty; the object and directory roots are required
-for a formatted volume. Header bytes is 64, bytes 12–15 and 64–4095 are zero.
+for a formatted volume. Header bytes is 64 and bytes 64–4095 are zero.
 The root catalog generation is monotonic and must not wrap. The root catalog is
 a journal home block, so root splits do not require rewriting either geometry
 anchor.
@@ -366,6 +366,11 @@ Writable recovery must later replay, flush, and clear the marker using the
 ordered commit protocol above. The journal admission helper's reserved range
 continues to protect blocks 0–17; block 18 root-catalog updates count toward
 the 14-image limit.
+
+`module/oofs_disk_format.cpp` currently implements bounded decoders for the
+superblock pair, root catalog, journal overlay map, object values, directory
+keys, extent records, and v1 B+ tree page-local invariants. It does not read
+blocks, walk complete trees, format volumes, or mutate media.
 
 ### B+ tree pages and keys
 
@@ -407,11 +412,13 @@ padding after the name. Object kind is directory 1 or file 2. Root object 1 is
 a directory with parent 0 and size 0; every other object's parent resolves to
 a directory record. Directory size and all reserved object bytes are zero.
 File extents cover the
-logical range `[0, logical_size)` without gaps or overlap; each extent's
-logical byte span is `block_count * 4096`, except the final extent may end at
-`valid_bytes_in_final_block`. Physical extents may not overlap metadata or
+logical range `[0, logical_size)` without gaps or overlap. An extent's logical
+byte span is `(block_count - 1) * 4096 + valid_bytes_in_final_block`; the valid
+byte count is 1–4096 and is 4096 except on the final extent when the file ends
+partway through its last block. Physical extents may not overlap metadata or
 each other. Empty files have no extents. Extent payload blocks are raw bytes;
-the last partial block's unused tail is zero.
+the last partial block's unused tail is zero. The extent key's logical offset
+plus its byte span must not overflow u64.
 
 Field and receipt tree page value formats are reserved until their v2
 operations are implemented. Both roots must be zero in format v1; a v1
