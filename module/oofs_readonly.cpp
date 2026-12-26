@@ -361,8 +361,9 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Enumerate(
   }
 
 finished:
+  if (cursor > UINT64_MAX - produced) return OofsReadOnlyStatus::kOutOfRange;
   *entry_count = produced;
-  *next_cursor = more ? cursor + produced : 0;
+  *next_cursor = cursor + produced;
   return produced == 0 ? OofsReadOnlyStatus::kEnd : OofsReadOnlyStatus::kOk;
 }
 

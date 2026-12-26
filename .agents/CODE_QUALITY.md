@@ -328,3 +328,10 @@ into a block callback's output after the next read. Copy directory keys before
 loading their object records, since both trees reuse the scratch page. Keep
 device-range arithmetic checked before calling the block adapter, and keep
 read-only metadata overlay separate from file extent data reads.
+
+For the OOFS service adapter, authenticate the VFS PID from kernel startup v3
+against `ReceiveWithSender`, and also verify that the reply endpoint belongs to
+that same process. For block replies, match both the live endpoint owner and
+request ID before consuming data. Successful directory pages always advance
+the filesystem cursor, including the final nonempty page; return `kEnd` on the
+next request instead of using a nonadvancing sentinel.

@@ -169,6 +169,9 @@ An endpoint is a message queue object with one receiver. The endpoint owner is
 the process that created it. An endpoint identifier encodes a table slot and a
 slot generation, so a closed endpoint identifier stays stale after the slot is
 reused.
+The current kernel table supports 32 live endpoints. `CreateEndpoint` returns
+`kQueueFull` when the table is full; endpoints are dynamically backed message
+queues, but the endpoint registry itself is bounded.
 
 - Only the endpoint owner creates the receive handle. It has the `receive`,
   `wait`, and `close` rights.

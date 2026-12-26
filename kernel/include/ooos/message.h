@@ -102,7 +102,7 @@ struct MessageUserCopy {
 // capped at kEndpointBufferBytes. Messages are copied into dynamic storage.
 class EndpointTable {
  public:
-  static constexpr uint32_t kMaximumEndpoints = 16;
+  static constexpr uint32_t kMaximumEndpoints = 32;
 
   // Left trivially constructible so it can live in kernel BSS. Initialize()
   // must be called before use.

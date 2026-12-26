@@ -580,3 +580,18 @@ full are still open boundaries.
   seven-page virtio DMA window moved down to leave a guard page, and heap growth
   ends below the complete reserved region.
 - `make check` passed after the change. No host unit tests were run.
+
+## OOFS service integration review (2026-12-26)
+
+- Finding 51 (fixed): launching the OOFS service exhausted the kernel's
+  16-slot global endpoint registry during the existing ABI smoke. Its next
+  `CreateEndpoint` failed and the smoke process halted. Raised the bounded
+  registry to 32 live endpoints and documented the limit.
+- Finding 52 (fixed): the OOFS reader returned cursor zero for a final
+  nonempty directory page, while VFS requires every successful page cursor to
+  advance. Successful pages now return the next ordinal; a subsequent request
+  reports `kEnd` when exhausted.
+- Reviewed the new v2 request sender check, reply endpoint owner check, block
+  reply sender/request-ID matching, mount geometry checks, and read-only status
+  handling. No other issue was found. `make check` passed; no host unit tests
+  were run.

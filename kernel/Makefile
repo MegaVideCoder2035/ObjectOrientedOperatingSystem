@@ -221,7 +221,8 @@ $(ROOT)/build/module/virtio_blk.elf: $(ROOT)/module/Makefile \
 $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 	$(ROOT)/build/module/abi_smoke.elf $(ROOT)/build/module/discovery.elf \
 	$(ROOT)/build/module/vfs.elf $(ROOT)/build/module/erofs.elf \
-	$(ROOT)/build/module/ram_block.elf $(ROOT)/build/module/virtio_blk.elf
+	$(ROOT)/build/module/ram_block.elf $(ROOT)/build/module/virtio_blk.elf \
+	$(ROOT)/build/module/oofs.elf
 	$(BUILD)/mkerois --output $@ --file \
 		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
 		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf --file \
@@ -229,7 +230,8 @@ $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 		boot/vfs.elf=$(ROOT)/build/module/vfs.elf --file \
 		boot/erofs.elf=$(ROOT)/build/module/erofs.elf --file \
 		boot/ram_block.elf=$(ROOT)/build/module/ram_block.elf --file \
-		boot/virtio_blk.elf=$(ROOT)/build/module/virtio_blk.elf
+		boot/virtio_blk.elf=$(ROOT)/build/module/virtio_blk.elf --file \
+		boot/oofs.elf=$(ROOT)/build/module/oofs.elf
 
 $(BUILD)/boot_erofs_image.o: $(BUILD)/boot.erofs | $(BUILD)
 	@printf '.section .rodata\n.balign 64\n.global kBootErofsImageStart\nkBootErofsImageStart:\n.incbin "%s"\n.global kBootErofsImageEnd\nkBootErofsImageEnd:\n' \

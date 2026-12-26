@@ -56,6 +56,7 @@ EndpointId g_vfs_lifecycle_endpoint = 0;
 ProcessId g_erofs_process = 0;
 ProcessId g_ram_block_process = 0;
 ProcessId g_virtio_block_process = 0;
+ProcessId g_oofs_process = 0;
 uint64_t g_next_filesystem_binding_id = 1;
 uint64_t g_next_block_service_binding_id = 1;
 struct BlockServiceBindingState {
@@ -233,6 +234,7 @@ constexpr uint32_t kVfsModuleImageCapacity = 256U * 1024U;
 constexpr uint32_t kErofsModuleImageCapacity = 128U * 1024U;
 constexpr uint32_t kRamBlockModuleImageCapacity = 128U * 1024U;
 constexpr uint32_t kVirtioBlockModuleImageCapacity = 128U * 1024U;
+constexpr uint32_t kOofsModuleImageCapacity = 256U * 1024U;
 constexpr uint64_t kPhysicalReadLimit = 1ULL << 30;
 constexpr uint32_t kDmarScratchBytes = 64U * 1024U;
 constexpr uint32_t kVtdCommandWaitSpins = 1000000;
@@ -293,6 +295,8 @@ uint8_t g_ram_block_module_image[kRamBlockModuleImageCapacity]{};
 uint32_t g_ram_block_module_image_size = 0;
 uint8_t g_virtio_block_module_image[kVirtioBlockModuleImageCapacity]{};
 uint32_t g_virtio_block_module_image_size = 0;
+uint8_t g_oofs_module_image[kOofsModuleImageCapacity]{};
+uint32_t g_oofs_module_image_size = 0;
 
 volatile uint16_t* const kVga =
     reinterpret_cast<volatile uint16_t*>(kVgaMemory);
@@ -2143,6 +2147,16 @@ bool RunErofsBootImageSmokeTest() {
   }
   g_virtio_block_module_image_size = length;
 
+  ErofsFile oofs_file{};
+  if (image.Lookup("boot/oofs.elf", &oofs_file) != ErofsStatus::kOk ||
+      oofs_file.size > sizeof(g_oofs_module_image) ||
+      image.Read(oofs_file, 0, g_oofs_module_image,
+                 sizeof(g_oofs_module_image), &length) != ErofsStatus::kOk ||
+      length != oofs_file.size) {
+    return false;
+  }
+  g_oofs_module_image_size = length;
+
   const uint64_t address_space = AllocateAddressSpace();
   if (address_space == 0) return false;
   g_module_memory_target.Initialize(
@@ -3188,6 +3202,13 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
     Panic("unable to subscribe VFS to kernel events");
   }
   WriteSerialLine("OOOS: ring-3 VFS service launched");
+  if (g_oofs_module_image_size == 0 ||
+      !LaunchErofsImageProcess(
+          g_oofs_module_image, g_oofs_module_image_size, discovery_endpoint,
+          &g_oofs_process, 0, 0, 0, nullptr, 2, g_vfs_process)) {
+    Panic("unable to launch ring-3 OOFS service");
+  }
+  WriteSerialLine("OOOS: ring-3 OOFS service launched");
   if (g_erofs_module_image_size == 0 ||
       !LaunchErofsImageProcess(g_erofs_module_image, g_erofs_module_image_size,
                                discovery_endpoint, &g_erofs_process, 0,

@@ -16,6 +16,7 @@ LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/module/module.ld
 
 all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/erofs.elf $(BUILD)/ram_block.elf $(BUILD)/virtio_blk.elf \
+	$(BUILD)/oofs.elf \
 	$(BUILD)/filesystem_protocol.o $(BUILD)/vfs_file_protocol.o \
 	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o \
 	$(BUILD)/vfs_object_dispatcher.o \
@@ -215,6 +216,24 @@ $(BUILD)/virtio_blk.elf: $(BUILD)/virtio_blk.o $(BUILD)/block_protocol.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/virtio_blk.o $(BUILD)/block_protocol.o \
 		$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o -o $@
+	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
+
+$(BUILD)/oofs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/oofs.cpp \
+	$(ROOT)/module/include/ooos/oofs_readonly.h \
+	$(ROOT)/module/include/ooos/filesystem_v2_protocol.h \
+	$(ROOT)/module/include/ooos/block_protocol.h \
+	$(ROOT)/core/include/ooos/kernel_event_protocol.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $(ROOT)/module/services/oofs.cpp -o $@
+
+$(BUILD)/oofs.elf: $(BUILD)/oofs.o $(BUILD)/filesystem_v2_protocol.o \
+	$(BUILD)/discovery_protocol.o $(BUILD)/block_protocol.o \
+	$(BUILD)/oofs_readonly.o $(BUILD)/oofs_disk_format.o \
+	$(BUILD)/erofs_runtime.o \
+	$(ROOT)/module/module.ld
+	$(LD) $(LDFLAGS) $(BUILD)/oofs.o $(BUILD)/filesystem_v2_protocol.o \
+		$(BUILD)/discovery_protocol.o $(BUILD)/block_protocol.o \
+		$(BUILD)/oofs_readonly.o $(BUILD)/oofs_disk_format.o \
+		$(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 
 clean:
