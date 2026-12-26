@@ -8,7 +8,7 @@ namespace {
 bool ValidOperation(VfsObjectOperation operation) {
   const uint8_t value = static_cast<uint8_t>(operation);
   return value >= static_cast<uint8_t>(VfsObjectOperation::kLookup) &&
-         value <= static_cast<uint8_t>(VfsObjectOperation::kUnmount);
+         value <= static_cast<uint8_t>(VfsObjectOperation::kClose);
 }
 
 bool ValidStatus(VfsObjectStatus status) {

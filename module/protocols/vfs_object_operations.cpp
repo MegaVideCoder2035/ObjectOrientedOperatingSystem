@@ -89,4 +89,48 @@ VfsObjectStatus EncodeVfsObjectFolderResult(uint32_t folder_id,
   return VfsObjectStatus::kOk;
 }
 
+VfsObjectStatus DecodeVfsObjectTokenRequest(const uint8_t* payload,
+                                            uint32_t length,
+                                            VfsObjectTokenRequest* request) {
+  if (payload == nullptr || request == nullptr ||
+      length != kVfsObjectTokenBytes) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  request->token = wire::Read64(payload);
+  return request->token == 0 ? VfsObjectStatus::kInvalidRequest
+                             : VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus DecodeVfsObjectReadRangeRequest(
+    const uint8_t* payload, uint32_t length,
+    VfsObjectReadRangeRequest* request) {
+  if (payload == nullptr || request == nullptr ||
+      length != kVfsObjectReadRangeRequestBytes) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  request->token = wire::Read64(payload);
+  request->offset = wire::Read64(payload + 8);
+  request->length = wire::Read32(payload + 16);
+  if (request->token == 0 || request->length == 0 ||
+      request->length > kVfsObjectMaximumRangeBytes ||
+      request->offset > UINT64_MAX - request->length) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  return VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus EncodeVfsObjectOpenResult(uint64_t token, uint64_t size,
+                                          uint8_t* output,
+                                          uint32_t capacity,
+                                          uint32_t* length) {
+  if (token == 0 || output == nullptr || length == nullptr)
+    return VfsObjectStatus::kInvalidRequest;
+  if (capacity < kVfsObjectOpenResultBytes)
+    return VfsObjectStatus::kNoSpace;
+  wire::Write64(output, token);
+  wire::Write64(output + 8, size);
+  *length = kVfsObjectOpenResultBytes;
+  return VfsObjectStatus::kOk;
+}
+
 }  // namespace ooos::module

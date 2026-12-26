@@ -269,6 +269,10 @@ endpoint operations and are resolved only by device syscalls. The boot image
 reader capability is documented in
 `docs/protocols/boot_image_capability.md`.
 
+The VFS receives one private receive handle in its initial handle list for
+kernel process-exit events. The endpoint ID is not published to clients. Its
+event loop polls the private handle alongside its public request endpoint.
+
 First-run register state:
 
 - All 15 general registers start at zero, except `rdi`.

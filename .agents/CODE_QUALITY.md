@@ -11,11 +11,12 @@ This file tracks concrete readability and maintenance work. It complements
   and bounded cache policy. OOFS records remain passive data; never add
   per-folder processes, endpoints, or permanent handles.
 - The object protocol v4 envelope and mockable dispatcher preserve folder v3
-  and VFS-file v1 codecs. Directory lookup, paged listing, and
-  create-directory payloads now exist; file-open tokens and remaining
-  operation payloads do not. Keep sender/reply ownership checks, downstream
-  request correlation, and storage interface separately testable instead of
-  adding every new policy directly to `module/services/vfs.cpp`.
+  and VFS-file v1 codecs. Directory operations and sender-bound file tokens,
+  Describe, ReadRange, and Close are implemented. VFS reuses one reply
+  endpoint and a bounded cache of driver handles because a range can require
+  hundreds of v1 reads. Keep operation codecs and storage interfaces separate
+  as the remaining payloads are added. Every driver reply must also match the
+  trusted owner captured when VFS opens the send handle.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,
@@ -229,3 +230,7 @@ This file tracks concrete readability and maintenance work. It complements
   arrays with allocator-owned encoded buffers and decoded documents. Host
   tests cover 256 KiB values, 70 KiB keys, 256-entry lists/maps, allocator
   failure, and ownership after the input buffer is released.
+- 2026-12-26: VFS file tokens are bound to the verified sender and mount
+  incarnation, with Close and private kernel process-exit cleanup. VFS reuses
+  its reply endpoint and at most 16 driver handles, avoiding per-range-call
+  endpoint growth on large compatibility reads.

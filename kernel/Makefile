@@ -57,6 +57,7 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/module/include/ooos/boot_image_protocol.h \
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
 	$(ROOT)/kernel/include/ooos/module_memory_target.h \
+	$(ROOT)/module/include/ooos/process_event_protocol.h \
 	$(ROOT)/kernel/include/ooos/virtio_queue.h \
 	$(ROOT)/core/include/ooos/wire.h \
 	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/core/include/ooos/erofs.h \

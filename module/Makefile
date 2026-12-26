@@ -79,6 +79,7 @@ $(BUILD)/vfs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/vfs.cpp \
 	$(ROOT)/module/include/ooos/vfs_object_operations.h \
 	$(ROOT)/module/include/ooos/vfs_object_protocol.h \
 	$(ROOT)/module/include/ooos/vfs_object_dispatcher.h \
+	$(ROOT)/module/include/ooos/process_event_protocol.h \
 	$(ROOT)/kernel/include/ooos/folder_protocol.h \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $(ROOT)/module/services/vfs.cpp -o $@

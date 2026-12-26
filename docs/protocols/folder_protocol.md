@@ -125,8 +125,8 @@ registry. If the mounted service is not registered, the reply is
   rule. `.` and `..` are path syntax, not folder names.
 - Folder service errors are limited to `ServiceStatus`.
 - The prototype folder table holds at most 16 folders and 8 children per folder.
-- Folder v3 remains a compatibility protocol. The OOFS proposal adds a
-  separate object protocol v4 to the same VFS listener; its proposed request
-  envelope and operation semantics are documented in `oofs.md`. Native object
-  operations are not routed directly to the endpoint disclosed in a folder
-  reply.
+- Folder v3 remains a compatibility protocol. Object protocol v4 shares the
+  VFS listener and implements directory operations plus sender-bound file
+  Open/Describe/ReadRange/Close. Its envelope and payloads are documented in
+  `oofs.md`. Native object operations are not routed directly to the endpoint
+  disclosed in a folder reply.

@@ -480,3 +480,18 @@ full are still open boundaries.
   fixed nesting limit, which could let hostile input recurse until stack
   exhaustion. Decode and encode now enforce a 128-level hard cap, with a
   lower default of 64. Large byte strings and keys remain allocator-bound.
+
+## VFS file-token and range-read review (2026-12-26)
+
+- Finding 40 (fixed): the filesystem bridge created a fresh service handle and
+  reply endpoint for every call. A v4 range read over filesystem v1 may need
+  hundreds of 45-byte calls, so one client request could exhaust VFS's
+  monotonic handle table and endpoint slots. VFS now reuses one reply endpoint
+  and caches at most one send handle per driver endpoint (16 total). This
+  preserves synchronous request correlation while keeping resource use
+  independent of range length.
+- Finding 41 (fixed): the shared filesystem reply endpoint originally matched
+  only request IDs. Another process that learned the reply endpoint could
+  race a response with a copied request ID. VFS now records the configured
+  endpoint owner and receives the actual sender with each reply before
+  accepting the response.

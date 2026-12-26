@@ -23,6 +23,7 @@
 #include "ooos/pci.h"
 #include "ooos/process.h"
 #include "ooos/process_launch.h"
+#include "ooos/process_event_protocol.h"
 #include "ooos/serialization.h"
 #include "ooos/service.h"
 #include "ooos/service_manager.h"
@@ -50,6 +51,8 @@ ModuleMemoryTarget g_module_memory_target;
 ProcessId g_module_smoke_process = 0;
 ProcessId g_module_echo_client = 0;
 ProcessId g_vfs_process = 0;
+EndpointId g_vfs_lifecycle_endpoint = 0;
+Handle g_vfs_lifecycle_send_handle = kInvalidHandle;
 ProcessId g_erofs_process = 0;
 ProcessId g_ram_block_process = 0;
 ProcessId g_virtio_block_process = 0;
@@ -65,6 +68,35 @@ extern "C" [[noreturn]] void RestoreKernelContext(
     const KernelContext* context);
 extern "C" [[noreturn]] void EnterUserFromKernel(
     const ProcessInfo::UserContext* context, uint64_t address_space_root);
+
+void NotifyVfsProcessExit(ProcessId process) {
+  if (process == 0 || process == g_vfs_process ||
+      g_vfs_lifecycle_endpoint == 0) {
+    return;
+  }
+  uint8_t event[ooos::module::kProcessExitEventBytes]{};
+  if (!ooos::module::EncodeProcessExitEvent(process, event, sizeof(event))) {
+    WriteSerialLine("OOOS: VFS process-exit event encoding failed");
+    return;
+  }
+  if (g_vfs_lifecycle_send_handle == kInvalidHandle &&
+      g_messages.OpenSendHandle(g_processes.RootProcess(), Privilege::kKernel,
+                                g_vfs_lifecycle_endpoint,
+                                &g_vfs_lifecycle_send_handle) !=
+          MessageStatus::kOk) {
+    WriteSerialLine("OOOS: VFS process-exit notification unavailable");
+    return;
+  }
+  WakeList wakes;
+  bool blocked = false;
+  const MessageStatus status = g_messages.Send(
+      g_processes.RootProcess(), g_vfs_lifecycle_send_handle, event,
+      sizeof(event), &wakes,
+      &blocked);
+  ApplyMessageWakes(wakes);
+  if (status != MessageStatus::kOk || blocked)
+    WriteSerialLine("OOOS: VFS process-exit notification failed");
+}
 
 namespace {
 
@@ -2422,6 +2454,7 @@ void QueueKernelStackFree(uint64_t stack_physical) {
       !g_processes.GetKernelContext(current, &context)) {
     Panic("kernel service exit missing process");
   }
+  NotifyVfsProcessExit(current);
   (void)g_boot_services.ProcessExited(current);
   __asm__ volatile("cli");
   const uint64_t stack_physical =
@@ -2529,7 +2562,8 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
                              ProcessId* out_process,
                              ProcessId existing_process = 0,
                              EndpointId boot_image_endpoint = 0,
-                             uint32_t device_capability_id = 0) {
+                             uint32_t device_capability_id = 0,
+                             EndpointId* out_lifecycle_endpoint = nullptr) {
   if (image == nullptr || image_size == 0 || out_process == nullptr)
     return false;
   ProcessId process = existing_process;
@@ -2629,6 +2663,19 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
       return false;
     }
   }
+  EndpointId lifecycle_endpoint = 0;
+  if (out_lifecycle_endpoint != nullptr) {
+    Handle receive_handle = kInvalidHandle;
+    if (g_messages.CreateEndpoint(process, false, &receive_handle,
+                                  &lifecycle_endpoint) != MessageStatus::kOk) {
+      WakeList wakes;
+      g_messages.DestroyProcess(process, &wakes);
+      ApplyMessageWakes(wakes);
+      (void)g_scheduler.Exit(process);
+      (void)g_processes.Destroy(process);
+      return false;
+    }
+  }
   if (g_launcher.Launch(process, loaded.entry_point, stack_top - 8,
                         kModuleStartupAddress, KernelProcessMemoryWriter(),
                         discovery_endpoint) != ProcessStatus::kOk) {
@@ -2640,6 +2687,8 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
     return false;
   }
   *out_process = process;
+  if (out_lifecycle_endpoint != nullptr)
+    *out_lifecycle_endpoint = lifecycle_endpoint;
   return true;
 }
 
@@ -2934,7 +2983,8 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   WriteSerialLine("OOOS: ring-3 discovery received boot registrations");
   if (g_vfs_module_image_size == 0 ||
       !LaunchErofsImageProcess(g_vfs_module_image, g_vfs_module_image_size,
-                               discovery_endpoint, &g_vfs_process)) {
+                               discovery_endpoint, &g_vfs_process, 0, 0, 0,
+                               &g_vfs_lifecycle_endpoint)) {
     Panic("unable to launch ring-3 VFS service");
   }
   WriteSerialLine("OOOS: ring-3 VFS service launched");
@@ -3821,6 +3871,7 @@ void BlockAndSwitchUserProcess(uint64_t* registers, uint64_t* frame,
 void ExitUserProcess(uint64_t* registers, uint64_t* frame,
                      ProcessId process_id) {
   WakeList wakes;
+  NotifyVfsProcessExit(process_id);
   const uint32_t service_count = g_boot_services.ProcessExited(process_id);
   const bool dma_cleanup_safe = ReleaseProcessDmaPages(process_id);
   g_messages.DestroyProcess(process_id, &wakes);

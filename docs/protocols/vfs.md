@@ -10,10 +10,13 @@ OOFS target: all application filesystem requests use the same VFS process and
 one public request endpoint. Folder and file records are passive data, never
 one process or endpoint per record. The v4 envelope codec and dispatcher share
 the VFS listener with the existing folder v3 and file v1 codecs; those wire
-contracts remain unchanged. V4 Lookup for cached directories, paged List, and
-CreateDirectory are implemented. File lookup still returns `kUnsupported`
-until open tokens exist; other v4 operations, filesystem v2, storage, and lazy
-native namespace remain unimplemented. See `oofs.md` for details.
+contracts remain unchanged. V4 implements directory Lookup, paged List,
+CreateDirectory, file Open, Describe, bounded ReadRange, and Close. Open tokens
+are sender-bound and mount-instance-bound. The kernel provides a private
+process-exit endpoint so VFS can reclaim tokens and listing cursors. File
+Lookup still returns `kUnsupported` because filesystem v1 does not return an
+entry kind. Typed Get, filesystem v2, native storage, and lazy native namespace
+remain unimplemented. See `oofs.md` for details.
 
 ## Architecture
 
@@ -129,6 +132,7 @@ for durable reads and writes.
 - The host-only dictionary filesystem is a unit-test fixture. The durable
   native filesystem is the proposed OOFS service, not that fixture.
 
-Requester permissions, open-file handles, file create/write through VFS,
-unmount, lazy directory enumeration, concurrency, and persistent OOFS storage
-remain future work.
+Requester permissions, file create/write through VFS, unmount, lazy directory
+enumeration, concurrency, and persistent OOFS storage remain future work. V4
+open tokens currently provide the compatibility read lifetime only and do not
+yet expose mutable or typed fields.

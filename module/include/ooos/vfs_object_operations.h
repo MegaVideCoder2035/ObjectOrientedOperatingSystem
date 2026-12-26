@@ -13,6 +13,20 @@ constexpr uint32_t kVfsObjectListRequestBytes = 14;
 constexpr uint32_t kVfsObjectLookupResultBytes = 17;
 constexpr uint32_t kVfsObjectListResultHeaderBytes = 10;
 constexpr uint32_t kVfsObjectListEntryHeaderBytes = 18;
+constexpr uint32_t kVfsObjectTokenBytes = 8;
+constexpr uint32_t kVfsObjectOpenResultBytes = 16;
+constexpr uint32_t kVfsObjectDescribeResultBytes = 8;
+constexpr uint32_t kVfsObjectReadRangeRequestBytes = 20;
+
+struct VfsObjectTokenRequest {
+  uint64_t token;
+};
+
+struct VfsObjectReadRangeRequest {
+  uint64_t token;
+  uint64_t offset;
+  uint32_t length;
+};
 
 enum class VfsObjectTargetKind : uint8_t { kDirectory = 1, kFile = 2 };
 
@@ -43,6 +57,16 @@ VfsObjectStatus EncodeVfsObjectFolderResult(uint32_t folder_id,
                                             uint8_t* output,
                                             uint32_t capacity,
                                             uint32_t* length);
+VfsObjectStatus DecodeVfsObjectTokenRequest(const uint8_t* payload,
+                                            uint32_t length,
+                                            VfsObjectTokenRequest* request);
+VfsObjectStatus DecodeVfsObjectReadRangeRequest(
+    const uint8_t* payload, uint32_t length,
+    VfsObjectReadRangeRequest* request);
+VfsObjectStatus EncodeVfsObjectOpenResult(uint64_t token, uint64_t size,
+                                          uint8_t* output,
+                                          uint32_t capacity,
+                                          uint32_t* length);
 
 }  // namespace ooos::module
 

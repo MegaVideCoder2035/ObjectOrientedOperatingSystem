@@ -113,15 +113,15 @@ u8, reply endpoint ID u32, payload length u16, then bounded payload. Replies
 are version u8, request ID u32, status u8, payload length u16, then payload.
 All integers are little-endian. Reject mismatched lengths, unknown operations,
 and invalid field combinations. Existing codecs retain their current limits.
-The envelope operation tags and common status values are specified below;
-operation payload layouts and operation-specific field rules are not yet wire
-ABI.
+The envelope operation tags and common status values are specified below.
+Payloads implemented by the prototype are specified in the next section;
+remaining operation payloads are not yet wire ABI.
 
 The envelope codec assigns operation byte values in the order shown below.
-Operation-specific payloads are implemented for Lookup, List, and
-CreateDirectory. The directory operations work with the current fixed-size VFS
-namespace and filesystem v1; native OOFS storage remains unimplemented. Other
-tags remain recognized but return `kUnsupported`.
+Operation-specific payloads are implemented for Lookup, List,
+CreateDirectory, Open, Describe, ReadRange, and Close. These file operations
+use the current filesystem v1 compatibility path; native OOFS storage remains
+unimplemented. Other tags remain recognized but return `kUnsupported`.
 
 | Value | Operation |
 |---:|---|
@@ -129,6 +129,7 @@ tags remain recognized but return `kUnsupported`.
 | 9–14 | Set, Patch, WriteRange, Resize, Move, Remove |
 | 15–19 | Begin, Commit, Abort, QuerySave, Sync |
 | 20–21 | Mount, Unmount |
+| 22 | Close |
 
 The initial envelope status byte assignments are: 0 `kOk`, 1
 `kInvalidRequest`, 2 `kNotFound`, 3 `kAlreadyExists`, 4 `kPermissionDenied`,
@@ -143,17 +144,37 @@ Lookup and CreateDirectory share a component payload: parent global folder ID
 u32, component length u8, and one component of 1–31 bytes. Names reject slash,
 backslash, control bytes, `.` and `..`. Lookup replies with kind u8, identity
 u64, and size u64. Directory identity is the global folder ID and size is
-zero. File identity is reserved for a VFS-owned open token; file lookup still
-returns `kUnsupported` after confirming a filesystem v1 file because open
-token lifecycle and range operations are not implemented. CreateDirectory
-replies with the new global folder ID u32.
+zero. File lookup remains `kUnsupported` because filesystem v1 lookup does
+not return an entry kind. Open uses the same component payload and replies
+with an open token u64 and file size u64. Only regular files resolvable by the
+filesystem v1 lookup path can be opened. CreateDirectory replies with the new
+global folder ID u32.
+
+Describe and Close use an open-token payload containing token u64. Describe
+replies with size u64. ReadRange uses token u64, offset u64, and requested
+length u32. Requested length is 1–12 KiB. The reply contains bytes only and
+may be shorter at end of file. The v1 adapter reads in chunks of at most 45
+bytes and rejects offsets that cannot be represented by v1. Close returns an
+empty success reply and invalidates the token. Tokens are bound to the
+verified sender process and current mount folder, service, and instance. A
+different sender or an unknown token returns `kStaleToken`; an unmounted or
+replaced route returns `kInvalidMount`. The VFS holds 32 tokens and returns
+`kTableFull` when all slots are occupied. `Get` remains unsupported until the
+filesystem driver exposes typed field reads.
+
+VFS receives a private lifecycle endpoint handle at launch. The kernel sends
+the standard eight-byte process-exit event from its root process to this
+endpoint. VFS clears all open tokens and list cursors owned by the exited
+process. If the exited process owns a cached filesystem endpoint, VFS marks
+its mounts unavailable. Clients can explicitly release tokens with Close;
+process exit and VFS restart also release them.
 
 List request payload is folder ID u32, opaque cursor token u64, and maximum
 entry count u16 (1–128). Cursor zero starts a listing. Reply payload is entry
 count u16, next cursor token u64 (zero means complete), then entries. Each
 entry contains kind u8, name length u8, identity u64, size u64, and name bytes.
-Directory identities are global folder IDs; file identities are zero until
-open-token support is available. A continuation token is bound to the trusted
+Directory identities are global folder IDs; file identities are zero because
+List does not open files. A continuation token is bound to the trusted
 sender, folder, and mount service/instance. Tokens from another sender, an
 unknown slot, or a changed mount return `kStaleToken`. The prototype holds 16
 active listing cursors and reports `kTableFull` when exhausted.
@@ -169,10 +190,12 @@ VFS uses `ReceiveWithSender` and `OpenSendHandleWithOwner`, binds sessions and
 staged work to verified sender identity, and never trusts a payload PID. It
 assigns a fresh downstream request ID and records client, original request ID,
 reply handle, expected driver, mount incarnation, and operation. Two clients
-may reuse the same client request ID. The proposed design uses one
-VFS-owned reply endpoint for driver responses; drivers verify VFS ownership,
-and VFS matches actual sender, downstream ID, and live route. Stale replies
-are rejected and idle handles closed.
+may reuse the same client request ID. The v4 design uses one
+VFS-owned reply endpoint for driver responses; the prototype reuses one reply
+endpoint and caches up to 16 driver send handles to avoid consuming a new
+process handle per filesystem operation. Drivers verify VFS ownership, and
+VFS captures each driver endpoint owner and matches the actual sender,
+downstream ID, and live route. Stale or wrong-sender replies are rejected.
 
 Process bounded work in round-robin order and park pending I/O in a bounded
 table. A full client channel can still block synchronous Send; a pending table
