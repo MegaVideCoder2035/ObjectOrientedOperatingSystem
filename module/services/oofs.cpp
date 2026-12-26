@@ -1,5 +1,8 @@
 #include <stdint.h>
 
+void* operator new(__SIZE_TYPE__, void* address) noexcept { return address; }
+void operator delete(void*, void*) noexcept {}
+
 #include "ooos/block_protocol.h"
 #include "ooos/discovery_protocol.h"
 #include "ooos/filesystem_v2_protocol.h"
@@ -24,6 +27,8 @@ constexpr uint64_t kOpenSendHandle =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kOpenSendHandle);
 constexpr uint64_t kOpenSendHandleWithOwner =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kOpenSendHandleWithOwner);
+constexpr uint64_t kHeapExpand =
+    static_cast<uint64_t>(ooos::module::NativeSyscall::kHeapExpand);
 constexpr uint64_t kRegisterFilesystemService = 19;
 
 constexpr uint32_t kStartupInfoVersion = 3;
@@ -89,6 +94,7 @@ uint32_t g_service_endpoint = 0;
 uint32_t g_block_reply_receive_handle = kInvalidHandle;
 uint32_t g_block_reply_endpoint = 0;
 uint32_t g_next_block_request_id = 1;
+ooos::module::OofsMutationWorkspace* g_mutation_workspace = nullptr;
 
 int FindMount(uint32_t instance) {
   for (uint32_t index = 0; index < kMaximumMounts; ++index) {
@@ -291,6 +297,7 @@ bool MountVolume(const ooos::module::FilesystemV2Request& request,
   mount.block_send_handle = block_send_handle;
   mount.block_owner = block_owner;
   mount.occupied = true;
+  mount.volume.SetMutationWorkspace(g_mutation_workspace);
   const ooos::module::OofsVolumeStatus mounted = mount.volume.Mount(
       ReadDeviceBlocks, WriteDeviceBlocks, FlushDevice, &mount, 0,
       g_block_reply.total_blocks,
@@ -594,7 +601,11 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   }
   const uint32_t discovery_endpoint = Read32(startup_info + 8);
   g_trusted_vfs_process = Read64(startup_info + 12);
+  uint64_t workspace_address = 0;
   if (g_trusted_vfs_process == 0 ||
+      Call(kHeapExpand, sizeof(ooos::module::OofsMutationWorkspace),
+           reinterpret_cast<uint64_t>(&workspace_address)) != 0 ||
+      workspace_address == 0 ||
       Call(kCreateEndpoint, 1,
            reinterpret_cast<uint64_t>(&g_block_reply_receive_handle),
            reinterpret_cast<uint64_t>(&g_block_reply_endpoint)) != 0 ||
@@ -605,6 +616,9 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       !RegisterWithDiscovery(discovery_endpoint, g_service_endpoint)) {
     Fail();
   }
+  g_mutation_workspace =
+      new (reinterpret_cast<void*>(workspace_address))
+          ooos::module::OofsMutationWorkspace;
 
   for (;;) {
     uint32_t request_length = 0;

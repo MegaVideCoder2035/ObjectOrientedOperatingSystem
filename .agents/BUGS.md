@@ -662,6 +662,10 @@ full are still open boundaries.
   size to methods compiled with the new layout. Added the header dependency;
   the service object is rebuilt when the volume layout changes. The full host
   test suite and `make check` pass.
+- Workspace review: mutation scratch is now caller supplied instead of static
+  BSS storage. The service obtains it from its process heap at startup; host
+  coverage verifies a volume without a workspace refuses mutation before
+  touching the image. No additional correctness finding was identified.
 - Journal-boundary review: injected a flush failure after journal images but
   before the marker, then after writing the commit marker. Remount preserved
   the old file in the first case and replayed the new file in the second. This

@@ -13,6 +13,19 @@ constexpr uint64_t kOofsV1MaximumMutableFileBytes =
     static_cast<uint64_t>(kOofsV1MaximumMutableFileBlocks) *
     kOofsV1FilesystemBlockBytes;
 
+struct OofsMutationWorkspace {
+  struct BitmapState {
+    bool occupied;
+    bool dirty;
+    uint64_t group;
+    uint64_t block;
+    uint8_t image[kOofsV1FilesystemBlockBytes];
+  };
+
+  uint8_t data[kOofsV1MaximumMutableFileBytes];
+  BitmapState bitmap_states[kOofsV1MaximumMutableFileBlocks + 4];
+};
+
 using OofsWriteDeviceBlocks = bool (*)(void* context, uint64_t first_block,
                                       uint32_t block_count,
                                       const uint8_t* input,
@@ -75,18 +88,13 @@ class OofsVolume {
                           uint64_t expected_revision,
                           uint64_t* new_revision,
                           uint64_t* committed_size);
+  void SetMutationWorkspace(OofsMutationWorkspace* workspace) {
+    workspace_ = workspace;
+  }
 
   bool mounted() const { return reader_.mounted(); }
 
  private:
-  struct BitmapMutationState {
-    bool occupied = false;
-    bool dirty = false;
-    uint64_t group = 0;
-    uint64_t block = 0;
-    uint8_t image[kOofsV1FilesystemBlockBytes]{};
-  };
-
   static bool JournalReadBlock(void* context, uint64_t block,
                                uint8_t* output);
   static bool JournalWriteBlock(void* context, uint64_t block,
@@ -121,11 +129,9 @@ class OofsVolume {
   OofsReadOnlyVolume reader_;
   OofsJournalStore journal_;
   uint8_t scratch_[kOofsV1FilesystemBlockBytes]{};
-  // The OOFS service serializes requests, so mutation scratch is shared among
-  // mounted volumes instead of reserving it in every mount record.
-  static uint8_t mutation_data_[kOofsV1MaximumMutableFileBytes];
-  static BitmapMutationState
-      bitmap_states_[kOofsV1MaximumMutableFileBlocks + 4];
+  // The serialized service supplies one heap-backed workspace shared by its
+  // mounted volumes. It remains valid until the service exits.
+  OofsMutationWorkspace* workspace_ = nullptr;
 };
 
 }  // namespace ooos::module

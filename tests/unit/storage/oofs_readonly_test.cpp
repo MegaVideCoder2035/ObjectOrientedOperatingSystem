@@ -14,6 +14,7 @@ using namespace ooos::module;
 constexpr uint32_t kBlockBytes = kOofsV1FilesystemBlockBytes;
 constexpr uint64_t kBlockCount = 32;
 uint8_t g_image[kBlockCount][kBlockBytes]{};
+OofsMutationWorkspace g_mutation_workspace{};
 uint64_t g_active_block_count = kBlockCount;
 std::map<uint64_t, std::array<uint8_t, kBlockBytes>> g_extra_blocks;
 uint32_t g_flush_count = 0;
@@ -220,6 +221,7 @@ int ReadFileFromFormattedImage() {
 int CreateDirectoryAndFileSurviveRemount() {
   BuildImage();
   OofsVolume volume;
+  volume.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                           kBlockCount, kBlockBytes, 0, kBlockCount) ==
              OofsVolumeStatus::kOk);
@@ -231,6 +233,7 @@ int CreateDirectoryAndFileSurviveRemount() {
              OofsVolumeStatus::kOk);
   OOOS_CHECK(directory_id == 3 && directory_revision == 1);
   OofsVolume restarted;
+  restarted.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(restarted.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                              kBlockCount, kBlockBytes, 0, kBlockCount) ==
              OofsVolumeStatus::kOk);
@@ -245,6 +248,7 @@ int CreateDirectoryAndFileSurviveRemount() {
                                   &file_id, &file_revision) ==
              OofsVolumeStatus::kOk);
   OofsVolume second_restart;
+  second_restart.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(second_restart.Mount(ReadImage, WriteImage, FlushImage, nullptr,
                                   0, kBlockCount, kBlockBytes, 0,
                                   kBlockCount) == OofsVolumeStatus::kOk);
@@ -257,6 +261,7 @@ int CreateDirectoryAndFileSurviveRemount() {
 int WriteResizeAndReopenFile() {
   BuildImage();
   OofsVolume volume;
+  volume.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                           kBlockCount, kBlockBytes, 0, kBlockCount) ==
              OofsVolumeStatus::kOk);
@@ -268,6 +273,7 @@ int WriteResizeAndReopenFile() {
              OofsVolumeStatus::kOk);
   OOOS_CHECK(revision == 2);
   OofsVolume reopened;
+  reopened.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(reopened.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                             kBlockCount, kBlockBytes, 0, kBlockCount) ==
              OofsVolumeStatus::kOk);
@@ -283,6 +289,7 @@ int WriteResizeAndReopenFile() {
   OOOS_CHECK(reopened.Resize(2, 3, revision, &revision, &logical_size) ==
              OofsVolumeStatus::kOk);
   OofsVolume resized;
+  resized.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(resized.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                            kBlockCount, kBlockBytes, 0, kBlockCount) ==
              OofsVolumeStatus::kOk);
@@ -293,6 +300,7 @@ int WriteResizeAndReopenFile() {
   OOOS_CHECK(resized.Resize(2, 0, revision, &revision, &logical_size) ==
              OofsVolumeStatus::kOk);
   OofsVolume empty;
+  empty.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(empty.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                          kBlockCount, kBlockBytes, 0, kBlockCount) ==
              OofsVolumeStatus::kOk);
@@ -302,9 +310,27 @@ int WriteResizeAndReopenFile() {
   return 0;
 }
 
+int MutationRequiresCallerWorkspace() {
+  BuildImage();
+  OofsVolume volume;
+  OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                          kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  const uint8_t replacement[] = {'X'};
+  uint64_t revision = 0;
+  uint64_t logical_size = 0;
+  OOOS_CHECK(volume.WriteRange(2, 0, replacement, sizeof(replacement), 1,
+                               &revision, &logical_size) ==
+             OofsVolumeStatus::kUnsupported);
+  OOOS_CHECK(volume.Resize(2, 0, 1, &revision, &logical_size) ==
+             OofsVolumeStatus::kUnsupported);
+  return 0;
+}
+
 int WriteAcrossBlocksAndResize() {
   BuildImage();
   OofsVolume volume;
+  volume.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                           kBlockCount, kBlockBytes, 0, kBlockCount) ==
              OofsVolumeStatus::kOk);
@@ -317,6 +343,7 @@ int WriteAcrossBlocksAndResize() {
   OOOS_CHECK(revision == 2 && logical_size == kBlockBytes + 1);
 
   OofsVolume reopened;
+  reopened.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(reopened.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                             kBlockCount, kBlockBytes, 0, kBlockCount) ==
              OofsVolumeStatus::kOk);
@@ -366,6 +393,7 @@ int AllocatorUsesJournaledBitmapGroups() {
   const uint64_t block_count = kOofsV1BitmapGroupBlocks + 10;
   BuildImage(block_count);
   OofsVolume volume;
+  volume.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                           block_count, kBlockBytes, 0, block_count) ==
              OofsVolumeStatus::kOk);
@@ -389,6 +417,7 @@ int AllocatorUsesJournaledBitmapGroups() {
               static_cast<uint8_t>(1u << (25 % 8))) == 0);
 
   OofsVolume reopened;
+  reopened.SetMutationWorkspace(&g_mutation_workspace);
   OOOS_CHECK(reopened.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                             block_count, kBlockBytes, 0, block_count) ==
              OofsVolumeStatus::kOk);
@@ -404,6 +433,7 @@ int JournalRecoveryAtCommitFlushBoundaries() {
   for (uint32_t failed_flush = 3; failed_flush <= 4; ++failed_flush) {
     BuildImage();
     OofsVolume volume;
+    volume.SetMutationWorkspace(&g_mutation_workspace);
     OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                             kBlockCount, kBlockBytes, 0, kBlockCount) ==
                OofsVolumeStatus::kOk);
@@ -421,6 +451,7 @@ int JournalRecoveryAtCommitFlushBoundaries() {
     g_fail_flush_at = 0;
     g_flush_count = 0;
     OofsVolume recovered;
+    recovered.SetMutationWorkspace(&g_mutation_workspace);
     OOOS_CHECK(recovered.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
                                kBlockCount, kBlockBytes, 0, kBlockCount) ==
                OofsVolumeStatus::kOk);
@@ -442,6 +473,8 @@ int main() {
       {"oofs.create_records_survive_remount",
        CreateDirectoryAndFileSurviveRemount},
       {"oofs.write_resize_and_reopen_file", WriteResizeAndReopenFile},
+      {"oofs.mutation_requires_caller_workspace",
+       MutationRequiresCallerWorkspace},
       {"oofs.write_across_blocks_and_resize", WriteAcrossBlocksAndResize},
       {"oofs.journaled_bitmap_groups", AllocatorUsesJournaledBitmapGroups},
       {"oofs.journal_recovery_flush_boundaries",

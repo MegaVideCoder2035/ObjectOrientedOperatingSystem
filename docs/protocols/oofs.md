@@ -9,7 +9,9 @@ extent. The formatter initializes one indexed bitmap block per allocation
 group, and allocation can cross groups;
 every modified bitmap page is journaled with object and extent metadata. The
 bitmap index currently fits in one leaf and groups are established at format
-time. Host fault injection covers a failed flush before the commit marker and a
+time. The ring-3 service allocates one heap-backed mutation workspace at
+startup and shares it among mounted volumes while its request loop is
+serialized. Host fault injection covers a failed flush before the commit marker and a
 failed marker flush followed by recovery on remount. These tests exercise the
 journal contract on a block callback; they do not replace a restart test on a
 persistent QEMU disk. VFS v4 routes

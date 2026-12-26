@@ -37,10 +37,11 @@ This file tracks concrete readability and maintenance work. It complements
   every modified bitmap page to the same journal plan. The formatter currently
   builds a single-leaf bitmap index, and mutable files fit four contiguous
   blocks in one extent; keep both bounds explicit until tree splits and general
-  extents land. The OOFS service serializes volume requests and shares one
-  bounded mutation workspace across mounts; preserve that serialization or add
-  per-request workspaces before introducing concurrent dispatch. Do not
-  duplicate disk parsing or allocation policy in the IPC service adapter.
+  extents land. The OOFS service allocates one heap-backed mutation workspace
+  at startup and shares it across mounts. A volume without a supplied workspace
+  rejects mutations. Preserve request serialization or add per-request
+  workspaces before introducing concurrent dispatch. Do not duplicate disk
+  parsing or allocation policy in the IPC service adapter.
 - `ValidateFilesystemV2Request` rejects opcode/header/payload mismatches before
   dispatch. Preserve the nonzero expected-revision requirement on mutations
   and the distinction between object expectations and absent-name expectations.
@@ -100,6 +101,12 @@ This file tracks concrete readability and maintenance work. It complements
   split into a module and a small kernel capability adapter.
 
 ## Completed quality increments
+
+- 2026-12-27: moved OOFS mutation scratch out of static storage and out of each
+  volume object. The service now obtains one process-heap extent at startup and
+  passes that shared workspace to mounted volumes; host tests cover supplied
+  and missing workspace behavior. It remains live for the service lifetime
+  because heap contraction is not available.
 
 - 2026-12-24: clarified ELF segment validation and error statuses; rejected
   zero alignment, which the documented module ABI does not permit.
