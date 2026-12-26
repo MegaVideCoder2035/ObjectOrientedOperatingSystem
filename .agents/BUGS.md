@@ -532,8 +532,7 @@ full are still open boundaries.
 
 - Reviewed operation/header combinations, expected-revision enforcement,
   transaction IDs, component constraints, and range payload limits.
-- Finding 45: ReadRange and WriteRange check requested byte counts but do not
-  reject `offset + length` overflow. A driver that computes the end before
-  comparing against logical size could wrap the range. Validate the addition
-  at the shared protocol boundary. Fix is pending; this review did not run
-  tests.
+- Finding 45 (fixed): ReadRange and WriteRange checked requested byte counts
+  but did not reject `offset + length` overflow. The shared v2 request
+  validator now checks the end offset before dispatch. The module build passed;
+  no tests were run.

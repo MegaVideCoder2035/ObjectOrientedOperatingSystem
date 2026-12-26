@@ -233,8 +233,14 @@ FilesystemV2CodecStatus ValidateFilesystemV2Request(
           request.expected_revision != 0) {
         return FilesystemV2CodecStatus::kInvalidFrame;
       }
-      return DecodeFilesystemV2ReadRangeLength(
-          request.payload, request.payload_length, &requested_length);
+      if (DecodeFilesystemV2ReadRangeLength(
+              request.payload, request.payload_length, &requested_length) !=
+          FilesystemV2CodecStatus::kOk) {
+        return FilesystemV2CodecStatus::kMalformed;
+      }
+      return request.offset <= UINT64_MAX - requested_length
+                 ? FilesystemV2CodecStatus::kOk
+                 : FilesystemV2CodecStatus::kInvalidFrame;
     }
     case FilesystemV2Operation::kGet: {
       FilesystemV2FieldRequest field{};
@@ -262,11 +268,13 @@ FilesystemV2CodecStatus ValidateFilesystemV2Request(
       return ValidateFilesystemV2PatchPayload(request.payload,
                                               request.payload_length);
     case FilesystemV2Operation::kWriteRange:
-      return request.object_id != 0 && request.parent_id == 0 &&
-                     request.expected_revision != 0
-                 ? ValidateFilesystemV2WriteRangePayload(
-                       request.payload, request.payload_length)
-                 : FilesystemV2CodecStatus::kInvalidFrame;
+      if (request.object_id == 0 || request.parent_id != 0 ||
+          request.expected_revision == 0 ||
+          request.offset > UINT64_MAX - request.payload_length) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      return ValidateFilesystemV2WriteRangePayload(
+          request.payload, request.payload_length);
     case FilesystemV2Operation::kResize: {
       uint64_t requested_size = 0;
       if (request.object_id == 0 || request.parent_id != 0 ||
