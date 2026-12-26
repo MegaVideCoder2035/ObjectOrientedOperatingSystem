@@ -23,7 +23,7 @@
 #include "ooos/pci.h"
 #include "ooos/process.h"
 #include "ooos/process_launch.h"
-#include "ooos/process_event_protocol.h"
+#include "ooos/kernel_event_dispatcher.h"
 #include "ooos/serialization.h"
 #include "ooos/service.h"
 #include "ooos/service_manager.h"
@@ -47,12 +47,12 @@ SyscallHandler g_syscalls;
 ProcessId g_current_process = 0;
 ServiceProcessManager g_boot_lifecycle;
 BootServiceManager g_boot_services;
+KernelEventDispatcher g_kernel_events;
 ModuleMemoryTarget g_module_memory_target;
 ProcessId g_module_smoke_process = 0;
 ProcessId g_module_echo_client = 0;
 ProcessId g_vfs_process = 0;
 EndpointId g_vfs_lifecycle_endpoint = 0;
-Handle g_vfs_lifecycle_send_handle = kInvalidHandle;
 ProcessId g_erofs_process = 0;
 ProcessId g_ram_block_process = 0;
 ProcessId g_virtio_block_process = 0;
@@ -71,33 +71,28 @@ extern "C" [[noreturn]] void RestoreKernelContext(
 extern "C" [[noreturn]] void EnterUserFromKernel(
     const ProcessInfo::UserContext* context, uint64_t address_space_root);
 
-void NotifyVfsProcessExit(ProcessId process) {
-  if (process == 0 || process == g_vfs_process ||
-      g_vfs_lifecycle_endpoint == 0) {
-    return;
-  }
-  uint8_t event[ooos::module::kProcessExitEventBytes]{};
-  if (!ooos::module::EncodeProcessExitEvent(process, event, sizeof(event))) {
-    WriteSerialLine("OOOS: VFS process-exit event encoding failed");
-    return;
-  }
-  if (g_vfs_lifecycle_send_handle == kInvalidHandle &&
-      g_messages.OpenSendHandle(g_processes.RootProcess(), Privilege::kKernel,
-                                g_vfs_lifecycle_endpoint,
-                                &g_vfs_lifecycle_send_handle) !=
-          MessageStatus::kOk) {
-    WriteSerialLine("OOOS: VFS process-exit notification unavailable");
+void PublishProcessExitEvent(ProcessId process) {
+  if (process == 0) return;
+  g_kernel_events.UnsubscribeOwner(process);
+  uint8_t payload[4]{};
+  if (!ooos::core::EncodeProcessExitedPayload(process, payload,
+                                               sizeof(payload)) ||
+      !g_kernel_events.Publish(ooos::core::KernelEventKind::kProcessExited,
+                               payload, sizeof(payload))) {
+    WriteSerialLine("OOOS: kernel event queue full or invalid");
     return;
   }
   WakeList wakes;
-  bool blocked = false;
-  const MessageStatus status = g_messages.Send(
-      g_processes.RootProcess(), g_vfs_lifecycle_send_handle, event,
-      sizeof(event), &wakes,
-      &blocked);
+  (void)g_kernel_events.Pump(&g_messages.Endpoints(),
+                             g_processes.RootProcess(), &wakes);
   ApplyMessageWakes(wakes);
-  if (status != MessageStatus::kOk || blocked)
-    WriteSerialLine("OOOS: VFS process-exit notification failed");
+}
+
+void PumpKernelEvents() {
+  WakeList wakes;
+  (void)g_kernel_events.Pump(&g_messages.Endpoints(),
+                             g_processes.RootProcess(), &wakes);
+  ApplyMessageWakes(wakes);
 }
 
 namespace {
@@ -2456,7 +2451,7 @@ void QueueKernelStackFree(uint64_t stack_physical) {
       !g_processes.GetKernelContext(current, &context)) {
     Panic("kernel service exit missing process");
   }
-  NotifyVfsProcessExit(current);
+  PublishProcessExitEvent(current);
   (void)g_boot_services.ProcessExited(current);
   __asm__ volatile("cli");
   const uint64_t stack_physical =
@@ -3001,6 +2996,14 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
                                discovery_endpoint, &g_vfs_process, 0, 0, 0,
                                &g_vfs_lifecycle_endpoint)) {
     Panic("unable to launch ring-3 VFS service");
+  }
+  if (!g_kernel_events.Subscribe(
+          &g_messages.Endpoints(), g_vfs_process, g_vfs_lifecycle_endpoint,
+          ooos::core::KernelEventMask(
+              ooos::core::KernelEventKind::kProcessExited) |
+              ooos::core::KernelEventMask(
+                  ooos::core::KernelEventKind::kFilesystemBindingAvailable))) {
+    Panic("unable to subscribe VFS to kernel events");
   }
   WriteSerialLine("OOOS: ring-3 VFS service launched");
   if (g_erofs_module_image_size == 0 ||
@@ -3945,7 +3948,7 @@ void BlockAndSwitchUserProcess(uint64_t* registers, uint64_t* frame,
 void ExitUserProcess(uint64_t* registers, uint64_t* frame,
                      ProcessId process_id) {
   WakeList wakes;
-  NotifyVfsProcessExit(process_id);
+  PublishProcessExitEvent(process_id);
   const uint32_t service_count = g_boot_services.ProcessExited(process_id);
   const bool dma_cleanup_safe = ReleaseProcessDmaPages(process_id);
   g_messages.DestroyProcess(process_id, &wakes);
@@ -4037,6 +4040,7 @@ extern "C" void SyscallDispatch(uint64_t* registers, uint64_t* frame) {
     Panic("invalid user syscall frame");
   }
   FreePendingKernelStacks();
+  PumpKernelEvents();
   WriteSerialLine("OOOS: user syscall dispatched");
   // Push order in user_syscall_stub makes rax registers[14], rdi [8],
   // rsi [9], rdx [12], r10 [5], r8 [7], and r9 [6].

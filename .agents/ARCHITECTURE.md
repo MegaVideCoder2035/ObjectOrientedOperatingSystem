@@ -508,3 +508,13 @@ is decided in `docs/protocols/erofs.md`: a custom minimal OOOS read-only format,
 not Linux EROFS. Loaded modules use message syscalls to call kernel services;
 service registration and unregistration use discovery messages. Record later
 choices in protocol documentation and cover them with tests.
+
+### Kernel event delivery
+
+Kernel-originated service notifications use a shared typed event envelope and
+a kernel-owned subscription dispatcher. Subscriptions bind an event mask to a
+verified service endpoint owner. Delivery is deferred and nonblocking so a
+slow service cannot stall process exit or another subscriber. Process exit is
+the first event kind; trusted filesystem binding availability is defined for
+the next integration. Ordinary processes cannot subscribe themselves to
+private kernel events.

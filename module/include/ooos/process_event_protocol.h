@@ -3,6 +3,9 @@
 
 #include <stdint.h>
 
+// Compatibility wire format. New kernel-originated events use the shared
+// core KernelEvent envelope; these helpers remain for bootstrap consumers
+// until they are migrated.
 namespace ooos::module {
 
 constexpr uint32_t kProcessExitEventBytes = 8;
@@ -16,9 +19,7 @@ struct ProcessExitEvent {
 inline bool EncodeProcessExitEvent(uint32_t process_id, uint8_t* output,
                                    uint32_t capacity) {
   if (process_id == 0 || output == nullptr ||
-      capacity < kProcessExitEventBytes) {
-    return false;
-  }
+      capacity < kProcessExitEventBytes) return false;
   output[0] = kProcessEventVersion;
   output[1] = kProcessExited;
   output[2] = 0;

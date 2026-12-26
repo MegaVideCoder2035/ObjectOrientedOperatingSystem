@@ -58,6 +58,8 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
 	$(ROOT)/kernel/include/ooos/module_memory_target.h \
 	$(ROOT)/module/include/ooos/process_event_protocol.h \
+	$(ROOT)/kernel/include/ooos/kernel_event_dispatcher.h \
+	$(ROOT)/core/include/ooos/kernel_event_protocol.h \
 	$(ROOT)/kernel/include/ooos/virtio_queue.h \
 	$(ROOT)/core/include/ooos/wire.h \
 	$(ROOT)/kernel/include/ooos/cpu.h $(ROOT)/core/include/ooos/erofs.h \
@@ -258,6 +260,12 @@ $(BUILD)/service_process.o: $(ROOT)/kernel/service_process.cpp \
 	$(ROOT)/kernel/include/ooos/service_process.h $(ROOT)/kernel/include/ooos/service.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/kernel_event_dispatcher.o: $(ROOT)/kernel/kernel_event_dispatcher.cpp \
+	$(ROOT)/kernel/include/ooos/kernel_event_dispatcher.h \
+	$(ROOT)/core/include/ooos/kernel_event_protocol.h \
+	$(ROOT)/kernel/include/ooos/message.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/discovery_protocol.o: $(ROOT)/kernel/discovery_protocol.cpp \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h $(ROOT)/kernel/include/ooos/service.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -295,7 +303,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 	$(BUILD)/module_memory_target.o \
 	$(BUILD)/boot_erofs_image.o $(BUILD)/compat_fs.o \
 	$(BUILD)/folder_protocol.o $(BUILD)/vfs_namespace.o $(BUILD)/mount_table.o \
-	$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/folder_service.o \
+	$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/kernel_event_dispatcher.o $(BUILD)/folder_service.o \
 	$(BUILD)/file_protocol.o $(BUILD)/file_service.o $(BUILD)/runtime.o \
 	$(BUILD)/allocator.o $(BUILD)/kernel_allocator.o \
 	$(BUILD)/mkerois $(BUILD)/boot.erofs $(ROOT)/kernel/linker.ld
@@ -313,7 +321,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 		$(BUILD)/boot_erofs_image.o $(BUILD)/compat_fs.o \
 		$(BUILD)/folder_protocol.o $(BUILD)/vfs_namespace.o \
 		$(BUILD)/mount_table.o \
-		$(BUILD)/vfs.o $(BUILD)/service_manager.o \
+		$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/kernel_event_dispatcher.o \
 		$(BUILD)/folder_service.o $(BUILD)/file_protocol.o \
 		$(BUILD)/file_service.o $(BUILD)/runtime.o $(BUILD)/allocator.o \
 		$(BUILD)/kernel_allocator.o -o $@

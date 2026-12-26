@@ -177,4 +177,10 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     and numeric endpoint IDs alone do not grant mount authority or establish
     which wire protocol a driver implements.
 
+33. Kernel-originated notifications use one typed event framework with
+    explicit kernel-controlled subscriptions. An event subscription binds to
+    a verified service endpoint owner; process exit and trusted filesystem
+    binding availability share the envelope. Delivery is nonblocking and
+    bounded, and services must be able to reconcile state after a missed event.
+
 

@@ -4,7 +4,7 @@
 #include "ooos/filesystem_protocol.h"
 #include "ooos/folder_protocol.h"
 #include "ooos/mount_table.h"
-#include "ooos/process_event_protocol.h"
+#include "ooos/kernel_event_protocol.h"
 #include "ooos/vfs_file_protocol.h"
 #include "ooos/vfs_object_dispatcher.h"
 #include "ooos/vfs_object_operations.h"
@@ -1071,9 +1071,14 @@ ooos::module::VfsObjectStatus HandleObjectOperation(
 
 void HandleProcessExitNotification(const uint8_t* bytes, uint32_t length,
                                    uint64_t sender) {
-  ooos::module::ProcessExitEvent event{};
-  if (sender != 1 ||
-      !ooos::module::DecodeProcessExitEvent(bytes, length, &event)) {
+  ooos::core::KernelEventView wire_event{};
+  ooos::core::ProcessExitedEvent event{};
+  if (sender != 1 || !ooos::core::DecodeKernelEvent(bytes, length,
+                                                    &wire_event) ||
+      wire_event.kind != ooos::core::KernelEventKind::kProcessExited ||
+      !ooos::core::DecodeProcessExitedPayload(wire_event.payload,
+                                               wire_event.payload_bytes,
+                                               &event)) {
     return;
   }
   for (uint32_t index = 0; index < kMaximumOpenTokens; ++index) {

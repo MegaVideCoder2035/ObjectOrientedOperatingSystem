@@ -1,30 +1,63 @@
-# Process lifecycle events
+# Kernel event framework
 
-Version 1 defines the kernel-to-service notification used when a process exits.
-The kernel sends the event to each live bootstrap service endpoint. Events use
-the normal message queue, and the kernel process is the sender.
+The kernel emits typed events to services that the kernel has explicitly
+subscribed. A subscription is bound to an endpoint and its verified owner; it
+is not a public broadcast and cannot be created by an ordinary process. The
+kernel event dispatcher uses normal message queues and does not block a
+publisher when a recipient is slow.
 
-The eight-byte little-endian message is:
+## Wire envelope
 
-| Offset | Size | Field | Value |
-|---|---:|---|---|
-| 0 | 1 | version | `1` |
-| 1 | 1 | event kind | `1` (`process exited`) |
-| 2 | 2 | reserved | `0` |
-| 4 | 4 | process ID | Exited process, nonzero |
+All fields are little-endian. The fixed 12-byte header is followed by the
+declared payload:
 
-The event is a system message, not a discovery registration request. A service
-can identify it by the exact size, version, kind, and reserved bytes. The
-process ID is kernel metadata encoded as a u32. The shared codec is
-`module/include/ooos/process_event_protocol.h`.
+| Offset | Size | Field |
+|---|---:|---|
+| 0 | 1 | Version, currently `1` |
+| 1 | 1 | Event kind |
+| 2 | 2 | Payload length |
+| 4 | 8 | Nonzero sequence number |
+| 12 | variable | Event payload, at most 32 bytes |
 
-The boot manager sends events to the folder, file, and ring-3 discovery
-endpoints when a user process exits. The kernel also sends the event to the
-ring-3 VFS through a private endpoint capability installed at VFS launch. VFS
-uses it to release sender-owned open tokens and listing cursors. The private
-endpoint is not published through discovery. VFS also marks mounts unavailable
-when an event identifies the owner of a cached filesystem endpoint. Endpoint
-queue limits apply; the current process table and event rate keep these
-messages within the bounded queues. Future process creation by userspace will
-need backpressure or an acknowledged event queue if service delivery can lag
-indefinitely.
+Unknown versions, kinds, lengths, or zero sequence numbers are invalid. The
+shared codec is `core/include/ooos/kernel_event_protocol.h`.
+
+## Event kinds
+
+| Kind | Payload |
+|---|---|
+| `1` ProcessExited | Exited process ID, u32 and nonzero |
+| `2` FilesystemBindingAvailable | Endpoint ID u32, owner process ID u32, filesystem protocol version u16, reserved u16 zero, binding ID u64 and nonzero |
+
+Process-exit notifications let subscribed services release state owned by an
+exited client. The filesystem-binding event carries kernel-verified routing
+metadata; it does not make the endpoint directly callable by applications.
+VFS still validates that an incoming binding event is from the kernel sender.
+
+## Delivery and backpressure
+
+Subscriptions and pending deliveries have fixed kernel bounds. Publishing
+copies each matching event into a bounded deferred-delivery queue. The kernel
+pumps nonblocking delivery before processing user syscalls. A full recipient
+queue leaves that delivery pending, so other subscribers can continue. Closed
+endpoints remove their subscription and pending deliveries.
+If the kernel pending queue is full, publish fails and the kernel reports the
+condition; publishers must not wait while holding process-exit or device
+configuration state. A later protocol revision should add an explicit
+resynchronization mechanism before service subscriptions can be managed by
+untrusted userspace.
+
+Sequences identify the order emitted by the kernel. They are global, so a
+subscriber must not interpret gaps as lost events: other event kinds or
+subscribers may account for intervening sequence numbers. The current
+bootstrap uses stable subscriptions, so restart reconciliation remains the
+service manager's responsibility.
+
+## Current integration
+
+The general envelope and kernel dispatcher are implemented. VFS receives
+process-exit events through its private subscribed endpoint. Discovery and the
+legacy bootstrap services still use the compatibility process-exit message.
+Filesystem binding events are defined but not yet emitted by the mount-binding
+path. The next integration step is to migrate discovery and bootstrap services
+and publish trusted bindings from the kernel.
