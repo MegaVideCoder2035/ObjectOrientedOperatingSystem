@@ -1,7 +1,8 @@
 # OOFS: Object Oriented File System (v1 design proposal)
 
 **Status:** v1 format specified; a host tool formats and checks only an empty
-root volume. No ring-3 OOFS driver or transaction implementation exists. The
+root volume. A bounded read-only volume reader exists as a module library, but
+no ring-3 OOFS service or transaction implementation exists. The
 filesystem v2 common envelope and initial field, namespace, and range payload
 codecs are implemented alongside the v4 VFS envelope and dispatcher. VFS
 supports directory lookup, paged listing, and create-directory requests for
@@ -376,7 +377,18 @@ object, directory, and extent B+ tree graphs, checks leaf links and separators,
 validates namespace parentage and extent coverage/non-overlap, and reads a
 structurally valid committed journal through a read-only metadata overlay. The
 tool does not format user files or replay a journal. The ring-3 module still
-has no block reader and does not mutate media.
+does not yet expose the reader through a service endpoint or mutate media.
+
+`module/oofs_readonly.cpp` implements a fixed-memory, callback-backed reader.
+The caller supplies block geometry, a partition range, and a synchronous
+device-block read callback. Mount checks the superblock pair, journal marker,
+root catalog, and root object. Metadata reads apply a structurally validated
+committed journal overlay without writing to the device. The reader then
+supports object lookup, paged directory enumeration, and bounded file range
+reads through the extent tree. It rejects unsupported allocation-bitmap
+features and malformed records encountered along a requested path. The
+callback boundary leaves endpoint ownership and VFS caller authorization to
+the future ring-3 service adapter.
 
 ### B+ tree pages and keys
 

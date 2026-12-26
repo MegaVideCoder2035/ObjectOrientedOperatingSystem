@@ -322,3 +322,9 @@ separator ranges, sibling-chain order, namespace reachability, extent coverage,
 and physical overlap. Keep that state out of the page codec. Journal reads use
 a bounded overlay lookup so a committed metadata image is inspected without
 changing the input image.
+
+`OofsReadOnlyVolume` uses one owned 4 KiB scratch page and never retains views
+into a block callback's output after the next read. Copy directory keys before
+loading their object records, since both trees reuse the scratch page. Keep
+device-range arithmetic checked before calling the block adapter, and keep
+read-only metadata overlay separate from file extent data reads.

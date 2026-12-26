@@ -1,0 +1,95 @@
+#ifndef OOOS_MODULE_OOFS_READONLY_H_
+#define OOOS_MODULE_OOFS_READONLY_H_
+
+#include <stdint.h>
+
+#include "ooos/oofs_disk_format.h"
+
+namespace ooos::module {
+
+using OofsReadDeviceBlocks = bool (*)(void* context, uint64_t first_block,
+                                     uint32_t block_count, uint8_t* output,
+                                     uint32_t output_capacity);
+
+enum class OofsReadOnlyStatus {
+  kOk,
+  kEnd,
+  kInvalidArgument,
+  kMalformed,
+  kUnsupported,
+  kOutOfRange,
+  kNotFound,
+  kIoError,
+  kBufferTooSmall,
+};
+
+struct OofsReadOnlyEntry {
+  uint8_t kind;
+  uint64_t object_id;
+  uint64_t revision;
+  uint64_t logical_size;
+  uint8_t name_length;
+  uint8_t name[kOofsV1DirectoryKeyBytes - 9];
+};
+
+// Bounded, read-only OOFS access over a synchronous block reader. The caller
+// owns the block service connection and supplies one device-block read at a
+// time. A volume object stores no pointers into caller buffers.
+class OofsReadOnlyVolume {
+ public:
+  OofsReadOnlyVolume() = default;
+
+  OofsReadOnlyStatus Mount(OofsReadDeviceBlocks read_blocks, void* context,
+                           uint64_t device_first_block,
+                           uint64_t device_block_count,
+                           uint32_t device_block_size,
+                           uint64_t partition_first_block,
+                           uint64_t partition_block_count);
+  OofsReadOnlyStatus Lookup(uint64_t parent_id, const uint8_t* name,
+                            uint8_t name_length, OofsReadOnlyEntry* entry);
+  OofsReadOnlyStatus Enumerate(uint64_t parent_id, uint64_t cursor,
+                               uint16_t maximum_entries,
+                               OofsReadOnlyEntry* entries,
+                               uint16_t entry_capacity,
+                               uint16_t* entry_count,
+                               uint64_t* next_cursor);
+  OofsReadOnlyStatus ReadRange(uint64_t object_id, uint64_t offset,
+                               uint8_t* output, uint32_t capacity,
+                               uint32_t* bytes_read);
+
+  bool mounted() const { return mounted_; }
+  uint64_t volume_block_count() const { return volume_block_count_; }
+
+ private:
+  OofsReadOnlyStatus ReadDeviceBlock(uint64_t volume_block,
+                                     bool apply_journal, uint8_t* output);
+  OofsReadOnlyStatus ReadPage(uint64_t page_block, OofsV1TreeKind kind,
+                              OofsV1BtreePageView* page);
+  OofsReadOnlyStatus FindLeaf(uint64_t root, OofsV1TreeKind kind,
+                              const uint8_t* key, uint16_t key_bytes,
+                              uint64_t* leaf_block,
+                              OofsV1BtreePageView* page);
+  OofsReadOnlyStatus ReadObject(uint64_t object_id,
+                                OofsV1ObjectView* object);
+  int CompareKey(OofsV1TreeKind kind, const uint8_t* left,
+                 const uint8_t* right) const;
+
+  OofsReadDeviceBlocks read_blocks_ = nullptr;
+  void* context_ = nullptr;
+  uint64_t device_first_block_ = 0;
+  uint64_t device_block_count_ = 0;
+  uint64_t partition_first_block_ = 0;
+  uint64_t partition_block_count_ = 0;
+  uint32_t device_block_size_ = 0;
+  uint32_t device_blocks_per_oofs_block_ = 0;
+  uint64_t volume_block_count_ = 0;
+  uint64_t catalog_generation_ = 0;
+  OofsV1RootCatalogView catalog_{};
+  OofsV1JournalView journal_{};
+  bool mounted_ = false;
+  uint8_t scratch_[kOofsV1FilesystemBlockBytes]{};
+};
+
+}  // namespace ooos::module
+
+#endif  // OOOS_MODULE_OOFS_READONLY_H_
