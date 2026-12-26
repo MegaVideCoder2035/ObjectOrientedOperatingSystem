@@ -228,13 +228,6 @@ void WriteSerialHex(uint64_t value);
 constexpr uint32_t kVgaWidth = 80;
 constexpr uint32_t kVgaHeight = 25;
 constexpr uintptr_t kVgaMemory = 0xB8000;
-constexpr uint32_t kModuleSmokeImageCapacity = 128U * 1024U;
-constexpr uint32_t kDiscoveryModuleImageCapacity = 64U * 1024U;
-constexpr uint32_t kVfsModuleImageCapacity = 256U * 1024U;
-constexpr uint32_t kErofsModuleImageCapacity = 128U * 1024U;
-constexpr uint32_t kRamBlockModuleImageCapacity = 128U * 1024U;
-constexpr uint32_t kVirtioBlockModuleImageCapacity = 128U * 1024U;
-constexpr uint32_t kOofsModuleImageCapacity = 512U * 1024U;
 constexpr uint64_t kPhysicalReadLimit = 1ULL << 30;
 constexpr uint32_t kDmarScratchBytes = 64U * 1024U;
 constexpr uint32_t kVtdCommandWaitSpins = 1000000;
@@ -282,21 +275,6 @@ struct DeviceDmaPage {
   bool invalidation_pending;
 };
 DeviceDmaPage g_device_dma_pages[kMaximumDeviceDmaPages]{};
-
-uint8_t g_module_smoke_image[kModuleSmokeImageCapacity]{};
-uint32_t g_module_smoke_image_size = 0;
-uint8_t g_discovery_module_image[kDiscoveryModuleImageCapacity]{};
-uint32_t g_discovery_module_image_size = 0;
-uint8_t g_vfs_module_image[kVfsModuleImageCapacity]{};
-uint32_t g_vfs_module_image_size = 0;
-uint8_t g_erofs_module_image[kErofsModuleImageCapacity]{};
-uint32_t g_erofs_module_image_size = 0;
-uint8_t g_ram_block_module_image[kRamBlockModuleImageCapacity]{};
-uint32_t g_ram_block_module_image_size = 0;
-uint8_t g_virtio_block_module_image[kVirtioBlockModuleImageCapacity]{};
-uint32_t g_virtio_block_module_image_size = 0;
-uint8_t g_oofs_module_image[kOofsModuleImageCapacity]{};
-uint32_t g_oofs_module_image_size = 0;
 
 volatile uint16_t* const kVga =
     reinterpret_cast<volatile uint16_t*>(kVgaMemory);
@@ -2056,6 +2034,41 @@ bool RunVfsSmokeTest() {
              FileStatus::kNotFound;
 }
 
+bool LoadBootErofsFile(const char* path, uint8_t** bytes,
+                       uint32_t* byte_count) {
+  if (path == nullptr || bytes == nullptr || byte_count == nullptr)
+    return false;
+  *bytes = nullptr;
+  *byte_count = 0;
+  ErofsImage image;
+  if (image.Initialize(BootErofsImageData(), BootErofsImageSize()) !=
+      ErofsStatus::kOk) {
+    return false;
+  }
+  ErofsFile file{};
+  if (image.Lookup(path, &file) != ErofsStatus::kOk || file.size == 0 ||
+      file.size > UINT32_MAX) {
+    return false;
+  }
+  auto* allocation = static_cast<uint8_t*>(KernelAllocate(file.size));
+  if (allocation == nullptr) return false;
+  uint32_t read_bytes = 0;
+  if (image.Read(file, 0, allocation, static_cast<uint32_t>(file.size),
+                 &read_bytes) != ErofsStatus::kOk ||
+      read_bytes != file.size) {
+    (void)KernelFree(allocation, file.size);
+    return false;
+  }
+  *bytes = allocation;
+  *byte_count = read_bytes;
+  return true;
+}
+
+void FreeBootErofsFile(uint8_t* bytes, uint32_t byte_count) {
+  if (bytes != nullptr && byte_count != 0)
+    (void)KernelFree(bytes, byte_count);
+}
+
 bool RunErofsBootImageSmokeTest() {
   ErofsImage image;
   if (image.Initialize(BootErofsImageData(), BootErofsImageSize()) !=
@@ -2083,82 +2096,18 @@ bool RunErofsBootImageSmokeTest() {
   if (image.Lookup("missing", &missing) != ErofsStatus::kNotFound)
     return false;
 
-  ErofsFile module_file{};
-  if (image.Lookup("boot/abi_smoke.elf", &module_file) != ErofsStatus::kOk ||
-      module_file.size > sizeof(g_module_smoke_image) ||
-      image.Read(module_file, 0, g_module_smoke_image,
-                 sizeof(g_module_smoke_image), &length) != ErofsStatus::kOk ||
-      length != module_file.size) {
+  uint8_t* module_image = nullptr;
+  uint32_t module_image_size = 0;
+  if (!LoadBootErofsFile("boot/abi_smoke.elf", &module_image,
+                         &module_image_size)) {
     return false;
   }
-  g_module_smoke_image_size = length;
-
-  ErofsFile discovery_file{};
-  if (image.Lookup("boot/discovery.elf", &discovery_file) != ErofsStatus::kOk ||
-      discovery_file.size > sizeof(g_discovery_module_image) ||
-      image.Read(discovery_file, 0, g_discovery_module_image,
-                 sizeof(g_discovery_module_image), &length) !=
-          ErofsStatus::kOk ||
-      length != discovery_file.size) {
-    return false;
-  }
-  g_discovery_module_image_size = length;
-
-  ErofsFile vfs_file{};
-  if (image.Lookup("boot/vfs.elf", &vfs_file) != ErofsStatus::kOk ||
-      vfs_file.size > sizeof(g_vfs_module_image) ||
-      image.Read(vfs_file, 0, g_vfs_module_image, sizeof(g_vfs_module_image),
-                 &length) != ErofsStatus::kOk ||
-      length != vfs_file.size) {
-    return false;
-  }
-  g_vfs_module_image_size = length;
-
-  ErofsFile erofs_file{};
-  if (image.Lookup("boot/erofs.elf", &erofs_file) != ErofsStatus::kOk ||
-      erofs_file.size > sizeof(g_erofs_module_image) ||
-      image.Read(erofs_file, 0, g_erofs_module_image,
-                 sizeof(g_erofs_module_image), &length) != ErofsStatus::kOk ||
-      length != erofs_file.size) {
-    return false;
-  }
-  g_erofs_module_image_size = length;
-
-  ErofsFile ram_block_file{};
-  if (image.Lookup("boot/ram_block.elf", &ram_block_file) != ErofsStatus::kOk ||
-      ram_block_file.size > sizeof(g_ram_block_module_image) ||
-      image.Read(ram_block_file, 0, g_ram_block_module_image,
-                 sizeof(g_ram_block_module_image), &length) !=
-          ErofsStatus::kOk ||
-      length != ram_block_file.size) {
-    return false;
-  }
-  g_ram_block_module_image_size = length;
-
-  ErofsFile virtio_block_file{};
-  if (image.Lookup("boot/virtio_blk.elf", &virtio_block_file) !=
-          ErofsStatus::kOk ||
-      virtio_block_file.size > sizeof(g_virtio_block_module_image) ||
-      image.Read(virtio_block_file, 0, g_virtio_block_module_image,
-                 sizeof(g_virtio_block_module_image), &length) !=
-          ErofsStatus::kOk ||
-      length != virtio_block_file.size) {
-    return false;
-  }
-  g_virtio_block_module_image_size = length;
-
-  ErofsFile oofs_file{};
-  if (image.Lookup("boot/oofs.elf", &oofs_file) != ErofsStatus::kOk ||
-      oofs_file.size > sizeof(g_oofs_module_image) ||
-      image.Read(oofs_file, 0, g_oofs_module_image,
-                 sizeof(g_oofs_module_image), &length) != ErofsStatus::kOk ||
-      length != oofs_file.size) {
-    return false;
-  }
-  g_oofs_module_image_size = length;
 
   const uint64_t address_space = AllocateAddressSpace();
-  if (address_space == 0) return false;
+  if (address_space == 0) {
+    FreeBootErofsFile(module_image, module_image_size);
+    return false;
+  }
   g_module_memory_target.Initialize(
       address_space,
       ModuleMemoryOperations{
@@ -2182,8 +2131,9 @@ bool RunErofsBootImageSmokeTest() {
           }});
   LoadedElf loaded{};
   const ElfLoadStatus load_status = LoadElf64Module(
-      g_module_smoke_image, g_module_smoke_image_size,
+      module_image, module_image_size,
       g_module_memory_target.Target(), &loaded);
+  FreeBootErofsFile(module_image, module_image_size);
   uint64_t physical_address = 0;
   uint64_t page_flags = 0;
   const bool mapped =
@@ -2197,8 +2147,18 @@ bool RunErofsBootImageSmokeTest() {
     WriteSerialLine("OOOS: EROFS module ELF load smoke test passed");
   if (!destroyed || !mapped) return false;
 
+  uint8_t* discovery_image = nullptr;
+  uint32_t discovery_image_size = 0;
+  if (!LoadBootErofsFile("boot/discovery.elf", &discovery_image,
+                         &discovery_image_size)) {
+    return false;
+  }
+
   const uint64_t discovery_address_space = AllocateAddressSpace();
-  if (discovery_address_space == 0) return false;
+  if (discovery_address_space == 0) {
+    FreeBootErofsFile(discovery_image, discovery_image_size);
+    return false;
+  }
   g_module_memory_target.Initialize(
       discovery_address_space,
       ModuleMemoryOperations{
@@ -2222,8 +2182,9 @@ bool RunErofsBootImageSmokeTest() {
           }});
   LoadedElf discovery_loaded{};
   const ElfLoadStatus discovery_status = LoadElf64Module(
-      g_discovery_module_image, g_discovery_module_image_size,
+      discovery_image, discovery_image_size,
       g_module_memory_target.Target(), &discovery_loaded);
+  FreeBootErofsFile(discovery_image, discovery_image_size);
   uint64_t code_physical = 0;
   uint64_t code_flags = 0;
   uint64_t data_physical = 0;
@@ -2879,6 +2840,25 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
   return true;
 }
 
+bool LaunchBootErofsProcess(const char* path, uint32_t discovery_endpoint,
+                            ProcessId* out_process,
+                            ProcessId existing_process = 0,
+                            EndpointId boot_image_endpoint = 0,
+                            uint32_t device_capability_id = 0,
+                            EndpointId* out_lifecycle_endpoint = nullptr,
+                            uint16_t trusted_filesystem_protocol = 0,
+                            ProcessId trusted_peer_process = 0) {
+  uint8_t* image = nullptr;
+  uint32_t image_size = 0;
+  if (!LoadBootErofsFile(path, &image, &image_size)) return false;
+  const bool launched = LaunchErofsImageProcess(
+      image, image_size, discovery_endpoint, out_process, existing_process,
+      boot_image_endpoint, device_capability_id, out_lifecycle_endpoint,
+      trusted_filesystem_protocol, trusted_peer_process);
+  FreeBootErofsFile(image, image_size);
+  return launched;
+}
+
 bool SendBootServiceRegistration(EndpointId discovery_endpoint,
                                  EndpointId service_endpoint,
                                  const char* name, uint32_t name_length,
@@ -3164,11 +3144,9 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   }
   g_boot_services.SetDiscoveryEndpoint(discovery_endpoint);
   ProcessId launched_discovery_process = 0;
-  if (g_discovery_module_image_size == 0 ||
-      !LaunchErofsImageProcess(g_discovery_module_image,
-                               g_discovery_module_image_size, 0,
-                               &launched_discovery_process,
-                               discovery_process)) {
+  if (!LaunchBootErofsProcess("boot/discovery.elf", 0,
+                              &launched_discovery_process,
+                              discovery_process)) {
     Panic("unable to launch ring-3 discovery service");
   }
   if (!g_kernel_events.Subscribe(&g_messages.Endpoints(),
@@ -3185,10 +3163,9 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
     Panic("unable to register boot services with discovery");
   }
   WriteSerialLine("OOOS: ring-3 discovery received boot registrations");
-  if (g_vfs_module_image_size == 0 ||
-      !LaunchErofsImageProcess(g_vfs_module_image, g_vfs_module_image_size,
-                               discovery_endpoint, &g_vfs_process, 0, 0, 0,
-                               &g_vfs_lifecycle_endpoint)) {
+  if (!LaunchBootErofsProcess("boot/vfs.elf", discovery_endpoint,
+                              &g_vfs_process, 0, 0, 0,
+                              &g_vfs_lifecycle_endpoint)) {
     Panic("unable to launch ring-3 VFS service");
   }
   if (!g_kernel_events.Subscribe(
@@ -3202,39 +3179,33 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
     Panic("unable to subscribe VFS to kernel events");
   }
   WriteSerialLine("OOOS: ring-3 VFS service launched");
-  if (g_oofs_module_image_size == 0 ||
-      !LaunchErofsImageProcess(
-          g_oofs_module_image, g_oofs_module_image_size, discovery_endpoint,
-          &g_oofs_process, 0, 0, 0, nullptr, 2, g_vfs_process)) {
+  if (!LaunchBootErofsProcess("boot/oofs.elf", discovery_endpoint,
+                              &g_oofs_process, 0, 0, 0, nullptr, 2,
+                              g_vfs_process)) {
     Panic("unable to launch ring-3 OOFS service");
   }
   WriteSerialLine("OOOS: ring-3 OOFS service launched");
-  if (g_erofs_module_image_size == 0 ||
-      !LaunchErofsImageProcess(g_erofs_module_image, g_erofs_module_image_size,
-                               discovery_endpoint, &g_erofs_process, 0,
-                               g_boot_image_endpoint, 0, nullptr, 1)) {
+  if (!LaunchBootErofsProcess("boot/erofs.elf", discovery_endpoint,
+                              &g_erofs_process, 0, g_boot_image_endpoint, 0,
+                              nullptr, 1)) {
     Panic("unable to launch ring-3 EROFS service");
   }
   WriteSerialLine("OOOS: ring-3 EROFS service launched");
-  if (g_ram_block_module_image_size == 0 ||
-      !LaunchErofsImageProcess(g_ram_block_module_image,
-                               g_ram_block_module_image_size,
-                               discovery_endpoint, &g_ram_block_process)) {
+  if (!LaunchBootErofsProcess("boot/ram_block.elf", discovery_endpoint,
+                              &g_ram_block_process)) {
     Panic("unable to launch ring-3 RAM block service");
   }
   WriteSerialLine("OOOS: ring-3 RAM block service launched");
-  if (g_virtio_block_module_image_size == 0 || !g_virtio_device_ready ||
-      !LaunchErofsImageProcess(g_virtio_block_module_image,
-                               g_virtio_block_module_image_size,
-                               discovery_endpoint, &g_virtio_block_process, 0,
-                               0, kVirtioDeviceCapabilityId)) {
+  if (!g_virtio_device_ready ||
+      !LaunchBootErofsProcess("boot/virtio_blk.elf", discovery_endpoint,
+                              &g_virtio_block_process, 0, 0,
+                              kVirtioDeviceCapabilityId)) {
     Panic("unable to launch ring-3 virtio-blk service");
   }
   WriteSerialLine("OOOS: ring-3 virtio-blk service launched");
-  if (!LaunchErofsImageProcess(g_module_smoke_image,
-                               g_module_smoke_image_size,
-                               discovery_endpoint, &g_module_smoke_process, 0,
-                               g_boot_image_endpoint)) {
+  if (!LaunchBootErofsProcess("boot/abi_smoke.elf", discovery_endpoint,
+                              &g_module_smoke_process, 0,
+                              g_boot_image_endpoint)) {
     Panic("unable to launch EROFS module smoke process");
   }
 

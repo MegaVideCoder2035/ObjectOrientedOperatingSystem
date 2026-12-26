@@ -307,6 +307,13 @@ unmapped guard before the fixed device-DMA window. Heap growth stops before
 both regions; device DMA virtual addresses must stay within their reserved
 window and out of the stack.
 
+Boot module staging uses the kernel allocator at the exact validated EROFS
+file size. `LaunchErofsImageProcess` copies the image into owned address-space
+pages before returning, so the temporary staging allocation is freed on both
+success and launch failure. Avoid persistent per-module scratch arrays and
+arbitrary image-size ceilings; retain the format's u32 read bound and allocator
+failure handling.
+
 Mount records retain the protocol version selected from a trusted binding.
 Reject unsupported versions before installing mount state, so a failed mount
 cannot leave a route that later code might interpret with another codec.

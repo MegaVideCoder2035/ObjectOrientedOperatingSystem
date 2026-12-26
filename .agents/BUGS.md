@@ -621,3 +621,14 @@ full are still open boundaries.
   4 KiB file extent; these are known scope limits, not claims of full OOFS
   completion.
 - `make -C tests test`, `make -C module all`, and `make check` pass.
+
+## Boot module staging review (2026-12-27)
+
+- Finding 57 (fixed): each embedded module had a static maximum-size staging
+  array in kernel BSS. New OOFS growth exceeded its chosen cap and required
+  increasing that arbitrary ceiling. The kernel now allocates the validated
+  EROFS file size, launches from the temporary bytes, and frees the buffer
+  after the ELF loader has copied its segments into the process address space.
+- Reviewed all boot module launch sites for source-buffer lifetime and
+  allocation cleanup on load and address-space allocation failures. `make
+  check` passes; host tests are rerun for this increment.
