@@ -3,8 +3,11 @@
 **Status:** the host tool formats and checks OOFS volumes. The ring-3 OOFS
 service mounts formatted images, reads files, and uses a fixed redo journal for
 metadata commits and replay. Host tests cover create-directory/file and a small
-copy-on-write write/resize across remounts. A single-group allocation bitmap is
-updated in the same journal commit as object and extent metadata. VFS v4 routes
+copy-on-write write/resize across remounts. The formatter initializes one
+indexed bitmap block per allocation group, and allocation can cross groups;
+every modified bitmap page is journaled with object and extent metadata. The
+bitmap index currently fits in one leaf and groups are established at format
+time. VFS v4 routes
 create-file, write-range, and resize through filesystem v2 with sender-bound
 tokens and revision checks. Bitmap group expansion, tree splits, multi-block
 files, remove/move, multi-object transactions, and durable-device fault tests

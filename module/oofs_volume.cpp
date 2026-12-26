@@ -468,67 +468,128 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   if ((object.logical_size == 0) != (old_data_block == 0))
     return OofsVolumeStatus::kMalformed;
 
-  if (catalog.allocation_bitmap_root == 0 ||
-      volume_block_count_ > kOofsV1BitmapGroupBlocks) {
+  if (catalog.allocation_bitmap_root == 0)
     return OofsVolumeStatus::kUnsupported;
-  }
-  uint8_t bitmap_key[kOofsV1BitmapKeyBytes]{};
-  uint64_t bitmap_index_leaf = 0;
-  uint8_t bitmap_index_image[kOofsV1FilesystemBlockBytes]{};
-  if (!FindLeaf(catalog.allocation_bitmap_root, OofsV1TreeKind::kBitmap,
-                bitmap_key, sizeof(bitmap_key), &bitmap_index_leaf,
-                bitmap_index_image)) {
-    return OofsVolumeStatus::kMalformed;
-  }
-  OofsV1BtreePageView bitmap_index_page{};
-  if (DecodeOofsV1BtreePage(bitmap_index_image, bitmap_index_leaf,
-                            volume_block_count_, catalog.generation,
-                            OofsV1TreeKind::kBitmap,
-                            &bitmap_index_page) != OofsDiskStatus::kOk) {
-    return OofsVolumeStatus::kMalformed;
-  }
-  uint64_t bitmap_block = 0;
-  for (uint32_t index = 0; index < bitmap_index_page.entry_count; ++index) {
-    const uint8_t* item =
-        bitmap_index_page.entries + index * bitmap_index_page.entry_stride;
-    if (ooos::wire::Read64(item) == 0) {
-      bitmap_block = ooos::wire::Read64(item + bitmap_index_page.key_bytes);
-      break;
+  struct BitmapState {
+    bool occupied;
+    bool dirty;
+    uint64_t group;
+    uint64_t block;
+    uint8_t image[kOofsV1FilesystemBlockBytes];
+  } bitmap_states[3]{};
+  OofsVolumeStatus bitmap_status = OofsVolumeStatus::kOk;
+  auto load_bitmap = [&](uint64_t group, BitmapState** output) {
+    *output = nullptr;
+    for (BitmapState& state : bitmap_states) {
+      if (state.occupied && state.group == group) {
+        *output = &state;
+        return true;
+      }
     }
-  }
-  if (bitmap_block == 0) return OofsVolumeStatus::kUnsupported;
-  uint8_t bitmap_image[kOofsV1FilesystemBlockBytes]{};
-  if (!ReadVolumeBlock(bitmap_block, bitmap_image))
-    return OofsVolumeStatus::kIoError;
-  OofsV1BitmapView bitmap{};
-  if (DecodeOofsV1BitmapBlock(bitmap_image, 0, &bitmap) !=
-      OofsDiskStatus::kOk) {
-    return OofsVolumeStatus::kMalformed;
-  }
-
-  auto get_bit = [&bitmap_image](uint64_t block) {
-    return (bitmap_image[kOofsV1BitmapHeaderBytes + block / 8] >>
-            (block % 8)) & 1u;
-  };
-  auto set_bit = [&bitmap_image](uint64_t block, bool allocated) {
-    uint8_t& byte = bitmap_image[kOofsV1BitmapHeaderBytes + block / 8];
-    const uint8_t mask = static_cast<uint8_t>(1u << (block % 8));
-    if (allocated) byte |= mask;
-    else byte &= static_cast<uint8_t>(~mask);
-  };
-  uint64_t new_data_block = 0;
-  if (new_size != 0) {
-    for (uint64_t block = kOofsV1FirstTreePageBlock;
-         block < volume_block_count_; ++block) {
-      if (get_bit(block) == 0) {
-        new_data_block = block;
-        set_bit(block, true);
+    uint8_t key[kOofsV1BitmapKeyBytes]{};
+    ooos::wire::Write64(key, group);
+    uint64_t index_leaf = 0;
+    uint8_t index_image[kOofsV1FilesystemBlockBytes]{};
+    if (!FindLeaf(catalog.allocation_bitmap_root, OofsV1TreeKind::kBitmap,
+                  key, sizeof(key), &index_leaf, index_image)) {
+      bitmap_status = OofsVolumeStatus::kMalformed;
+      return false;
+    }
+    OofsV1BtreePageView index_page{};
+    if (DecodeOofsV1BtreePage(index_image, index_leaf, volume_block_count_,
+                              catalog.generation, OofsV1TreeKind::kBitmap,
+                              &index_page) != OofsDiskStatus::kOk) {
+      bitmap_status = OofsVolumeStatus::kMalformed;
+      return false;
+    }
+    uint64_t bitmap_block = 0;
+    for (uint32_t index = 0; index < index_page.entry_count; ++index) {
+      const uint8_t* item =
+          index_page.entries + index * index_page.entry_stride;
+      if (ooos::wire::Read64(item) == group) {
+        bitmap_block = ooos::wire::Read64(item + index_page.key_bytes);
         break;
       }
     }
+    if (bitmap_block == 0) return true;
+    BitmapState* free_state = nullptr;
+    for (BitmapState& state : bitmap_states) {
+      if (!state.occupied) {
+        free_state = &state;
+        break;
+      }
+    }
+    if (free_state == nullptr) {
+      bitmap_status = OofsVolumeStatus::kUnsupported;
+      return false;
+    }
+    if (!ReadVolumeBlock(bitmap_block, free_state->image)) {
+      bitmap_status = OofsVolumeStatus::kIoError;
+      return false;
+    }
+    OofsV1BitmapView bitmap{};
+    if (DecodeOofsV1BitmapBlock(free_state->image, group, &bitmap) !=
+        OofsDiskStatus::kOk) {
+      bitmap_status = OofsVolumeStatus::kMalformed;
+      return false;
+    }
+    free_state->occupied = true;
+    free_state->dirty = false;
+    free_state->group = group;
+    free_state->block = bitmap_block;
+    *output = free_state;
+    return true;
+  };
+  auto set_bit = [&](uint64_t block, bool allocated) {
+    BitmapState* state = nullptr;
+    if (!load_bitmap(block / kOofsV1BitmapGroupBlocks, &state)) return false;
+    if (state == nullptr) {
+      bitmap_status = OofsVolumeStatus::kMalformed;
+      return false;
+    }
+    const uint64_t bit = block % kOofsV1BitmapGroupBlocks;
+    uint8_t& byte = state->image[kOofsV1BitmapHeaderBytes + bit / 8];
+    const uint8_t mask = static_cast<uint8_t>(1u << (bit % 8));
+    if (allocated) byte |= mask;
+    else byte &= static_cast<uint8_t>(~mask);
+    state->dirty = true;
+    return true;
+  };
+  auto allocate_block = [&](uint64_t* allocated_block) {
+    if (allocated_block == nullptr) return false;
+    const uint64_t group_count =
+        1 + (volume_block_count_ - 1) / kOofsV1BitmapGroupBlocks;
+    for (uint64_t group = 0; group < group_count; ++group) {
+      BitmapState* state = nullptr;
+      if (!load_bitmap(group, &state)) return false;
+      if (state == nullptr) continue;
+      const uint64_t group_start = group * kOofsV1BitmapGroupBlocks;
+      const uint64_t first = group_start < kOofsV1FirstTreePageBlock
+                                 ? kOofsV1FirstTreePageBlock
+                                 : group_start;
+      const uint64_t group_end =
+          volume_block_count_ - group_start < kOofsV1BitmapGroupBlocks
+              ? volume_block_count_
+              : group_start + kOofsV1BitmapGroupBlocks;
+      for (uint64_t block = first; block < group_end; ++block) {
+        const uint64_t bit = block - group_start;
+        if (((state->image[kOofsV1BitmapHeaderBytes + bit / 8] >>
+              (bit % 8)) & 1u) == 0) {
+          if (!set_bit(block, true)) return false;
+          *allocated_block = block;
+          return true;
+        }
+      }
+    }
+    return true;
+  };
+  uint64_t new_data_block = 0;
+  if (new_size != 0) {
+    if (!allocate_block(&new_data_block)) return bitmap_status;
     if (new_data_block == 0) return OofsVolumeStatus::kNoSpace;
   }
-  if (old_data_block != 0) set_bit(old_data_block, false);
+  if (old_data_block != 0 && !set_bit(old_data_block, false))
+    return bitmap_status;
 
   if (new_size != 0) {
     if (!WriteVolumeBlock(new_data_block, data) || !flush_(context_))
@@ -539,14 +600,7 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   uint64_t updated_extent_leaf = extent_leaf;
   bool has_extent_update = false;
   if (catalog.extent_root == 0 && new_size != 0) {
-    for (uint64_t block = kOofsV1FirstTreePageBlock;
-         block < volume_block_count_; ++block) {
-      if (get_bit(block) == 0) {
-        updated_extent_leaf = block;
-        set_bit(block, true);
-        break;
-      }
-    }
+    if (!allocate_block(&updated_extent_leaf)) return bitmap_status;
     if (updated_extent_leaf == 0) return OofsVolumeStatus::kNoSpace;
     updated_extent_image[0] = 'O'; updated_extent_image[1] = 'O';
     updated_extent_image[2] = 'B'; updated_extent_image[3] = 'T';
@@ -648,12 +702,17 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
           OofsMetadataPlanStatus::kOk ||
       plan.AddReplacement(object_leaf, object_image) !=
           OofsMetadataPlanStatus::kOk ||
-      plan.AddReplacement(bitmap_block, bitmap_image) !=
-          OofsMetadataPlanStatus::kOk ||
       (has_extent_update &&
        plan.AddReplacement(updated_extent_leaf, updated_extent_image) !=
            OofsMetadataPlanStatus::kOk)) {
     return OofsVolumeStatus::kTransactionTooLarge;
+  }
+  for (const BitmapState& state : bitmap_states) {
+    if (state.occupied && state.dirty &&
+        plan.AddReplacement(state.block, state.image) !=
+            OofsMetadataPlanStatus::kOk) {
+      return OofsVolumeStatus::kTransactionTooLarge;
+    }
   }
   const OofsVolumeStatus commit = MapJournalStatus(journal_.Commit(plan));
   if (commit != OofsVolumeStatus::kOk) return commit;

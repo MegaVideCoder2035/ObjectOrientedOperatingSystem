@@ -1,4 +1,6 @@
+#include <array>
 #include <cstdint>
+#include <map>
 
 #include "ooos/oofs_readonly.h"
 #include "ooos/oofs_volume.h"
@@ -12,17 +14,28 @@ using namespace ooos::module;
 constexpr uint32_t kBlockBytes = kOofsV1FilesystemBlockBytes;
 constexpr uint64_t kBlockCount = 32;
 uint8_t g_image[kBlockCount][kBlockBytes]{};
+uint64_t g_active_block_count = kBlockCount;
+std::map<uint64_t, std::array<uint8_t, kBlockBytes>> g_extra_blocks;
 
 bool ReadImage(void*, uint64_t first_block, uint32_t block_count,
                uint8_t* output, uint32_t capacity) {
-  if (output == nullptr || block_count == 0 || first_block > kBlockCount ||
-      block_count > kBlockCount - first_block ||
+  if (output == nullptr || block_count == 0 ||
+      first_block > g_active_block_count ||
+      block_count > g_active_block_count - first_block ||
       block_count > capacity / kBlockBytes) {
     return false;
   }
   for (uint32_t block = 0; block < block_count; ++block) {
-    for (uint32_t byte = 0; byte < kBlockBytes; ++byte) {
-      output[block * kBlockBytes + byte] = g_image[first_block + block][byte];
+    const uint64_t number = first_block + block;
+    if (number < kBlockCount) {
+      for (uint32_t byte = 0; byte < kBlockBytes; ++byte)
+        output[block * kBlockBytes + byte] = g_image[number][byte];
+    } else {
+      const auto found = g_extra_blocks.find(number);
+      for (uint32_t byte = 0; byte < kBlockBytes; ++byte) {
+        output[block * kBlockBytes + byte] =
+            found == g_extra_blocks.end() ? 0 : (*found).second[byte];
+      }
     }
   }
   return true;
@@ -30,14 +43,21 @@ bool ReadImage(void*, uint64_t first_block, uint32_t block_count,
 
 bool WriteImage(void*, uint64_t first_block, uint32_t block_count,
                 const uint8_t* input, uint32_t input_length) {
-  if (input == nullptr || block_count == 0 || first_block > kBlockCount ||
-      block_count > kBlockCount - first_block ||
+  if (input == nullptr || block_count == 0 ||
+      first_block > g_active_block_count ||
+      block_count > g_active_block_count - first_block ||
       block_count > input_length / kBlockBytes) {
     return false;
   }
   for (uint32_t block = 0; block < block_count; ++block) {
-    for (uint32_t byte = 0; byte < kBlockBytes; ++byte) {
-      g_image[first_block + block][byte] = input[block * kBlockBytes + byte];
+    const uint64_t number = first_block + block;
+    if (number < kBlockCount) {
+      for (uint32_t byte = 0; byte < kBlockBytes; ++byte)
+        g_image[number][byte] = input[block * kBlockBytes + byte];
+    } else {
+      auto& target = g_extra_blocks[number];
+      for (uint32_t byte = 0; byte < kBlockBytes; ++byte)
+        target[byte] = input[block * kBlockBytes + byte];
     }
   }
   return true;
@@ -57,7 +77,9 @@ void BuildPageHeader(uint8_t* block, OofsV1TreeKind kind, uint16_t count,
   ooos::wire::Write64(block + 16, 1);
 }
 
-void BuildImage() {
+void BuildImage(uint64_t block_count = kBlockCount) {
+  g_active_block_count = block_count;
+  g_extra_blocks.clear();
   for (uint64_t block = 0; block < kBlockCount; ++block)
     for (uint32_t byte = 0; byte < kBlockBytes; ++byte)
       g_image[block][byte] = 0;
@@ -66,7 +88,7 @@ void BuildImage() {
   for (uint32_t i = 0; i < sizeof(magic); ++i) superblock[i] = magic[i];
   ooos::wire::Write32(superblock + 8, 1);
   ooos::wire::Write32(superblock + 12, kBlockBytes);
-  ooos::wire::Write64(superblock + 16, kBlockCount);
+  ooos::wire::Write64(superblock + 16, block_count);
   superblock[24] = 0x42;
   ooos::wire::Write64(superblock + 40, 1);
   ooos::wire::Write64(superblock + 56, kOofsV1RootCatalogBlock);
@@ -112,26 +134,49 @@ void BuildImage() {
   uint8_t* extent = extents + kOofsV1BtreePageHeaderBytes;
   ooos::wire::Write64(extent, 2);
   ooos::wire::Write64(extent + 8, 0);
-  ooos::wire::Write64(extent + kOofsV1ExtentKeyBytes, 24);
+  const uint64_t data_block =
+      block_count > kOofsV1BitmapGroupBlocks ? 25 : 24;
+  ooos::wire::Write64(extent + kOofsV1ExtentKeyBytes, data_block);
   ooos::wire::Write32(extent + kOofsV1ExtentKeyBytes + 8, 1);
   ooos::wire::Write32(extent + kOofsV1ExtentKeyBytes + 12, 10);
   const uint8_t contents[] = "hello OOOS";
   for (uint32_t i = 0; i < sizeof(contents) - 1; ++i)
-    g_image[24][i] = contents[i];
+    if (data_block < kBlockCount)
+      g_image[data_block][i] = contents[i];
+    else
+      g_extra_blocks[data_block][i] = contents[i];
 
   uint8_t* bitmap_index = g_image[22];
   BuildPageHeader(bitmap_index, OofsV1TreeKind::kBitmap, 1,
                   kOofsV1BitmapKeyBytes, kOofsV1BitmapValueBytes);
+  const bool multiple_groups = block_count > kOofsV1BitmapGroupBlocks;
+  const uint16_t groups = multiple_groups ? 2 : 1;
+  ooos::wire::Write16(bitmap_index + 8, groups);
   ooos::wire::Write64(bitmap_index + kOofsV1BtreePageHeaderBytes, 0);
   ooos::wire::Write64(bitmap_index + kOofsV1BtreePageHeaderBytes + 8, 23);
+  if (multiple_groups) {
+    ooos::wire::Write64(bitmap_index + kOofsV1BtreePageHeaderBytes + 16, 1);
+    ooos::wire::Write64(bitmap_index + kOofsV1BtreePageHeaderBytes + 24, 24);
+  }
   uint8_t* bitmap = g_image[23];
   bitmap[0] = 'O'; bitmap[1] = 'O'; bitmap[2] = 'B'; bitmap[3] = 'M';
   ooos::wire::Write16(bitmap + 4, 1);
   ooos::wire::Write16(bitmap + 6, kOofsV1BitmapHeaderBytes);
   ooos::wire::Write64(bitmap + 8, 0);
-  for (uint32_t block = 0; block <= 24; ++block)
+  const uint64_t group_zero_end =
+      multiple_groups ? kOofsV1BitmapGroupBlocks : 25;
+  for (uint64_t block = 0; block < group_zero_end; ++block)
     bitmap[kOofsV1BitmapHeaderBytes + block / 8] |=
         static_cast<uint8_t>(1u << (block % 8));
+  if (multiple_groups) {
+    uint8_t* second_bitmap = g_image[24];
+    second_bitmap[0] = 'O'; second_bitmap[1] = 'O';
+    second_bitmap[2] = 'B'; second_bitmap[3] = 'M';
+    ooos::wire::Write16(second_bitmap + 4, 1);
+    ooos::wire::Write16(second_bitmap + 6,
+                        kOofsV1BitmapHeaderBytes);
+    ooos::wire::Write64(second_bitmap + 8, 1);
+  }
 }
 
 int ReadFileFromFormattedImage() {
@@ -250,6 +295,44 @@ int WriteResizeAndReopenFile() {
   return 0;
 }
 
+int AllocatorUsesJournaledBitmapGroups() {
+  const uint64_t block_count = kOofsV1BitmapGroupBlocks + 10;
+  BuildImage(block_count);
+  OofsVolume volume;
+  OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                          block_count, kBlockBytes, 0, block_count) ==
+             OofsVolumeStatus::kOk);
+  uint8_t before[16]{};
+  uint32_t before_length = 0;
+  OOOS_CHECK(volume.ReadRange(2, 0, before, sizeof(before), &before_length) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(before_length == 10 && before[0] == 'h');
+  const uint8_t replacement[] = {'H'};
+  uint64_t revision = 0;
+  uint64_t logical_size = 0;
+  const OofsVolumeStatus write_status = volume.WriteRange(
+      2, 0, replacement, sizeof(replacement), 1, &revision, &logical_size);
+  OOOS_CHECK(write_status == OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 2 && logical_size == 10);
+  const uint64_t allocated_block = kOofsV1BitmapGroupBlocks;
+  const auto data = g_extra_blocks.find(allocated_block);
+  OOOS_CHECK(data != g_extra_blocks.end() && (*data).second[0] == 'H');
+  OOOS_CHECK((g_image[24][kOofsV1BitmapHeaderBytes] & 1u) != 0);
+  OOOS_CHECK((g_image[23][kOofsV1BitmapHeaderBytes + 25 / 8] &
+              static_cast<uint8_t>(1u << (25 % 8))) == 0);
+
+  OofsVolume reopened;
+  OOOS_CHECK(reopened.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                            block_count, kBlockBytes, 0, block_count) ==
+             OofsVolumeStatus::kOk);
+  uint8_t contents[16]{};
+  uint32_t bytes_read = 0;
+  OOOS_CHECK(reopened.ReadRange(2, 0, contents, sizeof(contents), &bytes_read) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(bytes_read == 10 && contents[0] == 'H');
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -258,6 +341,7 @@ int main() {
       {"oofs.create_records_survive_remount",
        CreateDirectoryAndFileSurviveRemount},
       {"oofs.write_resize_and_reopen_file", WriteResizeAndReopenFile},
+      {"oofs.journaled_bitmap_groups", AllocatorUsesJournaledBitmapGroups},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

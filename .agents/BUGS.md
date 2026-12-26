@@ -632,3 +632,16 @@ full are still open boundaries.
 - Reviewed all boot module launch sites for source-buffer lifetime and
   allocation cleanup on load and address-space allocation failures. `make
   check` passes; host tests are rerun for this increment.
+
+## OOFS bitmap allocation and VFS session review (2026-12-27)
+
+- Finding 58 (fixed): after a successful write or resize, only the mutating
+  open token received the new file size and revision. Other tokens for the
+  same object then compared reads against stale size metadata. VFS now updates
+  every live token for that mount/object after the driver confirms commit;
+  clients that submit an old expected revision still receive `Conflict`.
+- Bitmap-group review: the formatter now initializes all groups in its
+  single-leaf index capacity, and the writer finds and journals allocation
+  changes in different groups. Host coverage fills group 0, allocates the
+  replacement data block in group 1, remounts, and reads the new contents.
+  Creating omitted groups and splitting the bitmap index remain planned work.

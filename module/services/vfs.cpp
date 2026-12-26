@@ -1202,8 +1202,14 @@ ooos::module::VfsObjectStatus HandleObjectMutation(
     (void)g_vfs.mounts.SetMountAvailable(token.service, false);
     return ooos::module::VfsObjectStatus::kOutcomeUnknown;
   }
-  token.revision = result.revision;
-  token.size = result.logical_size;
+  for (OpenTokenState& open : g_open_tokens) {
+    if (open.occupied && open.service == token.service &&
+        open.mount_instance == token.mount_instance &&
+        open.object == token.object) {
+      open.revision = result.revision;
+      open.size = result.logical_size;
+    }
+  }
   for (FileIdentityState& identity : g_file_identities) {
     if (identity.occupied && identity.mount_folder == token.mount_folder &&
         identity.service == token.service &&

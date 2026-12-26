@@ -33,10 +33,11 @@ This file tracks concrete readability and maintenance work. It complements
   but device capability and partition-bound checks still belong to the driver
   and block-service boundary.
 - `OofsVolume` owns journaled storage mutations and refreshes the read view only
-  after durable completion. Its current allocator uses one bitmap group and
-  file data fits one 4 KiB block; keep these bounds explicit until bitmap-tree
-  expansion and multi-block extents land. Do not duplicate disk parsing or
-  allocation policy in the IPC service adapter.
+  after durable completion. It scans existing indexed bitmap groups and adds
+  every modified bitmap page to the same journal plan. The formatter currently
+  builds a single-leaf bitmap index, and file data fits one 4 KiB block; keep
+  both bounds explicit until tree splits and multi-block extents land. Do not
+  duplicate disk parsing or allocation policy in the IPC service adapter.
 - `ValidateFilesystemV2Request` rejects opcode/header/payload mismatches before
   dispatch. Preserve the nonzero expected-revision requirement on mutations
   and the distinction between object expectations and absent-name expectations.

@@ -321,7 +321,7 @@ void BuildSuperblock(uint64_t block_count, const uint8_t* uuid, Block* block) {
   Write64(block->data() + 64, 1);
 }
 
-void BuildRootCatalog(Block* block) {
+void BuildRootCatalog(Block* block, uint64_t bitmap_root) {
   (*block)[0] = 'O';
   (*block)[1] = 'O';
   (*block)[2] = 'R';
@@ -332,7 +332,7 @@ void BuildRootCatalog(Block* block) {
   Write64(block->data() + 8, 1);
   Write64(block->data() + 16, 19);
   Write64(block->data() + 24, 20);
-  Write64(block->data() + 48, 22);
+  Write64(block->data() + 48, bitmap_root);
 }
 
 void BuildObjectRootPage(Block* block) {
@@ -370,28 +370,55 @@ void BuildEmptyDirectoryPage(Block* block) {
   Write64(block->data() + 16, 1);
 }
 
-void BuildInitialBitmapIndexPage(Block* block) {
+bool BuildInitialBitmapIndexPage(Block* block, uint64_t group_count) {
+  const uint64_t capacity =
+      (ooos::module::kOofsV1FilesystemBlockBytes -
+       ooos::module::kOofsV1BtreePageHeaderBytes) /
+      (ooos::module::kOofsV1BitmapKeyBytes +
+       ooos::module::kOofsV1BitmapValueBytes);
+  if (block == nullptr || group_count == 0 || group_count > capacity)
+    return false;
   block->fill(0);
   (*block)[0] = 'O'; (*block)[1] = 'O'; (*block)[2] = 'B'; (*block)[3] = 'T';
   Write16(block->data() + 4, 1);
   (*block)[6] = static_cast<uint8_t>(ooos::module::OofsV1TreeKind::kBitmap);
-  Write16(block->data() + 8, 1);
+  Write16(block->data() + 8, static_cast<uint16_t>(group_count));
   Write16(block->data() + 10, ooos::module::kOofsV1BitmapKeyBytes);
   Write16(block->data() + 12, ooos::module::kOofsV1BitmapValueBytes);
   Write64(block->data() + 16, 1);
-  Write64(block->data() + 40, 0);
-  Write64(block->data() + 48, 21);
+  for (uint64_t group = 0; group < group_count; ++group) {
+    const uint64_t entry =
+        ooos::module::kOofsV1BtreePageHeaderBytes +
+        group * (ooos::module::kOofsV1BitmapKeyBytes +
+                 ooos::module::kOofsV1BitmapValueBytes);
+    Write64(block->data() + entry, group);
+    Write64(block->data() + entry + ooos::module::kOofsV1BitmapKeyBytes,
+            21 + group);
+  }
+  return true;
 }
 
-void BuildInitialBitmapBlock(Block* block) {
+void BuildInitialBitmapBlock(Block* block, uint64_t group,
+                             uint64_t group_count, uint64_t index_block) {
   block->fill(0);
   (*block)[0] = 'O'; (*block)[1] = 'O'; (*block)[2] = 'B'; (*block)[3] = 'M';
   Write16(block->data() + 4, 1);
   Write16(block->data() + 6, ooos::module::kOofsV1BitmapHeaderBytes);
-  Write64(block->data() + 8, 0);
-  for (uint32_t index = 0; index <= 22; ++index)
-    (*block)[ooos::module::kOofsV1BitmapHeaderBytes + index / 8] |=
-        static_cast<uint8_t>(1u << (index % 8));
+  Write64(block->data() + 8, group);
+  const uint64_t group_start =
+      group * ooos::module::kOofsV1BitmapGroupBlocks;
+  const uint64_t group_end = group_start +
+      ooos::module::kOofsV1BitmapGroupBlocks;
+  auto mark = [block, group_start, group_end](uint64_t volume_block) {
+    if (volume_block < group_start || volume_block >= group_end) return;
+    const uint64_t bit = volume_block - group_start;
+    (*block)[ooos::module::kOofsV1BitmapHeaderBytes + bit / 8] |=
+        static_cast<uint8_t>(1u << (bit % 8));
+  };
+  for (uint64_t reserved = 0; reserved <= 20; ++reserved) mark(reserved);
+  mark(index_block);
+  for (uint64_t bitmap_group = 0; bitmap_group < group_count; ++bitmap_group)
+    mark(21 + bitmap_group);
 }
 
 bool Format(const std::string& path, uint64_t block_count,
@@ -417,23 +444,54 @@ bool Format(const std::string& path, uint64_t block_count,
 
   Block superblock{};
   BuildSuperblock(block_count, uuid, &superblock);
+  if (block_count < 23 ||
+      block_count > static_cast<uint64_t>(
+                        std::numeric_limits<std::streamoff>::max()) /
+                        kBlockBytes) {
+    std::cerr << "oofs: volume block count is out of formatter range\n";
+    return false;
+  }
+  const uint64_t group_count =
+      1 + (block_count - 1) / ooos::module::kOofsV1BitmapGroupBlocks;
+  const uint64_t bitmap_index_block = 21 + group_count;
+  const uint64_t bitmap_index_capacity =
+      (ooos::module::kOofsV1FilesystemBlockBytes -
+       ooos::module::kOofsV1BtreePageHeaderBytes) /
+      (ooos::module::kOofsV1BitmapKeyBytes +
+       ooos::module::kOofsV1BitmapValueBytes);
+  if (group_count == 0 || group_count > bitmap_index_capacity ||
+      bitmap_index_block >= block_count) {
+    std::cerr << "oofs: bitmap index exceeds formatter v1 limits\n";
+    return false;
+  }
   Block catalog{};
-  BuildRootCatalog(&catalog);
+  BuildRootCatalog(&catalog, bitmap_index_block);
   Block object_root{};
   BuildObjectRootPage(&object_root);
   Block directory_root{};
   BuildEmptyDirectoryPage(&directory_root);
   Block bitmap_index{};
-  BuildInitialBitmapIndexPage(&bitmap_index);
-  Block bitmap{};
-  BuildInitialBitmapBlock(&bitmap);
+  if (!BuildInitialBitmapIndexPage(&bitmap_index, group_count)) {
+    return false;
+  }
   if (!WriteBlock(output, 0, superblock) ||
       !WriteBlock(output, 1, superblock) ||
       !WriteBlock(output, ooos::module::kOofsV1RootCatalogBlock, catalog) ||
       !WriteBlock(output, 19, object_root) ||
-      !WriteBlock(output, 20, directory_root) ||
-      !WriteBlock(output, 21, bitmap) || !WriteBlock(output, 22, bitmap_index)) {
+      !WriteBlock(output, 20, directory_root)) {
     std::cerr << "oofs: failed while writing format metadata\n";
+    return false;
+  }
+  for (uint64_t group = 0; group < group_count; ++group) {
+    Block bitmap{};
+    BuildInitialBitmapBlock(&bitmap, group, group_count, bitmap_index_block);
+    if (!WriteBlock(output, 21 + group, bitmap)) {
+      std::cerr << "oofs: failed while writing allocation bitmap\n";
+      return false;
+    }
+  }
+  if (!WriteBlock(output, bitmap_index_block, bitmap_index)) {
+    std::cerr << "oofs: failed while writing bitmap index\n";
     return false;
   }
   output.flush();
