@@ -15,6 +15,8 @@ constexpr uint32_t kFileBytes =
 
 struct FileDevice {
   std::fstream image;
+  uint32_t flush_count = 0;
+  uint32_t fail_flush_at = 0;
 };
 
 bool ValidRange(uint64_t first_block, uint32_t block_count,
@@ -73,7 +75,8 @@ bool Flush(void* context) {
   auto* device = static_cast<FileDevice*>(context);
   if (device == nullptr) return false;
   device->image.flush();
-  return device->image.good();
+  ++device->flush_count;
+  return device->image.good() && device->flush_count != device->fail_flush_at;
 }
 
 bool Check(bool condition, const char* message) {
@@ -109,14 +112,85 @@ int main(int argc, char** argv) {
   if (!Check(device.image.is_open(), "could not open formatted image"))
     return 1;
 
+  const bool fault_image = std::string(argv[1]).find("fault") != std::string::npos ||
+                           std::string(argv[1]).find("interrupt") !=
+                               std::string::npos ||
+                           std::string(argv[1]).find("verify-") == 0;
+  const uint64_t image_blocks = fault_image ? 32 : 128;
   ooos::module::OofsMutationWorkspace workspace{};
   ooos::module::OofsVolume volume;
   volume.SetMutationWorkspace(&workspace);
-  if (!Check(volume.Mount(ReadBlocks, WriteBlocks, Flush, &device, 0, 128,
-                          kBlockBytes, 0, 128) ==
+  if (!Check(volume.Mount(ReadBlocks, WriteBlocks, Flush, &device, 0,
+                          image_blocks, kBlockBytes, 0, image_blocks) ==
                  ooos::module::OofsVolumeStatus::kOk,
              "mount failed")) {
     return 1;
+  }
+
+  const uint8_t fault_name[] = {'f', 'a', 'u', 'l', 't'};
+  if (std::string(argv[1]) == "prepare-fault") {
+    uint64_t object_id = 0;
+    uint64_t revision = 0;
+    uint64_t size = 0;
+    const uint8_t initial = 'A';
+    uint64_t new_revision = 0;
+    if (!Check(volume.CreateFile(1, fault_name, sizeof(fault_name), &object_id,
+                                 &revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "fault fixture create failed") ||
+        !Check(volume.WriteRange(object_id, 0, &initial, 1, revision,
+                                 &new_revision, &size) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "fault fixture initial write failed")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.file_backed_fault_fixture\n";
+    return 0;
+  }
+
+  if (std::string(argv[1]) == "interrupt-before" ||
+      std::string(argv[1]) == "interrupt-after") {
+    ooos::module::OofsReadOnlyEntry entry{};
+    if (!Check(volume.Lookup(1, fault_name, sizeof(fault_name), &entry) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "fault file lookup failed")) {
+      return 1;
+    }
+    const uint8_t replacement = 'B';
+    uint64_t revision = 0;
+    uint64_t size = 0;
+    device.flush_count = 0;
+    device.fail_flush_at = std::string(argv[1]) == "interrupt-before" ? 3 : 4;
+    const auto status = volume.WriteRange(entry.object_id, 0, &replacement, 1,
+                                          entry.revision, &revision, &size);
+    const auto expected = device.fail_flush_at == 3
+                              ? ooos::module::OofsVolumeStatus::kIoError
+                              : ooos::module::OofsVolumeStatus::kOutcomeUnknown;
+    if (!Check(status == expected, "fault boundary returned wrong status"))
+      return 1;
+    std::cout << "PASS oofs.file_backed_journal_interruption\n";
+    return 0;
+  }
+
+  if (std::string(argv[1]) == "verify-old" ||
+      std::string(argv[1]) == "verify-new") {
+    ooos::module::OofsReadOnlyEntry entry{};
+    uint8_t actual = 0;
+    uint32_t bytes_read = 0;
+    const uint8_t expected =
+        std::string(argv[1]) == "verify-old" ? 'A' : 'B';
+    if (!Check(volume.Lookup(1, fault_name, sizeof(fault_name), &entry) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "recovered fault file lookup failed") ||
+        !Check(volume.ReadRange(entry.object_id, 0, &actual, 1, &bytes_read) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "recovered fault file read failed") ||
+        !Check(bytes_read == 1 && actual == expected,
+               "recovery exposed neither the expected complete view")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.file_backed_journal_recovery\n";
+    return 0;
   }
 
   if (std::string(argv[1]) == "write") {

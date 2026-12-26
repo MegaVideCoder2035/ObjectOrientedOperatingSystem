@@ -671,6 +671,11 @@ full are still open boundaries.
   the old file in the first case and replayed the new file in the second. This
   is callback-backed host coverage; persistent QEMU restart and real device
   interruption remain untested.
+- File-backed journal review: repeated both marker-boundary failures against
+  formatter-created disk images. Separate processes verified the old view
+  before the marker and recovered new view after it, then `oofs check` accepted
+  both images. This exercises image persistence across process exit but does
+  not establish cache flush or power-loss behavior of a physical device.
 
 ## OOFS formatted-image integration review (2026-12-27)
 

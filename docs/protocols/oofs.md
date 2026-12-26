@@ -15,10 +15,10 @@ every modified bitmap page is journaled with object and extent metadata. The
 bitmap index currently fits in one leaf and groups are established at format
 time. The ring-3 service allocates one heap-backed mutation workspace at
 startup and shares it among mounted volumes while its request loop is
-serialized. Host fault injection covers a failed flush before the commit marker and a
-failed marker flush followed by recovery on remount. These tests exercise the
-journal contract on a block callback; they do not replace a restart test on a
-persistent QEMU disk. VFS v4 routes
+serialized. Host callback and file-backed tests inject flush failures before
+and after the commit marker; separate processes verify old-view preservation
+and committed replay, and the image checker accepts both results. These tests
+do not establish power-loss behavior on a persistent QEMU disk. VFS v4 routes
 create-file, write-range, and resize through filesystem v2 with sender-bound
 tokens and revision checks. Bitmap-index splits, on-demand group creation,
 files beyond the 16 KiB limit, remove/move, multi-object transactions, and
@@ -108,7 +108,7 @@ Existing wire formats stay unchanged:
 | Boundary | Existing contract | Proposed evolution |
 |---|---|---|
 | Client to VFS | Folder v3 handles namespace/create/mount; VFS file v1 reads 1–45 bytes by path. | Add object protocol v4 to the same VFS listener, identified by first byte 4. Keep v1/v3 parsers unchanged. |
-| VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | The v2 common envelope and operation/status tags are implemented. Add operation payload codecs and VFS negotiation/dispatch for local directory keys, field operations, revisions, transactions, receipts, and 64-bit sizes. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
+| VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | The v2 envelope, mount binding, local directory mapping, enumeration, lookup, range read, create-directory/file, write, and resize path are implemented. Field operations, general transactions, receipts, arbitrary 64-bit file sizes, and tree growth remain. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
 | Driver to device | Block v1 supports geometry, read, write, flush, up to 8 logical blocks and 4096 bytes per transfer. | Require successful flush, exclusive writer control, and recovery from timed-out I/O for writable mounts. |
 | Legacy kernel service | `file_protocol.md` is transitional. | New operations never route through the kernel file service. |
 
@@ -137,13 +137,14 @@ All integers are little-endian. Reject mismatched lengths, unknown operations,
 and invalid field combinations. Existing codecs retain their current limits.
 The envelope operation tags and common status values are specified below.
 Payloads implemented by the prototype are specified in the next section;
-remaining operation payloads are not yet wire ABI.
+unsupported operations remain reserved in the envelope.
 
 The envelope codec assigns operation byte values in the order shown below.
-Operation-specific payloads are implemented for Lookup, List,
-CreateDirectory, Open, Describe, ReadRange, and Close. These file operations
-use the current filesystem v1 compatibility path; native OOFS storage remains
-unimplemented. Other tags remain recognized but return `kUnsupported`.
+Operation-specific payloads and VFS dispatch are implemented for Lookup, List,
+CreateDirectory, CreateFile, Open, Describe, ReadRange, WriteRange, Resize,
+and Close. Native mutations route through filesystem v2; EROFS reads retain
+their v1 compatibility path. Get, Set, Patch, Move, Remove, and transaction
+operations remain unsupported or incomplete.
 
 | Value | Operation |
 |---:|---|

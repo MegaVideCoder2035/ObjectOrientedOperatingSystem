@@ -55,6 +55,18 @@ test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	$(OOFS_IMAGE_TEST) write $(BUILD)/oofs-integration.img; \
 	$(OOFS_IMAGE_TEST) verify $(BUILD)/oofs-integration.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-integration.img; \
+	$(OOFS_TOOL) format $(BUILD)/oofs-before-marker.img 32 \
+		00000000000000000000000000000002; \
+	$(OOFS_IMAGE_TEST) prepare-fault $(BUILD)/oofs-before-marker.img; \
+	$(OOFS_IMAGE_TEST) interrupt-before $(BUILD)/oofs-before-marker.img; \
+	$(OOFS_IMAGE_TEST) verify-old $(BUILD)/oofs-before-marker.img; \
+	$(OOFS_TOOL) check $(BUILD)/oofs-before-marker.img; \
+	$(OOFS_TOOL) format $(BUILD)/oofs-after-marker.img 32 \
+		00000000000000000000000000000003; \
+	$(OOFS_IMAGE_TEST) prepare-fault $(BUILD)/oofs-after-marker.img; \
+	$(OOFS_IMAGE_TEST) interrupt-after $(BUILD)/oofs-after-marker.img; \
+	$(OOFS_IMAGE_TEST) verify-new $(BUILD)/oofs-after-marker.img; \
+	$(OOFS_TOOL) check $(BUILD)/oofs-after-marker.img; \
 	echo "Host unit tests passed"
 
 $(OOFS_IMAGE_TEST): $(ROOT)/tests/integration/oofs_image_test.cpp \

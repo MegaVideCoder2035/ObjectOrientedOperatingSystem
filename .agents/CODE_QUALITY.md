@@ -104,9 +104,11 @@ This file tracks concrete readability and maintenance work. It complements
 
 - 2026-12-27: added a file-backed integration check from formatter through
   `OofsVolume` mutation, a fresh verifier process, full-volume no-space
-  handling, and `oofs check`. This exercises the empty-to-nonempty extent-root
+  handling, flush failures around the journal commit marker, fresh-process
+  recovery, and `oofs check`. This exercises the empty-to-nonempty extent-root
   transition and failed copy-on-write preservation that synthetic fixtures did
-  not cover.
+  not cover. File-backed flushes do not substitute for hardware power-loss
+  testing.
 - 2026-12-27: moved OOFS mutation scratch out of static storage and out of each
   volume object. The service now obtains one process-heap extent at startup and
   passes that shared workspace to mounted volumes; host tests cover supplied
