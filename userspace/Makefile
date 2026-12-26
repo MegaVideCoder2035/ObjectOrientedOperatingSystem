@@ -1,0 +1,24 @@
+ROOT := $(abspath ..)
+TOOLCHAIN ?= $(ROOT)/toolchain/install
+CC := $(TOOLCHAIN)/bin/clang
+BUILD := $(ROOT)/build/userspace
+
+CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding \
+	-fno-builtin -fno-stack-protector -fno-pic -fno-pie -mno-red-zone \
+	-mno-sse -mno-mmx -mno-sse2 -fno-exceptions -fno-rtti \
+	-fno-use-cxa-atexit -Wall -Wextra -Werror -O2 -g \
+	-I$(ROOT)/userspace/include -I$(ROOT)/core/include \
+	-I$(ROOT)/module/include
+
+.PHONY: all
+
+all: $(BUILD)/stdlib.o
+
+$(BUILD):
+	mkdir -p $@
+
+$(BUILD)/stdlib.o: $(ROOT)/userspace/libc/stdlib.cpp \
+	$(ROOT)/userspace/include/stdlib.h \
+	$(ROOT)/core/include/core/allocator.h \
+	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@

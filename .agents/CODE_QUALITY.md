@@ -21,6 +21,11 @@ This file tracks concrete readability and maintenance work. It complements
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,
   and target failures distinctly.
+- The initial userspace `malloc`/`free` layer keeps pool metadata and
+  `core::Allocator` state in the caller's heap. Preserve 16-byte allocation
+  alignment, guard size arithmetic, and leave room for allocator bitsets when
+  sizing MiB-class pools. Kernel heap growth must remain page-rounded,
+  process-scoped, and rollback partial mappings on failure.
 - Loader and protocol inputs remain explicitly bounded. Kernel code stays
   freestanding and does not rely on exceptions, RTTI, or hidden allocation.
 - The generic value codec allocates serialized buffers and decoded documents

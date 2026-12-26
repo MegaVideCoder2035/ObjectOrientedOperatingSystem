@@ -29,6 +29,8 @@ enum class NativeSyscall : uint64_t {
   kDeviceMmioRead = 15,
   kDeviceMmioWrite = 16,
   kDevicePciSetBusMaster = 17,
+  // Extend the calling process's mapped user heap by a page-rounded extent.
+  kHeapExpand = 18,
 };
 
 }  // namespace ooos

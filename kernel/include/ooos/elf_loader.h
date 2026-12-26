@@ -28,6 +28,7 @@ struct ElfLoadTarget {
 
 struct LoadedElf {
   uint64_t entry_point;
+  uint64_t maximum_address;
   uint32_t segment_count;
 };
 

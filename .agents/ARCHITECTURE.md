@@ -147,7 +147,13 @@ previous defragmentation, or when no suitable portion exists. If defragmentation
 fails, the ledger adds another large slab. The bitsets themselves are reserved
 from the start of the arena. Currently the kernel adapter
 (`kernel/kernel_allocator.cpp`) uses a fixed 8 MiB BSS arena; a later increment
-can reserve the arena from Multiboot-managed physical memory.
+can reserve the arena from Multiboot-managed physical memory. ELF-launched user
+processes have a separate contiguous heap range below their reserved stack.
+Syscall 18 maps page-rounded growth only into the caller's address space.
+`userspace/libc/stdlib.cpp` uses `core::Allocator` to manage MiB-sized arenas
+inside that range and implements the initial C `malloc`/`free` subset. Each
+arena has a userspace-resident allocator control page; the kernel knows only
+the process heap break and mapped pages.
 
 ### Kernel
 

@@ -49,8 +49,33 @@ void Allocator::AssignKiBRange(uint64_t start, uint64_t count, bool used) {
 
 AllocatorStatus Allocator::Initialize(const MemoryProvider& provider,
                                       uint64_t arena_size) {
+  (void)InitializeArena(nullptr, 0);
+  provider_ = provider;
+  if (provider.acquire == nullptr || arena_size == 0 ||
+      arena_size % kMiB != 0) {
+    return AllocatorStatus::kInvalidSize;
+  }
+  // Chunk addresses are arena base plus whole KiB or MiB offsets. Request
+  // MiB alignment so both chunk sizes are naturally aligned.
+  uint8_t* arena = provider.acquire(provider.context, arena_size, kMiB);
+  if (arena == nullptr) return AllocatorStatus::kOutOfMemory;
+
+  const AllocatorStatus status = InitializeArena(arena, arena_size);
+  if (status != AllocatorStatus::kOk) {
+    if (provider.release != nullptr)
+      provider.release(provider.context, arena, arena_size);
+    return status;
+  }
+  provider_ = provider;
+  owns_arena_ = true;
+  return AllocatorStatus::kOk;
+}
+
+AllocatorStatus Allocator::InitializeArena(uint8_t* arena,
+                                           uint64_t arena_size) {
   arena_base_ = nullptr;
   arena_size_ = 0;
+  owns_arena_ = false;
   kib_bits_ = nullptr;
   mib_bits_ = nullptr;
   kib_bit_count_ = 0;
@@ -62,16 +87,11 @@ AllocatorStatus Allocator::Initialize(const MemoryProvider& provider,
   total_portions_ = 0;
   portions_after_defrag_ = 0;
   defragmentation_count_ = 0;
-  provider_ = provider;
-  if (provider_.acquire == nullptr || arena_size == 0 ||
-      arena_size % kMiB != 0) {
+  provider_ = MemoryProvider{};
+  if (arena == nullptr || arena_size == 0 || arena_size % kMiB != 0 ||
+      reinterpret_cast<uintptr_t>(arena) % kKiB != 0) {
     return AllocatorStatus::kInvalidSize;
   }
-  // Chunk addresses are arena base plus whole KiB or MiB offsets. Request
-  // MiB alignment so both chunk sizes are naturally aligned.
-  uint8_t* arena = provider_.acquire(provider_.context, arena_size, kMiB);
-  if (arena == nullptr) return AllocatorStatus::kOutOfMemory;
-
   arena_base_ = arena;
   arena_size_ = arena_size;
   kib_bit_count_ = arena_size_ / kKiB;
@@ -83,7 +103,6 @@ AllocatorStatus Allocator::Initialize(const MemoryProvider& provider,
   const uint64_t metadata_bytes =
       (bitset_bytes + kKiB - 1) & ~(kKiB - 1);
   if (metadata_bytes == 0 || metadata_bytes > arena_size_) {
-    provider_.release(provider_.context, arena_base_, arena_size_);
     arena_base_ = nullptr;
     arena_size_ = 0;
     return AllocatorStatus::kInvalidSize;
@@ -100,11 +119,12 @@ AllocatorStatus Allocator::Initialize(const MemoryProvider& provider,
 }
 
 void Allocator::Shutdown() {
-  if (arena_base_ != nullptr && provider_.release != nullptr) {
+  if (owns_arena_ && arena_base_ != nullptr && provider_.release != nullptr) {
     provider_.release(provider_.context, arena_base_, arena_size_);
   }
   arena_base_ = nullptr;
   arena_size_ = 0;
+  owns_arena_ = false;
   kib_bits_ = nullptr;
   mib_bits_ = nullptr;
   kib_bit_count_ = 0;

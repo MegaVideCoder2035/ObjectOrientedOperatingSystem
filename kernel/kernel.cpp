@@ -62,6 +62,8 @@ uint8_t g_boot_image_request_buffer[kMaximumMessageSize]{};
 bool UserRangeMapped(ProcessId process_id, uint64_t address, uint64_t length);
 bool UserRangeWritable(ProcessId process_id, uint64_t address,
                        uint64_t length);
+bool KernelExpandUserHeap(void* context, ObjectId process, uint64_t size,
+                          uint64_t* out_base);
 void ApplyMessageWakes(const WakeList& wakes);
 extern "C" int SaveKernelContext(KernelContext* context);
 extern "C" [[noreturn]] void RestoreKernelContext(
@@ -2614,6 +2616,19 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
     return false;
   }
 
+  constexpr uint64_t kUserHeapLimit =
+      kModuleMaximumAddress - 3 * kModulePageSize;
+  const uint64_t heap_start =
+      (loaded.maximum_address + kModulePageSize - 1) &
+      ~(kModulePageSize - 1);
+  if (heap_start < kUserHeapLimit &&
+      g_processes.SetUserHeap(process, heap_start, kUserHeapLimit) !=
+          ProcessStatus::kOk) {
+    (void)g_scheduler.Exit(process);
+    (void)g_processes.Destroy(process);
+    return false;
+  }
+
   constexpr uint64_t kModuleStartupAddress =
       kModuleMaximumAddress - kModulePageSize;
   constexpr uint64_t kModuleStackAddress =
@@ -3559,7 +3574,8 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
                           FreeVirtioDmaPage},
       DevicePciOperations{nullptr, ReadVirtioPciConfig,
                           SetVirtioBusMaster},
-      DeviceMmioOperations{nullptr, ReadVirtioMmio, WriteVirtioMmio});
+      DeviceMmioOperations{nullptr, ReadVirtioMmio, WriteVirtioMmio},
+      UserHeapOperations{nullptr, KernelExpandUserHeap});
   for (uint32_t process_index = 0; process_index < 3; ++process_index) {
     ProcessInfo info{};
     if (!g_processes.Get(processes[process_index], &info))
@@ -3771,6 +3787,64 @@ bool UserRangeMapped(ProcessId process_id, uint64_t address, uint64_t length) {
 bool UserRangeWritable(ProcessId process_id, uint64_t address,
                        uint64_t length) {
   return UserRangeAccessible(process_id, address, length, true);
+}
+
+bool KernelExpandUserHeap(void*, ObjectId process, uint64_t size,
+                          uint64_t* out_base) {
+  constexpr uint64_t kMaximumExpansion = 64 * 1024 * 1024;
+  if (out_base == nullptr || size == 0 || size > kMaximumExpansion ||
+      size > UINT64_MAX - (kPageSize - 1)) {
+    return false;
+  }
+  ProcessInfo info{};
+  if (!g_processes.Get(process, &info) ||
+      info.privilege != Privilege::kUser || info.user_heap_end == 0) {
+    return false;
+  }
+  const uint64_t mapped_size =
+      (size + kPageSize - 1) & ~(kPageSize - 1);
+  const uint64_t first = info.user_heap_end;
+  if (first >= info.user_heap_limit ||
+      mapped_size > info.user_heap_limit - first) {
+    return false;
+  }
+  const uint64_t new_end = first + mapped_size;
+  uint64_t mapped_pages = 0;
+  for (uint64_t address = first; address < new_end; address += kPageSize) {
+    const uint64_t page = AllocatePage();
+    if (page == 0 ||
+        MapPageInAddressSpace(info.address_space_root, address, page,
+                              kPageWritable | kPageUser) != MemoryStatus::kOk) {
+      if (page != 0) (void)FreePage(page);
+      for (uint64_t rollback = 0; rollback < mapped_pages; ++rollback) {
+        const uint64_t mapped_address = first + rollback * kPageSize;
+        uint64_t physical = 0;
+        if (TranslatePageInAddressSpace(info.address_space_root,
+                                        mapped_address, &physical) &&
+            UnmapPageInAddressSpace(info.address_space_root, mapped_address) ==
+                MemoryStatus::kOk) {
+          (void)FreePage(physical);
+        }
+      }
+      return false;
+    }
+    ++mapped_pages;
+  }
+  if (g_processes.AdvanceUserHeap(process, new_end) != ProcessStatus::kOk) {
+    for (uint64_t rollback = 0; rollback < mapped_pages; ++rollback) {
+      const uint64_t mapped_address = first + rollback * kPageSize;
+      uint64_t physical = 0;
+      if (TranslatePageInAddressSpace(info.address_space_root, mapped_address,
+                                      &physical) &&
+          UnmapPageInAddressSpace(info.address_space_root, mapped_address) ==
+              MemoryStatus::kOk) {
+        (void)FreePage(physical);
+      }
+    }
+    return false;
+  }
+  *out_base = first;
+  return true;
 }
 
 uint64_t MessageStatusValue(MessageStatus status) {

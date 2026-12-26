@@ -160,4 +160,11 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     exits through the process exit syscall. Dynamic linking, relocations, and writable
     executable segments are outside the initial module ABI.
 
+30. Each userspace process owns a contiguous heap range in its address space.
+    It requests page-rounded growth from the kernel when its allocator needs
+    more space. Allocation policy lives in the userspace runtime and uses the
+    shared `core/` allocator. The first C library surface includes `malloc`
+    and `free`; broader cstdlib and POSIX compatibility remain a long-term
+    porting goal.
+
 

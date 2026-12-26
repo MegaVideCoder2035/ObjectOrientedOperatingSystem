@@ -19,13 +19,15 @@ void SyscallHandler::Initialize(ProcessTable* processes,
                                 const UserRangeCheck& range_check,
                                 const DeviceDmaOperations& device_dma,
                                 const DevicePciOperations& device_pci,
-                                const DeviceMmioOperations& device_mmio) {
+                                const DeviceMmioOperations& device_mmio,
+                                const UserHeapOperations& user_heap) {
   processes_ = processes;
   messages_ = messages;
   range_check_ = range_check;
   device_dma_ = device_dma;
   device_pci_ = device_pci;
   device_mmio_ = device_mmio;
+  user_heap_ = user_heap;
 }
 
 bool SyscallHandler::Mapped(ObjectId process, uint64_t address,
@@ -322,6 +324,26 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
         }
       }
       outcome.status = status;
+      return outcome;
+    }
+    case NativeSyscall::kHeapExpand: {
+      const uint64_t size = registers[kRdiIndex];
+      const uint64_t out_base = registers[kRsiIndex];
+      if (size == 0) {
+        outcome.status = MessageStatus::kInvalidMessage;
+      } else if (!Writable(caller, out_base, sizeof(uint64_t))) {
+        outcome.status = MessageStatus::kPermissionDenied;
+      } else if (user_heap_.expand == nullptr) {
+        outcome.status = MessageStatus::kPermissionDenied;
+      } else {
+        uint64_t base = 0;
+        if (!user_heap_.expand(user_heap_.context, caller, size, &base)) {
+          outcome.status = MessageStatus::kOutOfMemory;
+        } else {
+          *reinterpret_cast<uint64_t*>(out_base) = base;
+          outcome.status = MessageStatus::kOk;
+        }
+      }
       return outcome;
     }
     case NativeSyscall::kClose: {

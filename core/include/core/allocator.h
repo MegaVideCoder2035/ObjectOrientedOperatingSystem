@@ -51,6 +51,10 @@ class Allocator {
   // chunks.
   AllocatorStatus Initialize(const MemoryProvider& provider,
                              uint64_t arena_size);
+  // Manages a caller-provided, KiB-aligned arena without acquiring or
+  // releasing it through MemoryProvider. This lets a runtime keep allocator
+  // control state in an adjacent heap page.
+  AllocatorStatus InitializeArena(uint8_t* arena_base, uint64_t arena_size);
   void Shutdown();
 
   // Allocates at least `size` bytes. Returns nullptr when the arena is full or
@@ -106,6 +110,7 @@ class Allocator {
   MemoryProvider provider_;
   uint8_t* arena_base_;
   uint64_t arena_size_;
+  bool owns_arena_;
   uint64_t* kib_bits_;
   uint64_t* mib_bits_;
   uint64_t kib_bit_count_;

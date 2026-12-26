@@ -43,7 +43,8 @@ void ProcessTable::Initialize() {
   slots_[0].occupied = true;
       slots_[0].info = ProcessInfo{root_process_id_, 0, Privilege::kKernel,
                                ProcessState::kRunning,
-                               reinterpret_cast<uint64_t>(kernel_pml4), {}, {}};
+                               reinterpret_cast<uint64_t>(kernel_pml4), 0, 0,
+                               {}, {}};
 }
 
 ProcessStatus ProcessTable::Create(ProcessId parent_id, Privilege privilege,
@@ -69,7 +70,7 @@ ProcessStatus ProcessTable::Create(ProcessId parent_id, Privilege privilege,
   if (address_space_root == 0) return ProcessStatus::kOutOfMemory;
 
   ProcessInfo info{next_process_id_++, parent_id, privilege,
-                   ProcessState::kRunnable, address_space_root, {}, {}};
+                   ProcessState::kRunnable, address_space_root, 0, 0, {}, {}};
   slots_[free_slot] = Slot{info, true};
   *process_id = info.id;
   return ProcessStatus::kOk;
@@ -137,6 +138,45 @@ bool ProcessTable::GetUserContext(
   if (!Get(process_id, &process) || !process.user_context.valid) return false;
   *context = process.user_context;
   return true;
+}
+
+ProcessStatus ProcessTable::SetUserHeap(ProcessId process_id,
+                                        uint64_t heap_start,
+                                        uint64_t heap_limit) {
+  if (heap_start == 0 || heap_start > heap_limit ||
+      heap_start % kPageSize != 0 || heap_limit % kPageSize != 0) {
+    return ProcessStatus::kInvalidStartupInfo;
+  }
+  for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
+    if (!slots_[index].occupied || slots_[index].info.id != process_id)
+      continue;
+    ProcessInfo& info = slots_[index].info;
+    if (info.privilege != Privilege::kUser ||
+        info.state == ProcessState::kExited) {
+      return ProcessStatus::kPrivilegeViolation;
+    }
+    info.user_heap_end = heap_start;
+    info.user_heap_limit = heap_limit;
+    return ProcessStatus::kOk;
+  }
+  return ProcessStatus::kInvalidProcess;
+}
+
+ProcessStatus ProcessTable::AdvanceUserHeap(ProcessId process_id,
+                                            uint64_t new_end) {
+  for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
+    if (!slots_[index].occupied || slots_[index].info.id != process_id)
+      continue;
+    ProcessInfo& info = slots_[index].info;
+    if (info.privilege != Privilege::kUser || info.user_heap_end == 0 ||
+        new_end <= info.user_heap_end || new_end > info.user_heap_limit ||
+        new_end % kPageSize != 0) {
+      return ProcessStatus::kInvalidState;
+    }
+    info.user_heap_end = new_end;
+    return ProcessStatus::kOk;
+  }
+  return ProcessStatus::kInvalidProcess;
 }
 
 ProcessStatus ProcessTable::SetWakeResult(ProcessId process_id,

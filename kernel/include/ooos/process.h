@@ -46,6 +46,8 @@ struct ProcessInfo {
   Privilege privilege;
   ProcessState state;
   uint64_t address_space_root;
+  uint64_t user_heap_end;
+  uint64_t user_heap_limit;
   struct UserContext {
     // General registers in the syscall and timer frame order (r15 at index 0
     // through rax at index 14).
@@ -75,6 +77,9 @@ class ProcessTable {
   bool IsParent(ProcessId parent_id, ProcessId child_id) const;
   ProcessStatus SetUserContext(ProcessId process_id,
                                const ProcessInfo::UserContext& context);
+  ProcessStatus SetUserHeap(ProcessId process_id, uint64_t heap_start,
+                            uint64_t heap_limit);
+  ProcessStatus AdvanceUserHeap(ProcessId process_id, uint64_t new_end);
   bool GetUserContext(ProcessId process_id,
                       ProcessInfo::UserContext* context) const;
   // Stores a message wake result in the saved user frame. Kernel processes

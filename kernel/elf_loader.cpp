@@ -103,6 +103,7 @@ ElfLoadStatus LoadElf64Module(const uint8_t* image, uint32_t image_size,
   Segment segments[kModuleMaximumLoadSegments]{};
   uint32_t segment_count = 0;
   uint64_t total_memory_size = 0;
+  uint64_t maximum_address = 0;
   bool entry_executable = false;
   for (uint32_t index = 0; index < phnum; ++index) {
     const uint8_t* header = image + phoff + index * kProgramHeaderSize;
@@ -122,6 +123,7 @@ ElfLoadStatus LoadElf64Module(const uint8_t* image, uint32_t image_size,
     }
     total_memory_size += segment.memory_size;
     const uint64_t segment_end = segment.virtual_address + segment.memory_size;
+    if (segment_end > maximum_address) maximum_address = segment_end;
     for (uint32_t prior = 0; prior < segment_count; ++prior) {
       const uint64_t prior_end =
           segments[prior].virtual_address + segments[prior].memory_size;
@@ -157,6 +159,7 @@ ElfLoadStatus LoadElf64Module(const uint8_t* image, uint32_t image_size,
     return ElfLoadStatus::kTargetFailure;
   }
   loaded->entry_point = entry;
+  loaded->maximum_address = maximum_address;
   loaded->segment_count = segment_count;
   return ElfLoadStatus::kOk;
 }

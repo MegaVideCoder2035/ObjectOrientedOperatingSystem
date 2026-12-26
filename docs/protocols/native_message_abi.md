@@ -40,6 +40,7 @@ memory. The kernel validates every user pointer and length before it writes.
 | 15 | `DeviceMmioRead` | `rdi` = device handle, `rsi` = virtio region type (1-4), `rdx` = region-relative offset, `r10` = width (1, 2, or 4), `r8` = output value address (u32) |
 | 16 | `DeviceMmioWrite` | `rdi` = device handle, `rsi` = virtio region type (1-4), `rdx` = region-relative offset, `r10` = width (1, 2, or 4), `r8` = value (u32) |
 | 17 | `DevicePciSetBusMaster` | `rdi` = device handle, `rsi` = enabled (0 or 1) |
+| 18 | `HeapExpand` | `rdi` = requested byte count, `rsi` = output base address (u64) |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -86,8 +87,19 @@ common-config queue-enable check for the same process and capability. Disabling
 requires the driver to disable that queue first; DMA pages cannot be freed
 while bus mastering remains enabled.
 
+`HeapExpand` adds page-rounded, writable user pages at the end of the caller's
+heap range and writes the first virtual address to `rsi`. The range is set by
+the kernel at ELF process launch after the highest loaded segment and ends
+before the reserved user stack. A single request is limited to 64 MiB. It is
+available only to launched user processes with an initialized heap; kernel
+processes and hand-built smoke processes without a heap receive an error. The
+kernel maps pages only into the caller's address space and advances the heap
+break after the full extent is mapped.
+
 `Yield`, `Close`, and `Exit` stay as syscalls. Device operations use syscalls
 because they require kernel mediation and are scoped by a device capability.
+`HeapExpand` is also a syscall because it changes the caller's page mappings;
+allocation policy remains in the userspace runtime.
 
 ## Handles
 

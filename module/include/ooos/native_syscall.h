@@ -25,6 +25,7 @@ enum class NativeSyscall : uint64_t {
   kDeviceMmioRead = 15,
   kDeviceMmioWrite = 16,
   kDevicePciSetBusMaster = 17,
+  kHeapExpand = 18,
 };
 
 }  // namespace ooos::module

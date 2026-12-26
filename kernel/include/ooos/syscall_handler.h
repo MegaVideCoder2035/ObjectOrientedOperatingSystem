@@ -57,6 +57,12 @@ struct DeviceMmioOperations {
                          uint32_t value);
 };
 
+struct UserHeapOperations {
+  void* context;
+  bool (*expand)(void* context, ObjectId process, uint64_t size,
+                 uint64_t* out_base);
+};
+
 // Result of one native message syscall. The kernel applies the wakes, then
 // blocks the caller when `blocked` is true. `status` is the value for rax.
 struct SyscallOutcome {
@@ -79,7 +85,9 @@ class SyscallHandler {
                   const DevicePciOperations& device_pci =
                       DevicePciOperations{nullptr, nullptr, nullptr},
                   const DeviceMmioOperations& device_mmio =
-                      DeviceMmioOperations{nullptr, nullptr, nullptr});
+                      DeviceMmioOperations{nullptr, nullptr, nullptr},
+                  const UserHeapOperations& user_heap =
+                      UserHeapOperations{nullptr, nullptr});
 
   // `registers` is the saved user frame in stub order: rax at index 14, rdi
   // at index 8, rsi at index 9, rdx at index 12, r10 at index 5.
@@ -95,6 +103,7 @@ class SyscallHandler {
   DeviceDmaOperations device_dma_{nullptr, nullptr, nullptr};
   DevicePciOperations device_pci_{nullptr, nullptr, nullptr};
   DeviceMmioOperations device_mmio_{nullptr, nullptr, nullptr};
+  UserHeapOperations user_heap_{nullptr, nullptr};
 };
 
 }  // namespace ooos

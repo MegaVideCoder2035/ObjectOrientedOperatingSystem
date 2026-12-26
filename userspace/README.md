@@ -1,6 +1,16 @@
-# Userspace applications
+# Userspace applications and runtime
 
-User applications and libraries belong under this directory. The application
-build and runtime ABI are not established yet. Kernel startup currently uses
-hand-written machine-code smoke programs; replacing them with repository-built
-ELF applications remains planned work.
+User applications and libraries belong under this directory. The first
+`stdlib` subset exports `malloc` and `free` from `libc/stdlib.cpp`. Each
+process gets its own contiguous user heap range, which grows through syscall
+18 (`HeapExpand`). Heap extents are mapped only into that process. The runtime
+places a `core::Allocator` over each extent and links the allocator pools in
+the process heap; C allocation metadata stays in userspace.
+
+The allocator requests new extents only when existing pools cannot satisfy an
+allocation. Each pool includes one metadata page followed by an arena whose
+size is a whole MiB. There is no userspace heap shrink yet. `malloc(0)` returns
+null, `free(nullptr)` is a no-op, and allocation failure returns null. The
+application build and broader runtime ABI are still being established. Kernel
+startup still has hand-written machine-code smoke processes; replacing them
+with repository-built ELF applications remains planned work.
