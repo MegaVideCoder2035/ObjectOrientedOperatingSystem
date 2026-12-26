@@ -8,7 +8,7 @@ GRUB. The kernel is compiled with the Clang/LLD toolchain built from the
 
 - A checked-out LLVM submodule
 - CMake and Ninja (for building the toolchain)
-- A host C++20 compiler, such as `clang++`, to build the host EROFS image tool
+- A host C++20 compiler, such as `clang++`, to build the host EROFS and OOFS tools
 - GRUB utilities, QEMU, and an ISO creator such as `xorriso` or `genisoimage`
 
 Build the toolchain if `toolchain/install/bin/clang` is not present:
@@ -35,3 +35,14 @@ build the EROFS tool. `make run` starts QEMU and displays a boot
 message in the VGA text buffer. The bootstrap currently establishes identity-mapped 2 MiB
 pages and enters long mode before calling `kmain`; this is deliberately a
 small foundation for adding interrupts, memory management, and drivers.
+
+Build the OOFS host formatter and bootstrap checker with `make tools`. It can
+create an empty-root image using an explicit 32-hex-digit volume UUID:
+
+```sh
+build/tools/oofs format build/example.oofs 4096 00112233445566778899aabbccddeeff
+build/tools/oofs check build/example.oofs
+```
+
+The current checker accepts that bootstrap layout only. File extents, general
+B+ tree traversal, and block-backed ring-3 mounts are still being implemented.

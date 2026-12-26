@@ -277,14 +277,15 @@ OofsDiskStatus DecodeOofsV1BtreePage(
   const uint64_t right_sibling = ooos::wire::Read64(block + 24);
   const uint64_t first_child = ooos::wire::Read64(block + 32);
   const uint32_t per_entry_value_bytes = level == 0 ? value_bytes : 8;
-  if (!ValidBlockPointer(page_block, volume_block_count) || count == 0 ||
-      level > 63 ||
+  if (!ValidBlockPointer(page_block, volume_block_count) ||
+      (count == 0 && level != 0) || level > 63 ||
       key_bytes != expected_key_bytes || generation == 0 ||
       generation > catalog_generation) {
     return OofsDiskStatus::kMalformed;
   }
   if (level == 0) {
     if (value_bytes != expected_value_bytes || first_child != 0 ||
+        (count == 0 && right_sibling != 0) ||
         (right_sibling != 0 &&
          (!ValidBlockPointer(right_sibling, volume_block_count) ||
           right_sibling == page_block))) {

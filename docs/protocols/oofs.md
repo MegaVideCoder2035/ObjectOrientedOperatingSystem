@@ -1,11 +1,12 @@
 # OOFS: Object Oriented File System (v1 design proposal)
 
-**Status:** proposed; no OOFS formatter, driver, or transaction implementation
-exists. The filesystem v2 common envelope and initial field, namespace, and
-range payload codecs are implemented alongside the v4 VFS envelope and
-dispatcher. VFS
-supports directory lookup, paged listing, and create-directory requests. Other
-v4 operations remain unsupported. The design direction is approved: one
+**Status:** v1 format specified; a host tool formats and checks only an empty
+root volume. No ring-3 OOFS driver or transaction implementation exists. The
+filesystem v2 common envelope and initial field, namespace, and range payload
+codecs are implemented alongside the v4 VFS envelope and dispatcher. VFS
+supports directory lookup, paged listing, and create-directory requests for
+the existing v1 path, plus v2 mount, lookup, list, open, and range reads. Other
+v2-backed v4 operations remain unsupported. The design direction is approved: one
 ring-3 VFS process receives every application filesystem request, and one
 ring-3 OOFS driver process serves all OOFS volumes. OOFS records are passive
 dictionary data. A directory does not create a process, thread, endpoint,
@@ -367,10 +368,13 @@ ordered commit protocol above. The journal admission helper's reserved range
 continues to protect blocks 0–17; block 18 root-catalog updates count toward
 the 14-image limit.
 
-`module/oofs_disk_format.cpp` currently implements bounded decoders for the
-superblock pair, root catalog, journal overlay map, object values, directory
-keys, extent records, and v1 B+ tree page-local invariants. It does not read
-blocks, walk complete trees, format volumes, or mutate media.
+`module/oofs_disk_format.cpp` implements bounded decoders for the superblock
+pair, root catalog, journal overlay map, object values, directory keys, extent
+records, and v1 B+ tree page-local invariants. `tools/oofs.cpp` formats a
+zeroed volume with the root object and empty directory index, and checks that
+bootstrap shape. The tool does not yet format user files, check arbitrary tree
+graphs, or replay a committed journal. The ring-3 module still has no block
+reader and does not mutate media.
 
 ### B+ tree pages and keys
 
@@ -397,7 +401,9 @@ right child. Keys are strictly ordered. All page pointers stay within the
 volume and point to the same tree kind. Entry count must fit the page exactly;
 unused bytes at the end are zero. Leaf sibling links point to the next leaf in
 strict key order and are zero only at the final leaf. Traversal is bounded by
-the volume block count; cycles and repeated child pointers are invalid.
+the volume block count; cycles and repeated child pointers are invalid. An
+empty tree uses a zero-entry root leaf with no sibling; non-root pages are
+never empty.
 
 The first tree shapes are:
 
