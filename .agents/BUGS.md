@@ -712,3 +712,36 @@ full are still open boundaries.
   before the persistent mount path. The image target now depends on a phony
   force prerequisite and is recreated on each check. Two consecutive
   `make -C kernel check` runs passed with a 65,536-byte test image.
+
+## VFS-to-OOFS virtio persistence review (2026-12-27)
+
+- Finding 65 (fixed): the v2 VFS mount path published a stale staging folder
+  tree after a successful lazy OOFS mount. A folder created immediately before
+  the mount then became invalid. Seed the staging tree from the current tree
+  before publishing the v2 route.
+- Finding 66 (fixed): successful virtio writes reported zero transferred bytes,
+  although OOFS verifies completion against the full write length. The journal
+  treated the first metadata write as an ambiguous outcome. Successful reads
+  and writes now report the requested byte count; flush reports zero.
+- Finding 67 (fixed): VFS encoded the filesystem v2 read-range length into a
+  two-byte scratch buffer, while the codec emits a u32. VFS now provides the
+  complete four-byte payload buffer.
+- Finding 68 (fixed): VFS rejected OOFS read replies because it required a
+  logical-size field that the read operation does not return. It now validates
+  the returned object ID and exact requested byte count.
+- Finding 69 (fixed): journal recovery and read-view mount used several 4 KiB
+  local arrays. The nested mount path overflowed the ring-3 OOFS stack. These
+  buffers now use scratch within the caller-allocated mutation workspace.
+- Finding 70 (fixed): kernel Make did not list OOFS journal and volume sources
+  as dependencies of the embedded OOFS ELF. A changed service could remain
+  stale in the boot image. The target now names the relevant sources and
+  headers.
+- Finding 71 (fixed): the persistent-image verifier classified its own mode as
+  a small fault-injection fixture and tried mounting the 128-block image as 32
+  blocks. The verifier now uses the formatted image geometry.
+
+The QEMU check now mounts a formatted virtio disk through VFS and OOFS, creates
+and writes a file through VFS, verifies the image, restarts QEMU with the same
+disk, reads the file through VFS again, and verifies the image a second time.
+Both guest boots and host image checks pass. Device-level interrupted-write
+testing remains outstanding.

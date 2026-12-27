@@ -78,9 +78,12 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Mount(
   volume_block_count_ = partition_block_count / blocks_per_volume_block;
   if (volume_block_count_ <= kOofsV1FirstTreePageBlock)
     return OofsReadOnlyStatus::kOutOfRange;
-
-  uint8_t first[kOofsV1FilesystemBlockBytes]{};
-  uint8_t second[kOofsV1FilesystemBlockBytes]{};
+  uint8_t* first = mount_scratch_ == nullptr
+                       ? scratch_
+                       : mount_scratch_->first_superblock;
+  uint8_t* second = mount_scratch_ == nullptr
+                        ? mount_scratch_fallback_
+                        : mount_scratch_->second_superblock;
   OofsReadOnlyStatus status = ReadDeviceBlock(0, false, first);
   if (status != OofsReadOnlyStatus::kOk) return status;
   status = ReadDeviceBlock(1, false, second);
@@ -92,21 +95,18 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Mount(
   if (superblock.volume_block_count != volume_block_count_)
     return OofsReadOnlyStatus::kMalformed;
 
-  uint8_t journal_header[kOofsV1FilesystemBlockBytes]{};
-  uint8_t journal_marker[kOofsV1FilesystemBlockBytes]{};
-  status = ReadDeviceBlock(2, false, journal_header);
+  status = ReadDeviceBlock(2, false, first);
   if (status != OofsReadOnlyStatus::kOk) return status;
-  status = ReadDeviceBlock(17, false, journal_marker);
+  status = ReadDeviceBlock(17, false, second);
   if (status != OofsReadOnlyStatus::kOk) return status;
   status = MapDiskStatus(DecodeOofsV1Journal(
-      journal_header, journal_marker, volume_block_count_, &journal_));
+      first, second, volume_block_count_, &journal_));
   if (status != OofsReadOnlyStatus::kOk) return status;
 
-  uint8_t catalog_block[kOofsV1FilesystemBlockBytes]{};
-  status = ReadDeviceBlock(kOofsV1RootCatalogBlock, true, catalog_block);
+  status = ReadDeviceBlock(kOofsV1RootCatalogBlock, true, scratch_);
   if (status != OofsReadOnlyStatus::kOk) return status;
   status = MapDiskStatus(DecodeOofsV1RootCatalog(
-      catalog_block, volume_block_count_, &catalog_));
+      scratch_, volume_block_count_, &catalog_));
   if (status != OofsReadOnlyStatus::kOk) return status;
   catalog_generation_ = catalog_.generation;
   if (catalog_.allocation_bitmap_root != 0) {

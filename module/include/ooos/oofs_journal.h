@@ -11,6 +11,12 @@ constexpr uint32_t kOofsBlockBytes = 4096;
 constexpr uint32_t kOofsJournalMaximumMetadataBlocks = 14;
 constexpr uint64_t kOofsFirstAllocatableBlock = 18;
 
+struct OofsJournalScratch {
+  uint8_t header[kOofsBlockBytes];
+  uint8_t marker[kOofsBlockBytes];
+  uint8_t image[kOofsBlockBytes];
+};
+
 enum class OofsMetadataPlanStatus {
   kOk,
   kNotInitialized,
@@ -69,6 +75,7 @@ class OofsJournalStore {
                                OofsJournalWriteBlock write_block,
                                OofsJournalFlush flush, void* context,
                                uint64_t volume_block_count);
+  void SetScratch(OofsJournalScratch* scratch) { scratch_ = scratch; }
   OofsJournalStatus Recover();
   OofsJournalStatus Commit(const OofsMetadataPlan& plan);
 
@@ -80,6 +87,7 @@ class OofsJournalStore {
   OofsJournalFlush flush_ = nullptr;
   void* context_ = nullptr;
   uint64_t volume_block_count_ = 0;
+  OofsJournalScratch* scratch_ = nullptr;
 };
 
 }  // namespace ooos::module

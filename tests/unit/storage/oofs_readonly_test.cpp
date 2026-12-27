@@ -190,6 +190,7 @@ void BuildImage(uint64_t block_count = kBlockCount) {
 int ReadFileFromFormattedImage() {
   BuildImage();
   OofsReadOnlyVolume volume;
+  volume.SetMountScratch(&g_mutation_workspace.readonly_mount);
   OOOS_CHECK(volume.Mount(ReadImage, nullptr, 0, kBlockCount, kBlockBytes, 0,
                           kBlockCount) == OofsReadOnlyStatus::kOk);
   const uint8_t name[] = {'n', 'o', 't', 'e'};

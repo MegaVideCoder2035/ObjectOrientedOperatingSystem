@@ -156,18 +156,23 @@ OofsVolumeStatus OofsVolume::Mount(
   device_blocks_per_oofs_block_ =
       kOofsV1FilesystemBlockBytes / device_block_size;
   volume_block_count_ = partition_block_count / device_blocks_per_oofs_block_;
+  if (workspace_ != nullptr)
+    reader_.SetMountScratch(&workspace_->readonly_mount);
   if (partition_block_count % device_blocks_per_oofs_block_ != 0 ||
       volume_block_count_ <= kOofsV1FirstTreePageBlock) {
     return OofsVolumeStatus::kOutOfRange;
   }
-  OofsJournalStatus journal_status = journal_.Initialize(
-      JournalReadBlock, JournalWriteBlock, JournalFlush, this,
-      volume_block_count_);
-  if (journal_status != OofsJournalStatus::kOk)
-    return MapJournalStatus(journal_status);
-  journal_status = journal_.Recover();
-  if (journal_status != OofsJournalStatus::kOk)
-    return MapJournalStatus(journal_status);
+  if (workspace_ != nullptr) {
+    OofsJournalStatus journal_status = journal_.Initialize(
+        JournalReadBlock, JournalWriteBlock, JournalFlush, this,
+        volume_block_count_);
+    if (journal_status != OofsJournalStatus::kOk)
+      return MapJournalStatus(journal_status);
+    journal_.SetScratch(&workspace_->journal);
+    journal_status = journal_.Recover();
+    if (journal_status != OofsJournalStatus::kOk)
+      return MapJournalStatus(journal_status);
+  }
   const OofsReadOnlyStatus read_status = reader_.Mount(
       read_blocks_, context_, device_first_block_, device_block_count_,
       device_block_size_, partition_first_block_, partition_block_count_);

@@ -18,6 +18,7 @@ SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/service_manager.o $(BUILD)/process_stubs.o
 
 SHARED_OBJECTS += $(BUILD)/filesystem_protocol.o
+SHARED_OBJECTS += $(BUILD)/filesystem_v2_protocol.o
 SHARED_OBJECTS += $(BUILD)/vfs_file_protocol.o
 SHARED_OBJECTS += $(BUILD)/vfs_object_protocol.o
 SHARED_OBJECTS += $(BUILD)/vfs_object_operations.o
@@ -120,6 +121,11 @@ $(BUILD)/folder_protocol.o: $(ROOT)/kernel/folder_protocol.cpp \
 
 $(BUILD)/filesystem_protocol.o: $(ROOT)/module/protocols/filesystem_protocol.cpp \
 	$(ROOT)/module/include/ooos/filesystem_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/filesystem_v2_protocol.o: $(ROOT)/module/protocols/filesystem_v2_protocol.cpp \
+	$(ROOT)/module/include/ooos/filesystem_v2_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 

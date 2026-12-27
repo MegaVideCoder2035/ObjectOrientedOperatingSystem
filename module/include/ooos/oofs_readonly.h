@@ -32,12 +32,21 @@ struct OofsReadOnlyEntry {
   uint8_t name[kOofsV1DirectoryKeyBytes - 9];
 };
 
+struct OofsReadOnlyMountScratch {
+  uint8_t first_superblock[kOofsV1FilesystemBlockBytes];
+  uint8_t second_superblock[kOofsV1FilesystemBlockBytes];
+};
+
 // Bounded, read-only OOFS access over a synchronous block reader. The caller
 // owns the block service connection and supplies one device-block read at a
 // time. A volume object stores no pointers into caller buffers.
 class OofsReadOnlyVolume {
  public:
   OofsReadOnlyVolume() = default;
+
+  void SetMountScratch(OofsReadOnlyMountScratch* scratch) {
+    mount_scratch_ = scratch;
+  }
 
   OofsReadOnlyStatus Mount(OofsReadDeviceBlocks read_blocks, void* context,
                            uint64_t device_first_block,
@@ -84,10 +93,12 @@ class OofsReadOnlyVolume {
   uint32_t device_blocks_per_oofs_block_ = 0;
   uint64_t volume_block_count_ = 0;
   uint64_t catalog_generation_ = 0;
+  OofsReadOnlyMountScratch* mount_scratch_ = nullptr;
   OofsV1RootCatalogView catalog_{};
   OofsV1JournalView journal_{};
   bool mounted_ = false;
   uint8_t scratch_[kOofsV1FilesystemBlockBytes]{};
+  uint8_t mount_scratch_fallback_[kOofsV1FilesystemBlockBytes]{};
 };
 
 }  // namespace ooos::module

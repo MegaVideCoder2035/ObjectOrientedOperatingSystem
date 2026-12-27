@@ -119,7 +119,8 @@ int main(int argc, char** argv) {
   const std::string mode(argv[1]);
   const bool fault_image = mode.find("fault") != std::string::npos ||
                            mode.find("interrupt") != std::string::npos ||
-                           mode.find("verify-") == 0;
+                           (mode.find("verify-") == 0 &&
+                            mode != "verify-persistent");
   const bool group_image = mode.find("group-") == 0;
   const bool multi_extent_image = mode.find("multi-") == 0;
   const uint64_t image_blocks =
@@ -133,6 +134,36 @@ int main(int argc, char** argv) {
   if (!Check(mount_status == ooos::module::OofsVolumeStatus::kOk,
              "mount failed")) {
     return 1;
+  }
+
+  if (mode == "verify-persistent") {
+    constexpr uint8_t kProofName[] = {'p', 'r', 'o', 'o', 'f'};
+    constexpr char kProofContents[] = "OOOS disk survived restart\n";
+    ooos::module::OofsReadOnlyEntry entry{};
+    uint8_t contents[sizeof(kProofContents) - 1]{};
+    uint32_t bytes_read = 0;
+    if (!Check(volume.Lookup(1, kProofName, sizeof(kProofName), &entry) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "VFS proof file missing from formatted image") ||
+        !Check(entry.kind == 2 &&
+                   entry.logical_size == sizeof(kProofContents) - 1,
+               "VFS proof file metadata differs") ||
+        !Check(volume.ReadRange(entry.object_id, 0, contents, sizeof(contents),
+                                &bytes_read) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "VFS proof file read failed") ||
+        !Check(bytes_read == sizeof(contents),
+               "VFS proof file read was short")) {
+      return 1;
+    }
+    for (uint32_t index = 0; index < sizeof(contents); ++index) {
+      if (!Check(contents[index] == static_cast<uint8_t>(kProofContents[index]),
+                 "VFS proof contents differ after QEMU restart")) {
+        return 1;
+      }
+    }
+    std::cout << "PASS oofs.qemu_persistent_proof\n";
+    return 0;
   }
 
   const uint8_t fault_name[] = {'f', 'a', 'u', 'l', 't'};

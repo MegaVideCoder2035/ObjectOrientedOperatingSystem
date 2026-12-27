@@ -212,16 +212,21 @@ FilesystemV2CodecStatus ValidateFilesystemV2Request(
       return DecodeFilesystemV2EnumerationLimit(
           request.payload, request.payload_length, &maximum_entries);
     }
-    case FilesystemV2Operation::kLookup:
+    case FilesystemV2Operation::kLookup: {
+      FilesystemV2ComponentRequest component{};
+      if (request.object_id != 0 || request.parent_id == 0 ||
+          request.offset != 0 || request.expected_revision != 0 ||
+          request.transaction_id != 0) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      return DecodeFilesystemV2ComponentPayload(
+          request.payload, request.payload_length, &component);
+    }
     case FilesystemV2Operation::kCreateFile:
     case FilesystemV2Operation::kCreateDirectory: {
       FilesystemV2ComponentRequest component{};
       if (request.object_id != 0 || request.parent_id == 0 ||
-          request.offset != 0 ||
-          (request.operation == FilesystemV2Operation::kLookup &&
-           (request.expected_revision != 0 || request.transaction_id != 0)) ||
-          (request.operation != FilesystemV2Operation::kLookup &&
-           request.expected_revision == 0)) {
+          request.offset != 0 || request.transaction_id != 0) {
         return FilesystemV2CodecStatus::kInvalidFrame;
       }
       return DecodeFilesystemV2ComponentPayload(

@@ -94,32 +94,32 @@ OofsJournalStatus OofsJournalStore::ReadJournal(
 }
 
 OofsJournalStatus OofsJournalStore::Recover() {
-  if (read_block_ == nullptr || write_block_ == nullptr || flush_ == nullptr)
+  if (read_block_ == nullptr || write_block_ == nullptr || flush_ == nullptr ||
+      scratch_ == nullptr)
     return OofsJournalStatus::kInvalidArgument;
-  uint8_t header[kOofsBlockBytes]{};
-  uint8_t marker[kOofsBlockBytes]{};
   OofsV1JournalView journal{};
-  OofsJournalStatus status = ReadJournal(&journal, header, marker);
+  OofsJournalStatus status =
+      ReadJournal(&journal, scratch_->header, scratch_->marker);
   if (status != OofsJournalStatus::kOk) return status;
   if (!journal.committed) return OofsJournalStatus::kOk;
 
-  uint8_t image[kOofsBlockBytes]{};
   for (uint32_t index = 0; index < journal.image_count; ++index) {
-    if (!read_block_(context_, 3 + index, image) ||
-        !write_block_(context_, journal.home_blocks[index], image)) {
+    if (!read_block_(context_, 3 + index, scratch_->image) ||
+        !write_block_(context_, journal.home_blocks[index], scratch_->image)) {
       return OofsJournalStatus::kOutcomeUnknown;
     }
   }
   if (!flush_(context_)) return OofsJournalStatus::kOutcomeUnknown;
-  ClearBlock(marker);
-  if (!write_block_(context_, 17, marker) || !flush_(context_))
+  ClearBlock(scratch_->marker);
+  if (!write_block_(context_, 17, scratch_->marker) || !flush_(context_))
     return OofsJournalStatus::kOutcomeUnknown;
   return OofsJournalStatus::kOk;
 }
 
 OofsJournalStatus OofsJournalStore::Commit(const OofsMetadataPlan& plan) {
   if (read_block_ == nullptr || write_block_ == nullptr || flush_ == nullptr ||
-      plan.volume_block_count() != volume_block_count_ || plan.count() == 0) {
+      scratch_ == nullptr || plan.volume_block_count() != volume_block_count_ ||
+      plan.count() == 0) {
     return OofsJournalStatus::kInvalidArgument;
   }
   if (plan.count() > kOofsJournalMaximumMetadataBlocks)
@@ -127,8 +127,8 @@ OofsJournalStatus OofsJournalStore::Commit(const OofsMetadataPlan& plan) {
   OofsJournalStatus recovered = Recover();
   if (recovered != OofsJournalStatus::kOk) return recovered;
 
-  uint8_t header[kOofsBlockBytes]{};
-  uint8_t marker[kOofsBlockBytes]{};
+  uint8_t* const header = scratch_->header;
+  uint8_t* const marker = scratch_->marker;
   if (!read_block_(context_, 2, header)) return OofsJournalStatus::kIoError;
   const uint64_t previous_sequence =
       header[0] == 'O' && header[1] == 'O' && header[2] == 'J' &&

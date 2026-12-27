@@ -555,6 +555,10 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
         bool mounted = false;
         if (binding->protocol_version ==
             ooos::kFilesystemProtocolVersion2) {
+          // The legacy path fills this staging tree while enumerating. Native
+          // mounts keep the namespace lazy, so carry the current synthetic
+          // namespace forward before publishing the mount route.
+          g_vfs.staged_folders = g_vfs.folders;
           ooos::module::FilesystemV2Request mount{};
           mount.request_id = request.request_id;
           mount.operation = ooos::module::FilesystemV2Operation::kMount;
@@ -1401,7 +1405,7 @@ ooos::module::VfsObjectStatus HandleObjectReadRange(
           remaining - copied > ooos::module::kFilesystemV2MaximumRangeBytes
               ? ooos::module::kFilesystemV2MaximumRangeBytes
               : remaining - copied;
-      uint8_t payload[2]{};
+      uint8_t payload[sizeof(uint32_t)]{};
       uint16_t payload_length = 0;
       if (ooos::module::EncodeFilesystemV2ReadRangeLength(
               static_cast<uint16_t>(chunk), payload, sizeof(payload),
@@ -1422,8 +1426,7 @@ ooos::module::VfsObjectStatus HandleObjectReadRange(
         return ooos::module::VfsObjectStatus::kIoError;
       if (part.status != ooos::module::FilesystemV2Status::kOk)
         return ooos::module::VfsObjectStatus::kIoError;
-      if (part.object_id != token.object || part.logical_size != token.size ||
-          part.payload_length != chunk) {
+      if (part.object_id != token.object || part.payload_length != chunk) {
         return ooos::module::VfsObjectStatus::kIoError;
       }
       for (uint32_t index = 0; index < chunk; ++index)

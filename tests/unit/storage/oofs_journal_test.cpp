@@ -12,6 +12,7 @@ uint8_t g_blocks[kVolumeBlocks][kOofsBlockBytes]{};
 uint32_t g_write_count = 0;
 uint32_t g_fail_write_number = 0;
 uint32_t g_flush_count = 0;
+OofsJournalScratch g_scratch{};
 
 bool ReadBlock(void*, uint64_t block, uint8_t* output) {
   if (block >= kVolumeBlocks || output == nullptr) return false;
@@ -57,6 +58,7 @@ int CommitInstallsMetadataAndClearsMarker() {
   OofsJournalStore store;
   OOOS_CHECK(store.Initialize(ReadBlock, WriteBlock, Flush, nullptr,
                               kVolumeBlocks) == OofsJournalStatus::kOk);
+  store.SetScratch(&g_scratch);
   uint8_t replacement[kOofsBlockBytes]{};
   replacement[0] = 0xA5;
   OofsMetadataPlan plan = MakePlan(replacement);
@@ -72,6 +74,7 @@ int RecoversAfterDurableMarkerBeforeHomeInstall() {
   OofsJournalStore store;
   OOOS_CHECK(store.Initialize(ReadBlock, WriteBlock, Flush, nullptr,
                               kVolumeBlocks) == OofsJournalStatus::kOk);
+  store.SetScratch(&g_scratch);
   uint8_t replacement[kOofsBlockBytes]{};
   replacement[17] = 0x5A;
   OofsMetadataPlan plan = MakePlan(replacement);
@@ -85,6 +88,7 @@ int RecoversAfterDurableMarkerBeforeHomeInstall() {
   OofsJournalStore restarted;
   OOOS_CHECK(restarted.Initialize(ReadBlock, WriteBlock, Flush, nullptr,
                                   kVolumeBlocks) == OofsJournalStatus::kOk);
+  restarted.SetScratch(&g_scratch);
   OOOS_CHECK(restarted.Recover() == OofsJournalStatus::kOk);
   OOOS_CHECK(g_blocks[18][17] == 0x5A);
   OOOS_CHECK(g_blocks[17][0] == 0);

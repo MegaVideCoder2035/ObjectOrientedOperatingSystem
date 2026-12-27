@@ -45,8 +45,12 @@ This file tracks concrete readability and maintenance work. It complements
   dispatch. Do not duplicate disk parsing or allocation policy in the IPC
   service adapter.
 - `ValidateFilesystemV2Request` rejects opcode/header/payload mismatches before
-  dispatch. Preserve the nonzero expected-revision requirement on mutations
-  and the distinction between object expectations and absent-name expectations.
+  dispatch. CreateFile and CreateDirectory allow a zero parent revision while
+  write/resize still require a nonzero object revision; preserve that boundary
+  and distinguish object expectations from absent-name expectations.
+- OOFS journal and read-view mount scratch buffers live in the caller-provided
+  heap workspace. Keep multi-block scratch out of ring-3 service stacks, and
+  keep the workspace lifetime at least as long as the mounted volume.
 - `OofsMetadataPlan` counts distinct metadata home blocks and borrows 4 KiB
   images until reset. Journal writers must not release or mutate staged images
   between admission and durable installation.

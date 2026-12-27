@@ -488,8 +488,7 @@ bool SubmitBlockRequest(uint32_t device_handle, uint32_t operation,
     for (uint32_t index = 0; index < transfer_bytes; ++index)
       g_reply.data[index] = data[index];
   }
-  g_reply.transferred_bytes =
-      operation == kVirtioBlockRead ? transfer_bytes : 0;
+  g_reply.transferred_bytes = is_flush ? 0 : transfer_bytes;
   return true;
 }
 

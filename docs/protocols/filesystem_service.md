@@ -247,11 +247,16 @@ Namespace and range payloads are also encoded:
   common header.
 
 The request validator enforces header/payload combinations. Unused object,
-parent, revision, offset, and transaction fields are zero. Mutations carry a
-nonzero expected revision. Begin, Commit, Abort, Expect, and QuerySave use the
-transaction/save fields described above; component and value payloads are not
-accepted under unrelated opcodes. Drivers repeat validation at their trust
-boundary and then apply mount policy.
+parent, revision, offset, and transaction fields are zero. Lookup uses a zero
+expected revision. CreateFile and CreateDirectory accept zero when the caller
+does not supply a parent revision; a nonzero value remains available for an
+expected parent revision. The current OOFS driver serializes create operations
+and rechecks name absence, but does not yet enforce that optional parent
+revision. Write and resize mutations require a nonzero expected object revision.
+Begin, Commit, Abort, Expect, and QuerySave use the transaction/save fields
+described above; component and value payloads are not accepted under unrelated
+opcodes. Drivers repeat validation at their trust boundary and then apply mount
+policy.
 
 The v2 codec checks the outer TLV type and length for these value payloads.
 Drivers still perform full bounded deserialization and enforce `oo.` managed

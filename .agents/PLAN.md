@@ -8,10 +8,9 @@ the work required to make it a real, isolated operating system.
 Each milestone has a concrete implementation path, an explicit boundary for
 what is not yet complete, and a reviewable completion condition.
 
-Current priority: complete writable OOFS operations over the block protocol,
-wire VFS mutations through filesystem v2, then verify restart and interrupted
-commit behavior against a flush-capable block image. Preserve current folder v3,
-VFS-file v1, EROFS, and block-protocol v1 behavior while extending them.
+Current priority: finish OOFS transaction, namespace mutation, and recovery
+coverage over the now-working VFS-to-OOFS-to-virtio-blk path. Preserve folder
+v3, VFS-file v1, EROFS, and block-protocol v1 behavior while extending them.
 Generic serialization, wire helpers, object policy, and reusable EROFS image
 parsing live in `core/`; reusable ELF64 parsing is still a core extraction
 goal. The kernel passes selected ring-3 processes a private endpoint
@@ -29,9 +28,9 @@ bugs before adding dependent features.
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
 | Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-20; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO operations, process-local heap growth, kernel-verified filesystem and block-service endpoint registration, and startup v3's optional kernel-bound trusted peer PID | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | General service lifecycle and endpoint connection model |
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
-| Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 supports trusted mount, local directory-ID mapping, enumeration, lookup, range reads, create, write, and resize; ambiguous mutation results fence the mount | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
-| Storage | EROFS is mounted/read through ring-3 VFS; ring-3 RAM and virtio-blk services implement bounded block reads/writes/flush; OOFS reads formatted images and replays a 14-image redo journal; mutable volume code streams copy-on-write through one 4 KiB workspace and supports up to two extents across bitmap groups (256 MiB maximum file size); allocation scans indexed groups, evicts clean bitmap pages from its bounded cache, and journals every changed bitmap page; file-backed integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, full-volume no-space preservation, and journal recovery around the commit marker | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent count and split the extent B+ tree, add on-demand bitmap groups, complete transaction/mutation operations, then validate durable restart and crash recovery on a flush-capable device |
-| Drivers/windowing | First ring-3 hardware service is launched and discovered; QEMU smoke exercises virtio-blk geometry, one-sector write/readback, and flush or explicit unsupported status; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/virtio_blk.cpp`, `module/examples/abi_smoke.cpp`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add hardware error injection; display/input are later Milestone 8 work |
+| Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
+| Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent count and split the extent B+ tree, add on-demand bitmap groups, implement transaction/receipt semantics and additional namespace mutations, then add device-level interrupted-write validation |
+| Drivers/windowing | First ring-3 hardware service is launched and discovered; QEMU smoke exercises virtio-blk geometry, eight-block write/readback, and flush or explicit unsupported status; VFS/OOFS use the same block path for the persistent-disk demonstration; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/virtio_blk.cpp`, `module/examples/abi_smoke.cpp`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add hardware error injection; display/input are later Milestone 8 work |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 | Userspace runtime | Static `libooos_userspace.a` with allocation/sort/search routines, shared freestanding memory/string helpers, and a centralized native syscall wrapper; heap extents are process-local | `userspace/Makefile`, `userspace/include/ooos/user_syscall.h`, `userspace/libc/stdlib.cpp`, `core/runtime.cpp`, `core/allocator.cpp`, syscall 18 | Add I/O libraries and repository-built applications |
 
@@ -473,8 +472,9 @@ other mounted filesystems. Application and library sources belong in
    metadata. A host test fills group 0 and verifies a remounted write allocated
    from group 1. Host fault-injection tests cover failure before the commit
    marker and immediately after attempting to flush it; remount sees the old
-   or recovered new state, respectively. A real persistent-device restart and
-   device-level interrupted-write run remain outstanding.
+   or recovered new state, respectively. A real virtio-backed QEMU disk now
+   survives a complete guest restart through the VFS-to-OOFS path. Device-level
+   interrupted-write validation remains outstanding.
    VFS v4 now routes create-file, write-range, and resize using sender-bound
    tokens and expected revisions. OOFS streams copy-on-write through one 4 KiB
    buffer and supports up to two extents across bitmap groups (256 MiB maximum
@@ -482,9 +482,10 @@ other mounted filesystems. Application and library sources belong in
    extent boundary, reopens the image, shrinks it to one extent, and checks the
    result. Remaining work: general extent counts and B+ tree splits,
    bitmap-index growth and group creation,
-   remove/move, multi-object transaction
-   admission and receipts, VFS end-to-end tests, then persistent-device restart
-   and fault-point validation. Do not add process or endpoint state per record.
+   remove/move, multi-object transaction admission and receipts, additional VFS
+   end-to-end coverage, then device-level fault-point validation. The
+   persistent virtio restart path is demonstrated by `make -C kernel check`.
+   Do not add process or endpoint state per record.
 7. Define a compatibility filesystem-module interface whose files expose
    content through one byte-string field, then mount the existing
    `ByteStringFileSystem` behind that interface.

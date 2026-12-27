@@ -12,6 +12,8 @@ ISO_ROOT := $(BUILD)/iso-root
 KERNEL := $(BUILD)/kernel.elf
 ISO := $(BUILD)/kernel.iso
 VIRTIO_TEST_IMAGE := $(BUILD)/virtio-test.img
+OOFS_TOOL := $(ROOT)/build/tools/oofs
+OOFS_IMAGE_TEST := $(ROOT)/build/tests/integration/oofs_image_test
 
 CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding -fno-builtin \
 	-fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-mmx \
@@ -32,6 +34,12 @@ $(VIRTIO_TEST_IMAGE): FORCE | $(BUILD)
 	truncate -s 64K $@
 
 FORCE:
+
+$(OOFS_TOOL):
+	$(MAKE) -C $(ROOT)/tests $(OOFS_TOOL)
+
+$(OOFS_IMAGE_TEST):
+	$(MAKE) -C $(ROOT)/tests $(OOFS_IMAGE_TEST)
 
 $(BUILD)/boot.o: $(ROOT)/kernel/boot.S | $(BUILD)
 	$(CC) $(ASFLAGS) $< -o $@
@@ -201,6 +209,7 @@ $(ROOT)/build/module/discovery.elf: $(ROOT)/module/Makefile \
 
 $(ROOT)/build/module/vfs.elf: $(ROOT)/module/Makefile \
 	$(ROOT)/module/module.ld $(ROOT)/module/services/vfs.cpp \
+	$(ROOT)/module/protocols/filesystem_v2_protocol.cpp \
 	$(ROOT)/module/services/vfs_namespace.cpp \
 	$(ROOT)/module/services/mount_table.cpp
 	$(MAKE) -C $(ROOT)/module all
@@ -218,6 +227,16 @@ $(ROOT)/build/module/ram_block.elf: $(ROOT)/module/Makefile \
 $(ROOT)/build/module/virtio_blk.elf: $(ROOT)/module/Makefile \
 	$(ROOT)/module/module.ld $(ROOT)/module/services/virtio_blk.cpp \
 	$(ROOT)/module/protocols/block_protocol.cpp
+	$(MAKE) -C $(ROOT)/module all
+
+$(ROOT)/build/module/oofs.elf: $(ROOT)/module/Makefile \
+	$(ROOT)/module/module.ld $(ROOT)/module/services/oofs.cpp \
+	$(ROOT)/module/oofs_volume.cpp $(ROOT)/module/oofs_journal.cpp \
+	$(ROOT)/module/oofs_disk_format.cpp $(ROOT)/module/oofs_readonly.cpp \
+	$(ROOT)/module/protocols/filesystem_v2_protocol.cpp \
+	$(ROOT)/module/include/ooos/oofs_volume.h \
+	$(ROOT)/module/include/ooos/oofs_journal.h \
+	$(ROOT)/module/include/ooos/oofs_readonly.h
 	$(MAKE) -C $(ROOT)/module all
 
 $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
@@ -349,14 +368,17 @@ $(ISO): $(KERNEL) $(ROOT)/kernel/grub.cfg
 
 iso: $(ISO)
 
-check: $(KERNEL) $(VIRTIO_TEST_IMAGE)
+check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	grub-file --is-x86-multiboot $<
 	@$(MAKE) --no-print-directory iso
 	@set -e; serial_log="$(BUILD)/qemu-serial.log"; \
+	restart_log="$(BUILD)/qemu-persistent-restart.log"; \
+	$(OOFS_TOOL) format "$(VIRTIO_TEST_IMAGE)" 128 \
+		00000000000000000000000000000007; \
 	rm -f "$$serial_log"; \
-	timeout 5s qemu-system-x86_64 -machine q35,accel=tcg \
+	timeout 15s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
-		-drive if=none,id=blk0,file="$(VIRTIO_TEST_IMAGE)",format=raw \
+		-drive if=none,id=blk0,file="$(VIRTIO_TEST_IMAGE)",format=raw,cache=writeback \
 		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
 		-cdrom "$(ISO)" -display none \
 		-serial "file:$$serial_log" -no-reboot -no-shutdown >/dev/null 2>&1 || true; \
@@ -424,6 +446,18 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE)
 	grep -F "OOOS: syscall rejected invalid handle" "$$serial_log"; \
 	grep -F "OOOS: syscall rejected closed handle" "$$serial_log"; \
 	grep -F "OOOS: syscall rejected unknown syscall" "$$serial_log"; \
+	$(OOFS_IMAGE_TEST) verify-persistent "$(VIRTIO_TEST_IMAGE)"; \
+	$(OOFS_TOOL) check "$(VIRTIO_TEST_IMAGE)"; \
+	rm -f "$$restart_log"; \
+	timeout 15s qemu-system-x86_64 -machine q35,accel=tcg \
+		-device intel-iommu,intremap=off -m 128M \
+		-drive if=none,id=blk0,file="$(VIRTIO_TEST_IMAGE)",format=raw,cache=writeback \
+		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
+		-cdrom "$(ISO)" -display none \
+		-serial "file:$$restart_log" -no-reboot -no-shutdown >/dev/null 2>&1 || true; \
+	grep -F "OOOS: module ABI smoke process exited" "$$restart_log"; \
+	$(OOFS_IMAGE_TEST) verify-persistent "$(VIRTIO_TEST_IMAGE)"; \
+	$(OOFS_TOOL) check "$(VIRTIO_TEST_IMAGE)"; \
 	echo "QEMU boot check passed: $$serial_log"
 
 run: $(ISO)

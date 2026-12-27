@@ -27,6 +27,8 @@ struct OofsMutationWorkspace {
 
   uint8_t data[kOofsV1FilesystemBlockBytes];
   BitmapState bitmap_states[kOofsV1MutationBitmapStateCount];
+  OofsJournalScratch journal;
+  OofsReadOnlyMountScratch readonly_mount;
 };
 
 using OofsWriteDeviceBlocks = bool (*)(void* context, uint64_t first_block,

@@ -5,6 +5,7 @@
 #include "ooos/discovery_protocol.h"
 #include "ooos/folder_protocol.h"
 #include "ooos/filesystem_protocol.h"
+#include "ooos/filesystem_v2_protocol.h"
 #include "ooos/module_smoke_protocol.h"
 #include "ooos/vfs_file_protocol.h"
 #include "ooos/vfs_object_protocol.h"
@@ -149,6 +150,88 @@ bool VfsObjectListCall(uint32_t send_handle, uint32_t reply_receive,
   request.payload_length = sizeof(payload);
   request.payload = payload;
   return VfsObjectCall(send_handle, reply_receive, request, reply);
+}
+
+bool LookupServiceEndpoint(uint32_t discovery_send, uint32_t reply_receive,
+                           uint32_t reply_endpoint, const char* name,
+                           uint32_t* endpoint) {
+  if (name == nullptr || endpoint == nullptr) return false;
+  uint32_t name_length = 0;
+  while (name[name_length] != '\0') ++name_length;
+  if (name_length == 0 || name_length > ooos::kMaximumServiceName) return false;
+  for (uint32_t attempt = 0; attempt < 128; ++attempt) {
+    ooos::DiscoveryRequestMessage request{};
+    request.version = ooos::kDiscoveryProtocolVersion;
+    request.request_id = 0x50535400u + attempt;
+    request.request = ooos::DiscoveryRequest::kLookup;
+    request.reply_endpoint = reply_endpoint;
+    request.name_length = name_length;
+    for (uint32_t index = 0; index < name_length; ++index)
+      request.name[index] = name[index];
+    uint8_t request_wire[ooos::kMaximumDiscoveryMessageSize]{};
+    uint32_t request_length = 0;
+    if (ooos::EncodeDiscoveryRequest(request, request_wire,
+                                     sizeof(request_wire), &request_length) !=
+            ooos::DiscoveryProtocolStatus::kOk ||
+        Call(kSend, discovery_send, reinterpret_cast<uint64_t>(request_wire),
+             request_length) != 0) return false;
+    uint8_t reply_wire[ooos::kMaximumDiscoveryMessageSize]{};
+    uint32_t reply_length = 0;
+    if (Call(kReceive, reply_receive, reinterpret_cast<uint64_t>(reply_wire),
+             sizeof(reply_wire),
+             reinterpret_cast<uint64_t>(&reply_length)) != 0) return false;
+    ooos::DiscoveryReplyMessage reply{};
+    if (ooos::DecodeDiscoveryReply(reply_wire, reply_length, &reply) !=
+            ooos::DiscoveryProtocolStatus::kOk ||
+        reply.request_id != request.request_id) return false;
+    if (reply.status == ooos::ServiceStatus::kOk) {
+      *endpoint = reply.endpoint;
+      return *endpoint != 0;
+    }
+    if (reply.status != ooos::ServiceStatus::kNotFound || Call(kYield) != 0)
+      return false;
+  }
+  return false;
+}
+
+bool FolderCall(uint32_t send_handle, uint32_t reply_receive,
+                uint32_t reply_endpoint, ooos::FolderRequestMessage request,
+                ooos::FolderReplyMessage* reply) {
+  request.version = ooos::kFolderProtocolVersion;
+  request.reply_endpoint = reply_endpoint;
+  uint8_t request_wire[ooos::kMaximumFolderMessageSize]{};
+  uint32_t request_length = 0;
+  if (ooos::EncodeFolderRequest(request, request_wire, sizeof(request_wire),
+                                &request_length) !=
+          ooos::FolderProtocolStatus::kOk ||
+      Call(kSend, send_handle, reinterpret_cast<uint64_t>(request_wire),
+           request_length) != 0) return false;
+  uint8_t reply_wire[18]{};
+  uint32_t reply_length = 0;
+  return Call(kReceive, reply_receive, reinterpret_cast<uint64_t>(reply_wire),
+              sizeof(reply_wire), reinterpret_cast<uint64_t>(&reply_length)) ==
+             0 &&
+         ooos::DecodeFolderReply(reply_wire, reply_length, reply) ==
+             ooos::FolderProtocolStatus::kOk &&
+         reply->request_id == request.request_id;
+}
+
+bool MountFolderWhenBindingsArrive(uint32_t send_handle,
+                                   uint32_t reply_receive,
+                                   uint32_t reply_endpoint,
+                                   ooos::FolderRequestMessage request,
+                                   ooos::FolderReplyMessage* reply) {
+  if (reply == nullptr) return false;
+  for (uint32_t attempt = 0; attempt < 128; ++attempt) {
+    request.request_id = 0x50535403u + attempt;
+    if (!FolderCall(send_handle, reply_receive, reply_endpoint, request,
+                    reply)) {
+      return false;
+    }
+    if (reply->status != ooos::ServiceStatus::kInvalidMount) return true;
+    if (Call(kYield) != 0) return false;
+  }
+  return true;
 }
 
 }  // namespace
@@ -564,23 +647,24 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
                  &g_block_reply) ||
       g_block_reply.status != ooos::module::BlockStatus::kOk ||
-      g_block_reply.block_size != 512 || g_block_reply.total_blocks != 128) {
+      g_block_reply.block_size != 512 || g_block_reply.total_blocks != 1024) {
     Fail();
   }
+  const uint64_t virtio_smoke_block = g_block_reply.total_blocks - 8;
   g_block_request = ooos::module::BlockRequest{};
   g_block_request.version = ooos::module::kBlockProtocolVersion;
   g_block_request.request_id = 0x56424c21u;
   g_block_request.operation = ooos::module::BlockOperation::kWrite;
   g_block_request.reply_endpoint = reply_endpoint;
-  g_block_request.first_block = 7;
-  g_block_request.block_count = 1;
-  g_block_request.data_length = 512;
+  g_block_request.first_block = virtio_smoke_block;
+  g_block_request.block_count = 8;
+  g_block_request.data_length = 4096;
   for (uint32_t index = 0; index < g_block_request.data_length; ++index)
     g_block_request.data[index] = static_cast<uint8_t>(index ^ 0xA5);
   if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
                  &g_block_reply) ||
       g_block_reply.status != ooos::module::BlockStatus::kOk ||
-      g_block_reply.transferred_bytes != 0) {
+      g_block_reply.transferred_bytes != 4096) {
     Fail();
   }
   g_block_request = ooos::module::BlockRequest{};
@@ -600,17 +684,29 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   g_block_request.request_id = 0x56424c22u;
   g_block_request.operation = ooos::module::BlockOperation::kRead;
   g_block_request.reply_endpoint = reply_endpoint;
-  g_block_request.first_block = 7;
-  g_block_request.block_count = 1;
+  g_block_request.first_block = virtio_smoke_block;
+  g_block_request.block_count = 8;
   if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
                  &g_block_reply) ||
       g_block_reply.status != ooos::module::BlockStatus::kOk ||
-      g_block_reply.transferred_bytes != 512) {
+      g_block_reply.transferred_bytes != 4096) {
     Fail();
   }
-  for (uint32_t index = 0; index < 512; ++index) {
+  for (uint32_t index = 0; index < 4096; ++index) {
     if (g_block_reply.data[index] != static_cast<uint8_t>(index ^ 0xA5))
       Fail();
+  }
+  for (uint32_t attempt = 0; attempt < 4; ++attempt) {
+    g_block_request = ooos::module::BlockRequest{};
+    g_block_request.version = ooos::module::kBlockProtocolVersion;
+    g_block_request.operation = ooos::module::BlockOperation::kFlush;
+    g_block_request.reply_endpoint = reply_endpoint;
+    if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
+                   &g_block_reply) ||
+      g_block_reply.status != ooos::module::BlockStatus::kOk ||
+      g_block_reply.transferred_bytes != 0) {
+      Fail();
+    }
   }
   (void)Call(kClose, virtio_block_send);
 
@@ -934,6 +1030,164 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       vfs_read_reply.total_length != 10 || vfs_read_reply.data_length != 3 ||
       vfs_read_reply.data[0] != ' ' || vfs_read_reply.data[1] != '1' ||
       vfs_read_reply.data[2] != '\n') {
+    Fail();
+  }
+
+  uint32_t oofs_endpoint = 0;
+  uint32_t block_endpoint = 0;
+  if (!LookupServiceEndpoint(discovery_send, reply_receive, reply_endpoint,
+                             "oofs", &oofs_endpoint) ||
+      !LookupServiceEndpoint(discovery_send, reply_receive, reply_endpoint,
+                             "virtio-blk", &block_endpoint)) {
+    Fail();
+  }
+  ooos::FolderRequestMessage create_storage{};
+  create_storage.request_id = 0x50535401u;
+  create_storage.request = ooos::FolderRequest::kCreate;
+  create_storage.folder = 1;
+  create_storage.name_length = 7;
+  constexpr char kStorageName[] = "storage";
+  for (uint32_t index = 0; index < create_storage.name_length; ++index)
+    create_storage.name[index] = kStorageName[index];
+  ooos::FolderReplyMessage storage_reply{};
+  if (!FolderCall(vfs_send, reply_receive, reply_endpoint, create_storage,
+                  &storage_reply) ||
+      storage_reply.status != ooos::ServiceStatus::kOk) {
+    Fail();
+  }
+
+  uint32_t block_send = 0;
+  if (Call(kOpenSendHandle, block_endpoint,
+           reinterpret_cast<uint64_t>(&block_send)) != 0) {
+    Fail();
+  }
+  ooos::module::BlockRequest geometry{};
+  geometry.version = ooos::module::kBlockProtocolVersion;
+  geometry.request_id = 0x50535402u;
+  geometry.operation = ooos::module::BlockOperation::kGeometry;
+  geometry.reply_endpoint = reply_endpoint;
+  ooos::module::BlockReply geometry_reply{};
+  if (!BlockCall(block_send, reply_receive, geometry, &geometry_reply) ||
+      geometry_reply.status != ooos::module::BlockStatus::kOk ||
+      geometry_reply.block_size != 512 || geometry_reply.total_blocks != 1024) {
+    Fail();
+  }
+
+  uint8_t mount_parameters[20]{};
+  ooos::wire::Write32(mount_parameters, block_endpoint);
+  ooos::wire::Write64(mount_parameters + 4, 0);
+  ooos::wire::Write64(mount_parameters + 12, geometry_reply.total_blocks);
+  ooos::FolderRequestMessage mount_storage{};
+  mount_storage.request_id = 0x50535403u;
+  mount_storage.request = ooos::FolderRequest::kMount;
+  mount_storage.folder = storage_reply.folder;
+  mount_storage.service = oofs_endpoint;
+  mount_storage.parameter_length = sizeof(mount_parameters);
+  for (uint32_t index = 0; index < sizeof(mount_parameters); ++index)
+    mount_storage.parameters[index] = mount_parameters[index];
+  ooos::FolderReplyMessage mount_reply{};
+  if (!MountFolderWhenBindingsArrive(vfs_send, reply_receive, reply_endpoint,
+                                     mount_storage, &mount_reply) ||
+      mount_reply.status != ooos::ServiceStatus::kOk) {
+    Fail();
+  }
+  (void)Call(kClose, block_send);
+
+  constexpr char kProofName[] = "proof";
+  constexpr char kProofContents[] = "OOOS disk survived restart\n";
+  ooos::module::VfsObjectReply proof_reply{};
+  if (!VfsObjectComponentCall(
+          vfs_send, reply_receive, reply_endpoint, 0x50535404u,
+          ooos::module::VfsObjectOperation::kLookup, storage_reply.folder,
+          kProofName, &proof_reply)) {
+    Fail();
+  }
+  bool new_proof = false;
+  if (proof_reply.status == ooos::module::VfsObjectStatus::kNotFound) {
+    if (!VfsObjectComponentCall(
+            vfs_send, reply_receive, reply_endpoint, 0x50535405u,
+            ooos::module::VfsObjectOperation::kCreateFile,
+            storage_reply.folder, kProofName, &proof_reply)) {
+      Fail();
+    }
+    if (proof_reply.status != ooos::module::VfsObjectStatus::kOk) Fail();
+    new_proof = true;
+  } else if (proof_reply.status != ooos::module::VfsObjectStatus::kOk ||
+             proof_reply.payload_length !=
+                 ooos::module::kVfsObjectLookupResultBytes ||
+             proof_reply.payload[0] != static_cast<uint8_t>(
+                 ooos::module::VfsObjectTargetKind::kFile)) {
+    Fail();
+  }
+
+  const bool proof_opened = VfsObjectComponentCall(
+      vfs_send, reply_receive, reply_endpoint, 0x50535406u,
+      ooos::module::VfsObjectOperation::kOpen, storage_reply.folder,
+      kProofName, &proof_reply);
+  if (!proof_opened ||
+      proof_reply.status != ooos::module::VfsObjectStatus::kOk ||
+      proof_reply.payload_length != ooos::module::kVfsObjectOpenResultBytes) {
+    Fail();
+  }
+  const uint64_t proof_token = ooos::wire::Read64(proof_reply.payload);
+  const uint64_t proof_size = ooos::wire::Read64(proof_reply.payload + 8);
+  if (proof_token == 0) Fail();
+
+  if (new_proof || proof_size == 0) {
+    uint8_t write_payload[ooos::module::kVfsObjectWriteRangeHeaderBytes +
+                          sizeof(kProofContents) - 1]{};
+    ooos::wire::Write64(write_payload, proof_token);
+    ooos::wire::Write64(write_payload + 8, 1);
+    ooos::wire::Write64(write_payload + 16, 0);
+    for (uint32_t index = 0; index < sizeof(kProofContents) - 1; ++index)
+      write_payload[ooos::module::kVfsObjectWriteRangeHeaderBytes + index] =
+          static_cast<uint8_t>(kProofContents[index]);
+    ooos::module::VfsObjectRequest write{};
+    write.version = ooos::module::kVfsObjectProtocolVersion;
+    write.request_id = 0x50535407u;
+    write.operation = ooos::module::VfsObjectOperation::kWriteRange;
+    write.reply_endpoint = reply_endpoint;
+    write.payload_length = sizeof(write_payload);
+    write.payload = write_payload;
+    if (!VfsObjectCall(vfs_send, reply_receive, write, &proof_reply) ||
+        proof_reply.status != ooos::module::VfsObjectStatus::kOk) {
+      Fail();
+    }
+  } else if (proof_size != sizeof(kProofContents) - 1) {
+    Fail();
+  }
+
+  uint8_t read_payload[ooos::module::kVfsObjectReadRangeRequestBytes]{};
+  ooos::wire::Write64(read_payload, proof_token);
+  ooos::wire::Write64(read_payload + 8, 0);
+  ooos::wire::Write32(read_payload + 16, sizeof(kProofContents) - 1);
+  ooos::module::VfsObjectRequest read{};
+  read.version = ooos::module::kVfsObjectProtocolVersion;
+  read.request_id = 0x50535408u;
+  read.operation = ooos::module::VfsObjectOperation::kReadRange;
+  read.reply_endpoint = reply_endpoint;
+  read.payload_length = sizeof(read_payload);
+  read.payload = read_payload;
+  if (!VfsObjectCall(vfs_send, reply_receive, read, &proof_reply) ||
+      proof_reply.status != ooos::module::VfsObjectStatus::kOk ||
+      proof_reply.payload_length != sizeof(kProofContents) - 1) {
+    Fail();
+  }
+  for (uint32_t index = 0; index < sizeof(kProofContents) - 1; ++index) {
+    if (proof_reply.payload[index] !=
+        static_cast<uint8_t>(kProofContents[index])) Fail();
+  }
+  uint8_t close_payload[ooos::module::kVfsObjectTokenBytes]{};
+  ooos::wire::Write64(close_payload, proof_token);
+  ooos::module::VfsObjectRequest close{};
+  close.version = ooos::module::kVfsObjectProtocolVersion;
+  close.request_id = 0x50535409u;
+  close.operation = ooos::module::VfsObjectOperation::kClose;
+  close.reply_endpoint = reply_endpoint;
+  close.payload_length = sizeof(close_payload);
+  close.payload = close_payload;
+  if (!VfsObjectCall(vfs_send, reply_receive, close, &proof_reply) ||
+      proof_reply.status != ooos::module::VfsObjectStatus::kOk) {
     Fail();
   }
   (void)Call(kClose, vfs_send);
