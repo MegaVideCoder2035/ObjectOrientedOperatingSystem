@@ -1,0 +1,391 @@
+#include <stddef.h>
+#include <stdint.h>
+#include <limits.h>
+
+#include "errno.h"
+#include "fcntl.h"
+#include "stdio.h"
+#include "stdlib.h"
+#include "string.h"
+#include "unistd.h"
+
+struct ooos_FILE {
+  int descriptor = -1;
+  int flags = 0;
+  char* buffer = nullptr;
+  size_t buffer_length = 0;
+  size_t buffer_offset = 0;
+  uint8_t direction = 0;
+  bool eof = false;
+  bool error = false;
+  ooos_FILE* next = nullptr;
+};
+
+namespace {
+
+constexpr size_t kFileBufferBytes = 4096;
+constexpr uint8_t kNoDirection = 0;
+constexpr uint8_t kReadDirection = 1;
+constexpr uint8_t kWriteDirection = 2;
+constexpr int kStreamReadable = 1;
+constexpr int kStreamWritable = 2;
+
+FILE* g_streams = nullptr;
+
+bool IsStream(FILE* candidate) {
+  for (FILE* stream = g_streams; stream != nullptr; stream = stream->next)
+    if (stream == candidate) return true;
+  return false;
+}
+
+int FlushOutput(FILE* stream) {
+  while (stream->buffer_length != 0) {
+    const ssize_t written =
+        write(stream->descriptor, stream->buffer, stream->buffer_length);
+    if (written < 0) {
+      stream->error = true;
+      return EOF;
+    }
+    if (written == 0) {
+      stream->error = true;
+      errno = EIO;
+      return EOF;
+    }
+    const size_t amount = static_cast<size_t>(written);
+    if (amount < stream->buffer_length) {
+      memmove(stream->buffer, stream->buffer + amount,
+              stream->buffer_length - amount);
+    }
+    stream->buffer_length -= amount;
+  }
+  stream->buffer_offset = 0;
+  return 0;
+}
+
+int DiscardInput(FILE* stream) {
+  if (stream->direction != kReadDirection) return 0;
+  const size_t unread = stream->buffer_length - stream->buffer_offset;
+  if (unread != 0 &&
+      lseek(stream->descriptor, -static_cast<off_t>(unread), SEEK_CUR) < 0) {
+    stream->error = true;
+    return EOF;
+  }
+  stream->buffer_length = 0;
+  stream->buffer_offset = 0;
+  stream->direction = kNoDirection;
+  return 0;
+}
+
+bool ParseMode(const char* mode, int* flags, bool* readable, bool* writable) {
+  if (mode == nullptr || flags == nullptr || readable == nullptr ||
+      writable == nullptr || mode[0] == '\0') {
+    return false;
+  }
+  const char initial = mode[0];
+  if (initial != 'r' && initial != 'w' && initial != 'a') return false;
+  bool plus = false;
+  bool binary = false;
+  uint32_t index = 1;
+  for (; index < 3 && mode[index] != '\0'; ++index) {
+    if (mode[index] == '+' && !plus) plus = true;
+    else if (mode[index] == 'b' && !binary) binary = true;
+    else return false;
+  }
+  if (mode[index] != '\0') return false;
+  *readable = initial == 'r' || plus;
+  *writable = initial != 'r' || plus;
+  if (initial == 'r') {
+    *flags = plus ? O_RDWR : O_RDONLY;
+  } else if (initial == 'w') {
+    *flags = (plus ? O_RDWR : O_WRONLY) | O_CREAT | O_TRUNC;
+  } else {
+    *flags = (plus ? O_RDWR : O_WRONLY) | O_APPEND;
+  }
+  (void)binary;
+  return true;
+}
+
+void UnlinkStream(FILE* target) {
+  FILE** link = &g_streams;
+  while (*link != nullptr) {
+    if (*link == target) {
+      *link = target->next;
+      return;
+    }
+    link = &(*link)->next;
+  }
+}
+
+}  // namespace
+
+extern "C" FILE* fopen(const char* path, const char* mode) {
+  int flags = 0;
+  bool readable = false;
+  bool writable = false;
+  if (!ParseMode(mode, &flags, &readable, &writable)) {
+    errno = EINVAL;
+    return nullptr;
+  }
+  const int descriptor = open(path, flags);
+  if (descriptor < 0) return nullptr;
+
+  auto* stream = static_cast<FILE*>(malloc(sizeof(FILE)));
+  if (stream == nullptr) {
+    (void)close(descriptor);
+    errno = ENOMEM;
+    return nullptr;
+  }
+  *stream = FILE{};
+  stream->buffer = static_cast<char*>(malloc(kFileBufferBytes));
+  if (stream->buffer == nullptr) {
+    (void)close(descriptor);
+    free(stream);
+    errno = ENOMEM;
+    return nullptr;
+  }
+  stream->descriptor = descriptor;
+  stream->flags = (readable ? kStreamReadable : 0) |
+                  (writable ? kStreamWritable : 0);
+  stream->next = g_streams;
+  g_streams = stream;
+  return stream;
+}
+
+extern "C" int fflush(FILE* stream) {
+  if (stream == nullptr) {
+    int result = 0;
+    for (FILE* current = g_streams; current != nullptr;
+         current = current->next) {
+      if (current->direction == kWriteDirection && FlushOutput(current) != 0)
+        result = EOF;
+    }
+    return result;
+  }
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return EOF;
+  }
+  if (stream->direction == kWriteDirection) return FlushOutput(stream);
+  if (stream->direction == kReadDirection) return DiscardInput(stream);
+  return 0;
+}
+
+extern "C" int fclose(FILE* stream) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return EOF;
+  }
+  int result = fflush(stream);
+  int saved_errno = errno;
+  if (close(stream->descriptor) != 0) {
+    result = EOF;
+    saved_errno = errno;
+  }
+  UnlinkStream(stream);
+  free(stream->buffer);
+  free(stream);
+  if (result == EOF) errno = saved_errno;
+  return result;
+}
+
+extern "C" size_t fread(void* buffer, size_t size, size_t count,
+                        FILE* stream) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return 0;
+  }
+  if ((stream->flags & kStreamReadable) == 0) {
+    errno = EBADF;
+    stream->error = true;
+    return 0;
+  }
+  if (size == 0 || count == 0) return 0;
+  if (count > SIZE_MAX / size || buffer == nullptr) {
+    errno = EINVAL;
+    stream->error = true;
+    return 0;
+  }
+  if (stream->direction == kWriteDirection && fflush(stream) != 0) return 0;
+  stream->direction = kReadDirection;
+  const size_t requested = size * count;
+  size_t copied = 0;
+  auto* destination = static_cast<uint8_t*>(buffer);
+  while (copied < requested) {
+    if (stream->buffer_offset == stream->buffer_length) {
+      const ssize_t received =
+          read(stream->descriptor, stream->buffer, kFileBufferBytes);
+      if (received < 0) {
+        stream->error = true;
+        break;
+      }
+      if (received == 0) {
+        stream->eof = true;
+        break;
+      }
+      stream->buffer_offset = 0;
+      stream->buffer_length = static_cast<size_t>(received);
+    }
+    const size_t available = stream->buffer_length - stream->buffer_offset;
+    const size_t remaining = requested - copied;
+    const size_t amount = available < remaining ? available : remaining;
+    memcpy(destination + copied, stream->buffer + stream->buffer_offset,
+           amount);
+    stream->buffer_offset += amount;
+    copied += amount;
+  }
+  return copied / size;
+}
+
+extern "C" size_t fwrite(const void* buffer, size_t size, size_t count,
+                         FILE* stream) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return 0;
+  }
+  if ((stream->flags & kStreamWritable) == 0) {
+    errno = EBADF;
+    stream->error = true;
+    return 0;
+  }
+  if (size == 0 || count == 0) return 0;
+  if (count > SIZE_MAX / size || buffer == nullptr) {
+    errno = EINVAL;
+    stream->error = true;
+    return 0;
+  }
+  if (stream->direction == kReadDirection && DiscardInput(stream) != 0)
+    return 0;
+  stream->direction = kWriteDirection;
+  const size_t requested = size * count;
+  size_t copied = 0;
+  const auto* source = static_cast<const uint8_t*>(buffer);
+  while (copied < requested) {
+    const size_t available = kFileBufferBytes - stream->buffer_length;
+    if (available == 0 && FlushOutput(stream) != 0) break;
+    const size_t space = kFileBufferBytes - stream->buffer_length;
+    const size_t amount =
+        requested - copied < space ? requested - copied : space;
+    memcpy(stream->buffer + stream->buffer_length, source + copied, amount);
+    stream->buffer_length += amount;
+    copied += amount;
+    if (stream->buffer_length == kFileBufferBytes && FlushOutput(stream) != 0)
+      break;
+  }
+  return copied / size;
+}
+
+extern "C" int fseek(FILE* stream, long offset, int whence) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return -1;
+  }
+  if (fflush(stream) != 0) return -1;
+  if (lseek(stream->descriptor, offset, whence) < 0) {
+    stream->error = true;
+    return -1;
+  }
+  stream->eof = false;
+  stream->direction = kNoDirection;
+  return 0;
+}
+
+extern "C" long ftell(FILE* stream) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return -1;
+  }
+  const off_t current = lseek(stream->descriptor, 0, SEEK_CUR);
+  if (current < 0) {
+    stream->error = true;
+    return -1;
+  }
+  if (stream->direction == kReadDirection) {
+    const size_t unread = stream->buffer_length - stream->buffer_offset;
+    if (current < static_cast<off_t>(unread)) {
+      errno = EIO;
+      stream->error = true;
+      return -1;
+    }
+    return current - static_cast<off_t>(unread);
+  }
+  if (stream->direction == kWriteDirection) {
+    const size_t buffered = stream->buffer_length;
+    if (current > LONG_MAX - static_cast<off_t>(buffered)) {
+      errno = EOVERFLOW;
+      return -1;
+    }
+    return current + static_cast<off_t>(buffered);
+  }
+  return current;
+}
+
+extern "C" void rewind(FILE* stream) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return;
+  }
+  (void)fseek(stream, 0, SEEK_SET);
+  stream->error = false;
+}
+
+extern "C" int feof(FILE* stream) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return 0;
+  }
+  return stream->eof ? 1 : 0;
+}
+
+extern "C" int ferror(FILE* stream) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return 0;
+  }
+  return stream->error ? 1 : 0;
+}
+
+extern "C" void clearerr(FILE* stream) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return;
+  }
+  stream->eof = false;
+  stream->error = false;
+}
+
+extern "C" int vfprintf(FILE* stream, const char* format,
+                         va_list arguments) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return -1;
+  }
+  const int length = vsnprintf(nullptr, 0, format, arguments);
+  if (length < 0) {
+    stream->error = true;
+    return -1;
+  }
+  if (length == 0) return 0;
+  auto* text = static_cast<char*>(malloc(static_cast<size_t>(length) + 1));
+  if (text == nullptr) {
+    errno = ENOMEM;
+    stream->error = true;
+    return -1;
+  }
+  if (vsnprintf(text, static_cast<size_t>(length) + 1, format, arguments) !=
+      length) {
+    free(text);
+    stream->error = true;
+    return -1;
+  }
+  const size_t written = fwrite(text, 1, static_cast<size_t>(length), stream);
+  free(text);
+  return written == static_cast<size_t>(length) ? length : -1;
+}
+
+extern "C" int fprintf(FILE* stream, const char* format, ...) {
+  va_list arguments;
+  va_start(arguments, format);
+  const int result = vfprintf(stream, format, arguments);
+  va_end(arguments);
+  return result;
+}

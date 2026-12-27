@@ -75,6 +75,10 @@ This file tracks concrete readability and maintenance work. It complements
   output-count overflow and terminator behavior explicit, avoid unbounded
   padding loops, and reject unsupported conversions instead of emitting
   misleading output.
+- File-only stdio uses a separately allocated buffer per stream and never
+  creates implicit console streams. Preserve descriptor direction changes by
+  rewinding unread input before writes, retain unwritten output after a short
+  transfer, and keep EOF distinct from the stream error flag.
 - Userspace now compiles the shared `core/runtime.cpp` and exposes its memory
   and string functions through `userspace/include/string.h`. Keep one
   implementation so kernel and userspace behavior do not drift.
