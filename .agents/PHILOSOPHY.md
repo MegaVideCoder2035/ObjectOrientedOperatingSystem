@@ -190,4 +190,63 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     binding availability share the envelope. Delivery is nonblocking and
     bounded, and services must be able to reconcile state after a missed event.
 
+34. There three basic kinds of permissions: READ, WRITE and EXECUTE.
+    Other kinds of permissions can be added if necessary.
+    There are such basic kinds of resources: MEMORY (how much memory can be allocated),
+    PROCESS (how many processes can be spawned), CPU (how much of the compute share can be used),
+    STORAGE (how much of permanent storage can be occuped) and so on.
+    This list is by no means exhaustive.
 
+35. For files their semantics is as expected. For directories it is as follows. READ refers to enumerating contents of a folder. WRITE is deleting files from a folder,
+    adding new files and so on. EXECUTE means entering the folder. For services: READ = receive responses from the service, WRITE = send requests to the service,
+    EXECUTE = change service configuration.
+
+36. There are permission tokens. They forms a partially ordered set. There is unique strongest token (the upper bound) such that it is stronger or equal to every token.
+    There is unique weakest token (the lower bound) such that every token is stronger to equal to it.
+
+37. Each user can hold some tokens. No user holds zero tokens. By default, each user holds the unique weakest token. The superuser holds the unique strongest tokens.
+    If a user has two tokens T_1 and T_2 such that T_1 is stronger than or equal to T_2, then token T_2 is droped. This allows user's token list to be as short as possible.
+    Such drop does not change effective user's permissions.
+    The same with process permission token lists.
+
+38. Each file, directory and service has a list of permission tokens for each kind of permissions.
+    User that holds any of the tokens specified in the list has the named permission.
+    Process that holds any of the tokens specified in the list has the named permission.
+    Process can actually exercise the permission if it has it and it is run under a user who has the permission.
+
+39. For each resource the kernel resource usage table speficies how much each token allows of this resource to use.
+    If a user holds some tokens in the list of a resource, their allowed resource is the largest value among those that are prescribed for tokens by the list.
+    The unique weakest token should be always present in each resource share list to set smallest guaranteed resource share.
+    The unique strongest token should be always present in each resource share list to set the largest possible resource share (the effective infinity).
+    Same with process holding some tokens.
+    Process's effective resource share is determined as the *smallest* value of two: of its share and its user share (the user which process is running under).
+
+40. If a user holds a token, all weaker tokens are also automatically held by the user. Same with processes.
+
+41. Kernel resource table resource share list should always be monotonic maps from the permission tokens partially ordered set into the ordered set of non-negative integers.
+
+42. Users form a root tree. Processes as well.
+    Each of a user's token should be dominated by some token that its parent holds. That is unless the user is superuser (superuser is the user's tree root).
+    Same with processes.
+
+43. Each user should have their password, home directory and shell specified upon creation. That does not apply to the superuser.
+    Superuser is never created explicitly, but precreated by installer or inbuilt into the (bootable) image.
+
+44. Token to resource permission table should be given by configuration.
+    Service permission semantics of tokens is initially given by the configuration, but while system is running, is stored in service processes' metadata.
+    File and directory permissions are held in the VFS node's metadata (stored on disk in this or that way depending on the concrete filesystem).
+
+45. All configuration is put inside /configuration directory.
+    This is unless it's configuration of programs that are a part of Linux or Windows compatibility layer, that are ported from other OSes,
+    because they can have their configuration in places dictated by the standards usual for those OSes.
+
+46. Although Linux `sh` and Windows `CMD.EXE` availability is desired as a part of corresponding compatibility layers,
+    neither of them is the main shell. Rather, main shell is simply the interactive (REPL) mode of OOPSL -- Object Oriented Programming Script Language.
+    OOPSL is to be dynamically and strictly typed, support OOOS object format as key feature of its design.
+    It is to be compiled into a stack-register mixed type virtual machine code. Native values of the VM are not bytes or words,
+    but objects. Both parsing, virtual machine bytecode compilation and running the program and performed by single interpreted of OOPSL.
+    They language is to have simple syntax reminiscent of C and Python. It is to be used-friendly and simple to used even if somewhat slow.
+    It is have standard library that support natively all features of OOOS.
+
+47. Whenever a virtual terminal or a terminal emulator is run under a user, the shell of this user is executed inside it,
+    while endpoints that correspond to STDIN, STDOUT and STDERR are passed to the shell.
