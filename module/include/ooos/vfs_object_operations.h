@@ -15,7 +15,7 @@ constexpr uint32_t kVfsObjectListResultHeaderBytes = 10;
 constexpr uint32_t kVfsObjectListEntryHeaderBytes = 18;
 constexpr uint32_t kVfsObjectTokenBytes = 8;
 constexpr uint32_t kVfsObjectOpenResultBytes = 24;
-constexpr uint32_t kVfsObjectDescribeResultBytes = 16;
+constexpr uint32_t kVfsObjectDescribeResultBytes = 32;
 constexpr uint32_t kVfsObjectReadRangeRequestBytes = 20;
 constexpr uint32_t kVfsObjectWriteRangeHeaderBytes = 24;
 constexpr uint32_t kVfsObjectResizeRequestBytes = 24;
@@ -95,6 +95,8 @@ VfsObjectStatus EncodeVfsObjectOpenResult(uint64_t token, uint64_t size,
                                           uint32_t* length);
 VfsObjectStatus EncodeVfsObjectDescribeResult(uint64_t size,
                                               uint64_t revision,
+                                              uint64_t identity,
+                                              uint32_t mount_instance,
                                               uint8_t* output,
                                               uint32_t capacity,
                                               uint32_t* length);

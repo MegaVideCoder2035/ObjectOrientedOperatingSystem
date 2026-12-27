@@ -188,8 +188,10 @@ read-only filesystems report revision zero. Only regular files can be opened.
 CreateDirectory replies with the new global folder ID u32.
 
 Describe and Close use an open-token payload containing token u64. Describe
-replies with size u64 and current revision u64. Writable clients send that
-revision as `expected_revision` with WriteRange and Resize. Successful
+replies with size u64, current revision u64, VFS-scoped file identity u64, and
+mount instance u64. The file identity is stable for that object during one VFS
+lifetime; the mount instance distinguishes routes and remounts. Writable clients
+send the revision as `expected_revision` with WriteRange and Resize. Successful
 mutations reply with the new revision u64 and size u64; clients use those
 values for their next mutation. A conflict leaves the descriptor revision
 unchanged, so the client can Describe and decide whether to retry. ReadRange
@@ -203,6 +205,13 @@ different sender or an unknown token returns `kStaleToken`; an unmounted or
 replaced route returns `kInvalidMount`. The VFS holds 32 tokens and returns
 `kTableFull` when all slots are occupied. `Get` remains unsupported until the
 filesystem driver exposes typed field reads.
+
+The libc `fstat` projection uses the VFS file identity as `st_ino`, the mount
+instance as `st_dev`, and exposes regular-file type, link count 1, byte size,
+and the OOOS `st_revision` extension. `stat` currently accepts regular files.
+Ownership and timestamps are not available. These fixed-width fields provide a
+source-level basis for later Windows `_stat64` and handle-information adapters;
+they do not claim binary compatibility with a Windows CRT structure.
 
 VFS receives a private lifecycle endpoint handle at launch. The kernel sends
 the standard eight-byte process-exit event from its root process to this

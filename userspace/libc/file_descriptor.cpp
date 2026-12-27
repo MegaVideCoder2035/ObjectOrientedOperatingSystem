@@ -13,6 +13,7 @@
 #include "ooos/vfs_object_protocol.h"
 #include "ooos/wire.h"
 #include "stdlib.h"
+#include "sys/stat.h"
 #include "unistd.h"
 
 namespace ooos::userspace {
@@ -30,6 +31,8 @@ struct Descriptor {
   uint64_t size = 0;
   uint64_t offset = 0;
   uint64_t revision = 0;
+  uint64_t identity = 0;
+  uint32_t mount_instance = 0;
   int flags = O_RDONLY;
 };
 
@@ -305,6 +308,14 @@ bool RefreshDescriptor(Descriptor* entry) {
   }
   entry->size = wire::Read64(result);
   entry->revision = wire::Read64(result + 8);
+  entry->identity = wire::Read64(result + 16);
+  const uint64_t mount_instance = wire::Read64(result + 24);
+  if (entry->identity == 0 || mount_instance == 0 ||
+      mount_instance > UINT32_MAX) {
+    errno = EIO;
+    return false;
+  }
+  entry->mount_instance = static_cast<uint32_t>(mount_instance);
   return true;
 }
 
@@ -578,7 +589,7 @@ extern "C" int open(const char* path, int flags, ...) {
   }
   g_descriptors[descriptor - kFirstDescriptor] =
       Descriptor{true, wire::Read64(result), wire::Read64(result + 8), 0,
-                 wire::Read64(result + 16), flags};
+                 wire::Read64(result + 16), 0, 0, flags};
   if ((flags & O_TRUNC) != 0 &&
       g_descriptors[descriptor - kFirstDescriptor].size != 0 &&
       !ResizeDescriptor(&g_descriptors[descriptor - kFirstDescriptor], 0)) {
@@ -610,6 +621,46 @@ extern "C" int close(int descriptor) {
     return -1;
   }
   return 0;
+}
+
+extern "C" int fstat(int descriptor, struct stat* information) {
+  using namespace ooos::userspace;
+  if (information == nullptr) {
+    errno = EINVAL;
+    return -1;
+  }
+  Descriptor* entry = FindDescriptor(descriptor);
+  if (entry == nullptr) {
+    errno = EBADF;
+    return -1;
+  }
+  if (!RefreshDescriptor(entry)) return -1;
+  if (entry->size > static_cast<uint64_t>(INT64_MAX)) {
+    errno = EOVERFLOW;
+    return -1;
+  }
+  *information = {};
+  information->st_dev = entry->mount_instance;
+  information->st_ino = entry->identity;
+  information->st_mode = S_IFREG;
+  information->st_nlink = 1;
+  information->st_size = static_cast<int64_t>(entry->size);
+  information->st_revision = entry->revision;
+  return 0;
+}
+
+extern "C" int stat(const char* path, struct stat* information) {
+  if (information == nullptr) {
+    errno = EINVAL;
+    return -1;
+  }
+  const int descriptor = open(path, O_RDONLY);
+  if (descriptor < 0) return -1;
+  const int result = fstat(descriptor, information);
+  const int saved_errno = errno;
+  if (close(descriptor) != 0 && result == 0) return -1;
+  if (result != 0) errno = saved_errno;
+  return result;
 }
 
 extern "C" ssize_t pread(int descriptor, void* buffer, size_t count,

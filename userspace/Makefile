@@ -51,6 +51,7 @@ $(BUILD)/crt_entry.o: $(ROOT)/userspace/libc/crt_entry.cpp \
 
 $(BUILD)/file_descriptor.o: $(ROOT)/userspace/libc/file_descriptor.cpp \
 	$(ROOT)/userspace/include/ooos/file_descriptor.h \
+	$(ROOT)/userspace/include/sys/stat.h \
 	$(ROOT)/userspace/include/fcntl.h \
 	$(ROOT)/userspace/include/unistd.h \
 	$(ROOT)/userspace/include/errno.h \

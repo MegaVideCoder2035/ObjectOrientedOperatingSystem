@@ -71,6 +71,10 @@ This file tracks concrete readability and maintenance work. It complements
   the VFS frame limits.
   Keep the single-threaded assumption explicit until process threads exist,
   and preserve fail-closed behavior when a VFS route or token becomes stale.
+- Descriptor metadata uses fixed-width VFS identities and mount-instance IDs.
+  Keep those identifiers opaque and stable for their documented lifetime so
+  POSIX and future Windows metadata adapters can map them without exposing
+  filesystem-local object IDs or relying on native host structure layouts.
 - The first formatter is a bounded, allocation-free `snprintf` subset. Keep
   output-count overflow and terminator behavior explicit, avoid unbounded
   padding loops, and reject unsupported conversions instead of emitting

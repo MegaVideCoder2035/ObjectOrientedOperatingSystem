@@ -184,15 +184,20 @@ VfsObjectStatus EncodeVfsObjectOpenResult(uint64_t token, uint64_t size,
 
 VfsObjectStatus EncodeVfsObjectDescribeResult(uint64_t size,
                                               uint64_t revision,
+                                              uint64_t identity,
+                                              uint32_t mount_instance,
                                               uint8_t* output,
                                               uint32_t capacity,
                                               uint32_t* length) {
-  if (output == nullptr || length == nullptr)
+  if (output == nullptr || length == nullptr || identity == 0 ||
+      mount_instance == 0)
     return VfsObjectStatus::kInvalidRequest;
   if (capacity < kVfsObjectDescribeResultBytes)
     return VfsObjectStatus::kNoSpace;
   wire::Write64(output, size);
   wire::Write64(output + 8, revision);
+  wire::Write64(output + 16, identity);
+  wire::Write64(output + 24, mount_instance);
   *length = kVfsObjectDescribeResultBytes;
   return VfsObjectStatus::kOk;
 }

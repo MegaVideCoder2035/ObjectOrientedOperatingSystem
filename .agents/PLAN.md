@@ -589,9 +589,10 @@ metadata remain in userspace.
    over sender-bound VFS tokens. Open and Describe return size and revision;
    mutations send expected revisions and refresh metadata before writes.
    Descriptor storage and reply buffers use the userspace allocator; transfers
-   are capped at the VFS 12 KiB range limit. Descriptor stat and directory
-   traversal remain. Preserve partial transfer behavior and explicitly handle
-   closed service routes.
+   are capped at the VFS 12 KiB range limit. `stat`/`fstat` expose fixed-width
+   size, file identity, mount instance, kind, and revision; Windows metadata
+   adapters and directory traversal remain. Preserve partial transfer behavior
+   and explicitly handle closed service routes.
 5. [partial] Add file-only stdio on top of descriptors and the userspace
    allocator. Implemented: opaque `FILE`, dynamic per-stream buffers,
    `fopen`/`fclose`, `fflush`, `fread`/`fwrite`, `fseek`/`ftell`, EOF/error

@@ -28,12 +28,16 @@ launches it through the normal ELF/process path. Its QEMU smoke checks startup
 arguments, environment, allocation, reallocation, string comparison, sorting,
 and successful exit. The runtime also implements `open`, `close`, `read`,
 `write`, `pread`, `pwrite`, and `lseek` through discovery and VFS object
-protocol v4.
+protocol v4. `stat` and `fstat` provide a small fixed-width metadata view for
+regular files: size, VFS file identity, mount instance, kind, link count, and
+OOOS revision. Timestamp and ownership fields are deferred. The identity and
+mount fields can map to POSIX `st_ino`/`st_dev` or Windows file-index/volume
+metadata; this is source-level compatibility, not a Windows CRT binary ABI.
 The descriptor table grows through the userspace allocator. `open` currently
 accepts absolute paths rooted at the global VFS root. `O_RDONLY`, `O_WRONLY`,
 `O_RDWR`, `O_APPEND`, `O_CREAT`, `O_EXCL`, and `O_TRUNC` are implemented over
-VFS v4. Reads and writes return at most the VFS 12 KiB range limit
-per call. EROFS writes return `EROFS`. User ELFs also have bounded
+VFS v4. Reads and writes return at most the VFS 12 KiB range limit per call.
+EROFS writes return `EROFS`. User ELFs also have bounded
 `snprintf`/`vsnprintf` for strings, characters, signed and
 unsigned integers, octal/hexadecimal output, pointers, width, precision, and
 alignment. Floating-point and `%n` conversions are unsupported. File streams

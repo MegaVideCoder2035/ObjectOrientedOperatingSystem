@@ -4,17 +4,20 @@ Status: implemented prototype. The ring-3 VFS owns the global folder tree and
 mount table, mounts filesystem services through v1 or trusted v2 bindings,
 enumerates directories, and serves the legacy path-read protocol. Native v4
 supports create-directory/file, sender-bound open tokens, ranged reads/writes,
-resize, and close on the current OOFS v2 path. Remove/move, multi-object
-transactions, and persistent-device restart validation remain incomplete.
+resize, close, and revision-aware descriptor metadata on the current OOFS v2
+path. A QEMU two-boot check verifies a file written through VFS survives
+restart on the same virtio image. Remove/move, multi-object transactions,
+broader filesystem limits, and device-level power-loss testing remain.
 
 OOFS target: all application filesystem requests use the same VFS process and
 one public request endpoint. Folder and file records are passive data, never
 one process or endpoint per record. The v4 envelope codec and dispatcher share
 the VFS listener with the existing folder v3 and file v1 codecs; those wire
 contracts remain unchanged. V4 implements directory and file Lookup, paged
-List, CreateDirectory, file Open, Describe, bounded ReadRange, and Close. File
-Lookup returns an opaque VFS-scoped identity backed by a bounded table and
-never exposes a filesystem-local object ID. Open tokens are sender-bound and
+List, CreateDirectory, file Open, Describe, bounded ReadRange, and Close.
+Describe returns size, revision, VFS file identity, and mount instance for
+descriptor metadata. File Lookup returns an opaque VFS-scoped identity backed
+by a bounded table and never exposes a filesystem-local object ID. Open tokens are sender-bound and
 mount-instance-bound. The kernel provides a private process-exit endpoint so
 VFS can reclaim tokens and listing cursors. See `oofs.md` for native storage
 limits and the remaining transaction work.

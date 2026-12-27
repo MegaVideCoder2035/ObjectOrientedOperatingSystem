@@ -1371,9 +1371,13 @@ ooos::module::VfsObjectStatus HandleObjectDescribe(
   ooos::MountInfo mount{};
   if (!CurrentTokenMount(token, &mount))
     return ooos::module::VfsObjectStatus::kInvalidMount;
+  uint64_t identity = 0;
+  status = GetFileIdentity(mount, token.object, token.size, &identity);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
   uint32_t result_length = 0;
   status = ooos::module::EncodeVfsObjectDescribeResult(
-      token.size, token.revision, g_object_reply_payload,
+      token.size, token.revision, identity, token.mount_instance,
+      g_object_reply_payload,
       sizeof(g_object_reply_payload), &result_length);
   if (status != ooos::module::VfsObjectStatus::kOk) return status;
   reply->payload = g_object_reply_payload;
