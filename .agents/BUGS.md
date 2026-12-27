@@ -760,3 +760,14 @@ testing remains outstanding.
   exhaustion after a client loses a reply remains a lifecycle limitation: the
   VFS reaps tokens when the client exits, but libc cannot reconcile a lost
   synchronous reply within the current request protocol.
+
+## Userspace metadata and directory iterator review (2026-12-28)
+
+- Reviewed Describe identity lookup, fixed-width stat projection, list-page
+  bounds and names, cursor sender ownership, and iterator close/rewind paths.
+- No new correctness finding was confirmed. Legacy filesystem listings may
+  report file inode zero because the v1 enumerate reply has no stable object
+  identifier; native OOFS listings use VFS-scoped identities. Closing an
+  iterator releases a known cursor. If its first page reply is lost, only
+  process-exit cleanup can reclaim the server-side cursor under the current
+  synchronous request protocol.

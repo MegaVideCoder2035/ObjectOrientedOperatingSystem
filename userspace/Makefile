@@ -60,6 +60,13 @@ $(BUILD)/file_descriptor.o: $(ROOT)/userspace/libc/file_descriptor.cpp \
 	$(ROOT)/module/include/ooos/vfs_object_operations.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/directory.o: $(ROOT)/userspace/libc/directory.cpp \
+	$(ROOT)/userspace/include/dirent.h \
+	$(ROOT)/userspace/include/ooos/file_descriptor.h \
+	$(ROOT)/module/include/ooos/vfs_object_operations.h \
+	$(ROOT)/module/include/ooos/vfs_object_protocol.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/stdio.o: $(ROOT)/userspace/libc/stdio.cpp \
 	$(ROOT)/userspace/include/stdio.h \
 	$(ROOT)/userspace/include/errno.h \
@@ -103,7 +110,8 @@ $(BUILD)/libc_smoke.elf: $(BUILD)/libc_smoke.o \
 
 $(BUILD)/libooos_userspace.a: $(BUILD)/stdlib.o $(BUILD)/runtime.o \
 	$(BUILD)/allocator.o $(BUILD)/startup.o $(BUILD)/crt_entry.o \
-	$(BUILD)/file_descriptor.o $(BUILD)/discovery_protocol.o \
+	$(BUILD)/file_descriptor.o $(BUILD)/directory.o \
+	$(BUILD)/discovery_protocol.o \
 	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o \
 	$(BUILD)/stdio.o $(BUILD)/file_stream.o
 	$(AR) rcs $@ $^

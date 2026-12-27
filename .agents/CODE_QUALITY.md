@@ -75,6 +75,11 @@ This file tracks concrete readability and maintenance work. It complements
   Keep those identifiers opaque and stable for their documented lifetime so
   POSIX and future Windows metadata adapters can map them without exposing
   filesystem-local object IDs or relying on native host structure layouts.
+- VFS list-entry names borrow the reply page until that page is reused. Copy
+  names into the caller's `dirent` before requesting the next page, and close
+  unfinished sender-bound cursors when an iterator is closed or rewound.
+  Size the page buffer from the protocol's maximum entry and name bounds, and
+  validate every entry before exposing it to the application.
 - The first formatter is a bounded, allocation-free `snprintf` subset. Keep
   output-count overflow and terminator behavior explicit, avoid unbounded
   padding loops, and reject unsupported conversions instead of emitting

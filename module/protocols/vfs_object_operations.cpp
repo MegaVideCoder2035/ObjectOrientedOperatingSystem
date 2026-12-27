@@ -55,6 +55,49 @@ VfsObjectStatus DecodeVfsObjectListRequest(const uint8_t* payload,
   return VfsObjectStatus::kOk;
 }
 
+VfsObjectStatus DecodeVfsObjectListResult(
+    const uint8_t* payload, uint32_t length, VfsObjectListEntryView* entries,
+    uint32_t entry_capacity, VfsObjectListResult* result) {
+  if (payload == nullptr || result == nullptr || length <
+          kVfsObjectListResultHeaderBytes) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  const uint16_t entry_count = wire::Read16(payload);
+  if (entry_count > kVfsObjectMaximumListEntries ||
+      entry_count > entry_capacity || (entry_count != 0 && entries == nullptr)) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  uint32_t cursor = kVfsObjectListResultHeaderBytes;
+  for (uint16_t index = 0; index < entry_count; ++index) {
+    if (length - cursor < kVfsObjectListEntryHeaderBytes)
+      return VfsObjectStatus::kInvalidRequest;
+    const uint8_t kind_value = payload[cursor];
+    const uint8_t name_length = payload[cursor + 1];
+    if ((kind_value != static_cast<uint8_t>(VfsObjectTargetKind::kDirectory) &&
+         kind_value != static_cast<uint8_t>(VfsObjectTargetKind::kFile)) ||
+        name_length == 0 || name_length > kVfsObjectMaximumComponentBytes ||
+        length - cursor - kVfsObjectListEntryHeaderBytes < name_length) {
+      return VfsObjectStatus::kInvalidRequest;
+    }
+    const uint64_t identity = wire::Read64(payload + cursor + 2);
+    const uint64_t size = wire::Read64(payload + cursor + 10);
+    const uint8_t* name = payload + cursor + kVfsObjectListEntryHeaderBytes;
+    if (!ValidComponent(name, name_length) ||
+        (kind_value == static_cast<uint8_t>(VfsObjectTargetKind::kDirectory) &&
+         (identity == 0 || identity > UINT32_MAX || size != 0))) {
+      return VfsObjectStatus::kInvalidRequest;
+    }
+    entries[index] = VfsObjectListEntryView{
+        static_cast<VfsObjectTargetKind>(kind_value), name_length, identity,
+        size, reinterpret_cast<const char*>(name)};
+    cursor += kVfsObjectListEntryHeaderBytes + name_length;
+  }
+  if (cursor != length) return VfsObjectStatus::kInvalidRequest;
+  result->entry_count = entry_count;
+  result->next_cursor = wire::Read64(payload + 2);
+  return VfsObjectStatus::kOk;
+}
+
 VfsObjectStatus EncodeVfsObjectLookupResult(VfsObjectTargetKind kind,
                                             uint64_t identity,
                                             uint64_t size, uint8_t* output,

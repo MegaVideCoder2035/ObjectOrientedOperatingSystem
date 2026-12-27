@@ -1742,6 +1742,20 @@ ooos::module::VfsObjectStatus HandleObjectList(
   return ooos::module::VfsObjectStatus::kOk;
 }
 
+ooos::module::VfsObjectStatus HandleObjectCloseList(
+    uint64_t sender, const ooos::module::VfsObjectRequest& request) {
+  ooos::module::VfsObjectTokenRequest token_request{};
+  const ooos::module::VfsObjectStatus decoded =
+      ooos::module::DecodeVfsObjectTokenRequest(
+          request.payload, request.payload_length, &token_request);
+  if (decoded != ooos::module::VfsObjectStatus::kOk) return decoded;
+  const int slot = FindListCursor(token_request.token);
+  if (slot < 0 || g_list_cursors[slot].owner != sender)
+    return ooos::module::VfsObjectStatus::kStaleToken;
+  g_list_cursors[slot] = ListCursorState{};
+  return ooos::module::VfsObjectStatus::kOk;
+}
+
 ooos::module::VfsObjectStatus HandleObjectOperation(
     uint64_t sender, const ooos::module::VfsObjectRequest& request,
     ooos::module::VfsObjectReply* reply, void*) {
@@ -1765,6 +1779,8 @@ ooos::module::VfsObjectStatus HandleObjectOperation(
       return HandleObjectMutation(sender, request, reply);
     case ooos::module::VfsObjectOperation::kClose:
       return HandleObjectClose(sender, request);
+    case ooos::module::VfsObjectOperation::kCloseList:
+      return HandleObjectCloseList(sender, request);
     default:
       return ooos::module::VfsObjectStatus::kUnsupported;
   }

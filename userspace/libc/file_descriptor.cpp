@@ -431,6 +431,90 @@ Descriptor* FindDescriptor(int descriptor) {
 
 }  // namespace
 
+bool ResolveDirectoryPath(const char* path, uint32_t* folder_id) {
+  if (path == nullptr || folder_id == nullptr) {
+    errno = EINVAL;
+    return false;
+  }
+  uint32_t path_length = 0;
+  while (path_length < kMaximumPathBytes && path[path_length] != '\0')
+    ++path_length;
+  if (path_length == 0) {
+    errno = ENOENT;
+    return false;
+  }
+  if (path_length == kMaximumPathBytes) {
+    errno = ENAMETOOLONG;
+    return false;
+  }
+  if (path[0] != '/') {
+    errno = EINVAL;
+    return false;
+  }
+  uint32_t folder = 1;
+  uint32_t cursor = 1;
+  while (cursor < path_length) {
+    while (cursor < path_length && path[cursor] == '/') ++cursor;
+    if (cursor == path_length) break;
+    const uint32_t start = cursor;
+    while (cursor < path_length && path[cursor] != '/') ++cursor;
+    const uint32_t length = cursor - start;
+    if (length == 1 && path[start] == '.') continue;
+    if (length == 2 && path[start] == '.' && path[start + 1] == '.') {
+      errno = EINVAL;
+      return false;
+    }
+    if (length > module::kVfsObjectMaximumComponentBytes) {
+      errno = ENAMETOOLONG;
+      return false;
+    }
+    uint8_t kind = 0;
+    uint64_t identity = 0;
+    if (!LookupComponent(folder, path + start, length, &kind, &identity))
+      return false;
+    if (kind != static_cast<uint8_t>(module::VfsObjectTargetKind::kDirectory) ||
+        identity > UINT32_MAX) {
+      errno = ENOTDIR;
+      return false;
+    }
+    folder = static_cast<uint32_t>(identity);
+  }
+  *folder_id = folder;
+  return true;
+}
+
+bool ListDirectoryPage(uint32_t folder_id, uint64_t cursor,
+                       uint16_t maximum_entries, uint8_t* result,
+                       uint32_t result_capacity, uint32_t* result_length) {
+  if (folder_id == 0 || maximum_entries == 0 ||
+      maximum_entries > module::kVfsObjectMaximumListEntries) {
+    errno = EINVAL;
+    return false;
+  }
+  uint8_t payload[module::kVfsObjectListRequestBytes]{};
+  wire::Write32(payload, folder_id);
+  wire::Write64(payload + 4, cursor);
+  wire::Write16(payload + 12, maximum_entries);
+  return VfsCall(module::VfsObjectOperation::kList, payload, sizeof(payload),
+                 result, result_capacity, result_length);
+}
+
+bool CloseDirectoryList(uint64_t cursor) {
+  if (cursor == 0) return true;
+  uint8_t payload[module::kVfsObjectTokenBytes]{};
+  wire::Write64(payload, cursor);
+  uint32_t result_length = 0;
+  if (!VfsCall(module::VfsObjectOperation::kCloseList, payload,
+               sizeof(payload), nullptr, 0, &result_length)) {
+    return false;
+  }
+  if (result_length != 0) {
+    errno = EIO;
+    return false;
+  }
+  return true;
+}
+
 void InitializeFileDescriptors(uint32_t discovery_endpoint) {
   g_discovery_endpoint = discovery_endpoint;
 }

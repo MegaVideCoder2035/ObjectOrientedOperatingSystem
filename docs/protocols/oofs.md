@@ -150,7 +150,7 @@ unsupported operations remain reserved in the envelope.
 The envelope codec assigns operation byte values in the order shown below.
 Operation-specific payloads and VFS dispatch are implemented for Lookup, List,
 CreateDirectory, CreateFile, Open, Describe, ReadRange, WriteRange, Resize,
-and Close. Native mutations route through filesystem v2; EROFS reads retain
+Close, and CloseList. Native mutations route through filesystem v2; EROFS reads retain
 their v1 compatibility path. Get, Set, Patch, Move, Remove, and transaction
 operations remain unsupported or incomplete.
 
@@ -160,7 +160,8 @@ operations remain unsupported or incomplete.
 | 9–14 | Set, Patch, WriteRange, Resize, Move, Remove |
 | 15–19 | Begin, Commit, Abort, QuerySave, Sync |
 | 20–21 | Mount, Unmount |
-| 22 | Close |
+| 22 | Close file token |
+| 23 | CloseList cursor |
 
 The initial envelope status byte assignments are: 0 `kOk`, 1
 `kInvalidRequest`, 2 `kNotFound`, 3 `kAlreadyExists`, 4 `kPermissionDenied`,
@@ -224,11 +225,14 @@ List request payload is folder ID u32, opaque cursor token u64, and maximum
 entry count u16 (1–128). Cursor zero starts a listing. Reply payload is entry
 count u16, next cursor token u64 (zero means complete), then entries. Each
 entry contains kind u8, name length u8, identity u64, size u64, and name bytes.
-Directory identities are global folder IDs; file identities are zero because
-List does not open files. A continuation token is bound to the trusted
+Directory identities are global folder IDs. V2-backed files receive their
+opaque VFS identity; legacy files may report zero. A continuation token is bound to the trusted
 sender, folder, and mount service/instance. Tokens from another sender, an
 unknown slot, or a changed mount return `kStaleToken`. The prototype holds 16
 active listing cursors and reports `kTableFull` when exhausted.
+`CloseList` accepts a cursor token and releases an unfinished listing after
+checking the verified sender, so closing a userspace iterator does not retain
+a VFS slot until process exit.
 
 CreateDirectory first stages the global folder mapping. On a mounted folder it
 then calls filesystem v1 `kCreateDirectory`; only a successful driver reply

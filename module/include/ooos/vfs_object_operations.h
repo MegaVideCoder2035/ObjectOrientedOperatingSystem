@@ -59,12 +59,28 @@ struct VfsObjectListRequest {
   uint32_t maximum_entries;
 };
 
+struct VfsObjectListEntryView {
+  VfsObjectTargetKind kind;
+  uint8_t name_length;
+  uint64_t identity;
+  uint64_t size;
+  const char* name;
+};
+
+struct VfsObjectListResult {
+  uint16_t entry_count;
+  uint64_t next_cursor;
+};
+
 VfsObjectStatus DecodeVfsObjectComponentRequest(
     const uint8_t* payload, uint32_t length,
     VfsObjectComponentRequest* request);
 VfsObjectStatus DecodeVfsObjectListRequest(const uint8_t* payload,
                                            uint32_t length,
                                            VfsObjectListRequest* request);
+VfsObjectStatus DecodeVfsObjectListResult(
+    const uint8_t* payload, uint32_t length, VfsObjectListEntryView* entries,
+    uint32_t entry_capacity, VfsObjectListResult* result);
 VfsObjectStatus EncodeVfsObjectLookupResult(VfsObjectTargetKind kind,
                                             uint64_t identity,
                                             uint64_t size, uint8_t* output,
