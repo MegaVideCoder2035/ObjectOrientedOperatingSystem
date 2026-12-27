@@ -70,6 +70,10 @@ This file tracks concrete readability and maintenance work. It complements
   allocator-backed storage; requests remain bounded by the VFS frame limits.
   Keep the single-threaded assumption explicit until process threads exist,
   and preserve fail-closed behavior when a VFS route or token becomes stale.
+- The first formatter is a bounded, allocation-free `snprintf` subset. Keep
+  output-count overflow and terminator behavior explicit, avoid unbounded
+  padding loops, and reject unsupported conversions instead of emitting
+  misleading output.
 - Userspace now compiles the shared `core/runtime.cpp` and exposes its memory
   and string functions through `userspace/include/string.h`. Keep one
   implementation so kernel and userspace behavior do not drift.

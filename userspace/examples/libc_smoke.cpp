@@ -1,5 +1,6 @@
 #include <stddef.h>
 
+#include "stdio.h"
 #include "stdlib.h"
 #include "string.h"
 
@@ -38,6 +39,13 @@ extern "C" int main(int argc, char** argv) {
     return 15;
   }
   free(resized);
+
+  char formatted[32]{};
+  if (snprintf(formatted, sizeof(formatted), "%s:%d:%x", "value", -17, 42) !=
+          12 ||
+      strcmp(formatted, "value:-17:2a") != 0) {
+    return 17;
+  }
 
   int values[] = {9, -4, 3, 1};
   qsort(values, sizeof(values) / sizeof(values[0]), sizeof(values[0]),

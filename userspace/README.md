@@ -32,7 +32,10 @@ The descriptor table grows through the userspace allocator. `open` currently
 accepts absolute paths rooted at the global VFS root, and only `O_RDONLY` is
 supported. Reads return at most the VFS 12 KiB range limit per call. Write
 descriptors and file-oriented stdio are not implemented yet. User ELFs
-currently use `-mcmodel=large` because their
+also have bounded `snprintf`/`vsnprintf` for strings, characters, signed and
+unsigned integers, octal/hexadecimal output, pointers, width, precision, and
+alignment. Floating-point and `%n` conversions are unsupported. File streams
+are not implemented yet. User ELFs currently use `-mcmodel=large` because their
 link address lies far outside the small model's RIP-relative range. Integer
 conversions set `EINVAL` for invalid bases and saturate with `ERANGE` on
 overflow. `atoi`, `abs`, and `labs` also saturate and set `ERANGE` when their

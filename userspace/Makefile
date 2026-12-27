@@ -59,6 +59,12 @@ $(BUILD)/file_descriptor.o: $(ROOT)/userspace/libc/file_descriptor.cpp \
 	$(ROOT)/module/include/ooos/vfs_object_operations.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/stdio.o: $(ROOT)/userspace/libc/stdio.cpp \
+	$(ROOT)/userspace/include/stdio.h \
+	$(ROOT)/userspace/include/errno.h \
+	$(ROOT)/userspace/include/unistd.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/discovery_protocol.o: $(ROOT)/kernel/discovery_protocol.cpp \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
@@ -89,5 +95,6 @@ $(BUILD)/libc_smoke.elf: $(BUILD)/libc_smoke.o \
 $(BUILD)/libooos_userspace.a: $(BUILD)/stdlib.o $(BUILD)/runtime.o \
 	$(BUILD)/allocator.o $(BUILD)/startup.o $(BUILD)/crt_entry.o \
 	$(BUILD)/file_descriptor.o $(BUILD)/discovery_protocol.o \
-	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o
+	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o \
+	$(BUILD)/stdio.o
 	$(AR) rcs $@ $^
