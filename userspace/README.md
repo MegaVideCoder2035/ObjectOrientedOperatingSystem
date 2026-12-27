@@ -1,8 +1,9 @@
 # Userspace applications and runtime
 
 User applications and libraries belong under this directory. The first
-`stdlib` exports `malloc`, `calloc`, `realloc`, `free`, integer conversion and
-numeric helpers, `exit`, `_Exit`, `abort`, `qsort`, and `bsearch`. `errno` is
+`stdlib` exports `malloc`, `calloc`, `realloc`, `free`, `getenv`, integer
+conversion and numeric helpers, `exit`, `_Exit`, `abort`, `qsort`, and
+`bsearch`. `errno` is
 process-local and currently single-threaded. The startup decoder accepts
 legacy service blocks and application startup-info v4; `crt_entry.cpp` calls
 `main(argc, argv)` and exports `environ`. The userspace target also compiles

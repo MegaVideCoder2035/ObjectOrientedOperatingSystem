@@ -9,6 +9,8 @@ void operator delete(void*, void*) noexcept {}
 #include "errno.h"
 #include "ooos/user_syscall.h"
 
+extern "C" char** environ;
+
 #if defined(OOOS_USERSPACE_HOST_TEST)
 extern "C" uint64_t ooos_userspace_test_heap_expand(uint64_t size,
                                                      uint64_t* base);
@@ -254,6 +256,20 @@ extern "C" void free(void* memory) {
   void* allocation_base = header->allocation_base;
   header->magic = 0;
   (void)pool->allocator.Free(allocation_base, allocation_size);
+}
+
+extern "C" char* getenv(const char* name) {
+  if (name == nullptr || name[0] == '\0') return nullptr;
+  for (const char* cursor = name; *cursor != '\0'; ++cursor)
+    if (*cursor == '=') return nullptr;
+  if (environ == nullptr) return nullptr;
+  for (char** entry = environ; *entry != nullptr; ++entry) {
+    size_t index = 0;
+    while (name[index] != '\0' && (*entry)[index] == name[index]) ++index;
+    if (name[index] == '\0' && (*entry)[index] == '=')
+      return *entry + index + 1;
+  }
+  return nullptr;
 }
 
 extern "C" long strtol(const char* string, char** end, int base) {

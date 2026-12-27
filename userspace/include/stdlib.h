@@ -11,6 +11,7 @@ void* malloc(size_t size);
 void* calloc(size_t count, size_t size);
 void* realloc(void* memory, size_t size);
 void free(void* memory);
+char* getenv(const char* name);
 long strtol(const char* string, char** end, int base);
 unsigned long strtoul(const char* string, char** end, int base);
 int atoi(const char* string);
