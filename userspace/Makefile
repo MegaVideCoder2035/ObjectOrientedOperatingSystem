@@ -11,7 +11,7 @@ CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding \
 	-mno-sse -mno-mmx -mno-sse2 -fno-exceptions -fno-rtti \
 	-fno-use-cxa-atexit -Wall -Wextra -Werror -O2 -g \
 	-I$(ROOT)/userspace/include -I$(ROOT)/core/include \
-	-I$(ROOT)/module/include
+	-I$(ROOT)/module/include -I$(ROOT)/kernel/include
 
 .PHONY: all libc_smoke
 
@@ -45,7 +45,35 @@ $(BUILD)/startup.o: $(ROOT)/userspace/libc/startup.cpp \
 
 $(BUILD)/crt_entry.o: $(ROOT)/userspace/libc/crt_entry.cpp \
 	$(ROOT)/userspace/include/ooos/user_startup.h \
+	$(ROOT)/userspace/include/ooos/file_descriptor.h \
 	$(ROOT)/userspace/include/stdlib.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/file_descriptor.o: $(ROOT)/userspace/libc/file_descriptor.cpp \
+	$(ROOT)/userspace/include/ooos/file_descriptor.h \
+	$(ROOT)/userspace/include/fcntl.h \
+	$(ROOT)/userspace/include/unistd.h \
+	$(ROOT)/userspace/include/errno.h \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/module/include/ooos/vfs_object_protocol.h \
+	$(ROOT)/module/include/ooos/vfs_object_operations.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/discovery_protocol.o: $(ROOT)/kernel/discovery_protocol.cpp \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vfs_object_protocol.o: \
+	$(ROOT)/module/protocols/vfs_object_protocol.cpp \
+	$(ROOT)/module/include/ooos/vfs_object_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vfs_object_operations.o: \
+	$(ROOT)/module/protocols/vfs_object_operations.cpp \
+	$(ROOT)/module/include/ooos/vfs_object_operations.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/libc_smoke.o: $(ROOT)/userspace/examples/libc_smoke.cpp \
@@ -59,5 +87,7 @@ $(BUILD)/libc_smoke.elf: $(BUILD)/libc_smoke.o \
 		$(BUILD)/libc_smoke.o $(BUILD)/libooos_userspace.a -o $@
 
 $(BUILD)/libooos_userspace.a: $(BUILD)/stdlib.o $(BUILD)/runtime.o \
-	$(BUILD)/allocator.o $(BUILD)/startup.o $(BUILD)/crt_entry.o
+	$(BUILD)/allocator.o $(BUILD)/startup.o $(BUILD)/crt_entry.o \
+	$(BUILD)/file_descriptor.o $(BUILD)/discovery_protocol.o \
+	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o
 	$(AR) rcs $@ $^

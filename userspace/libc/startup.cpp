@@ -66,6 +66,7 @@ bool DecodeUserStartupInfo(const uint8_t* startup, UserStartupInfo* output) {
     output->argc = 0;
     output->argv = g_empty_vector;
     output->environment = g_empty_vector;
+    output->discovery_endpoint = Read32(startup + 8);
     return true;
   }
   if (version != kVersion4) return false;
@@ -109,6 +110,7 @@ bool DecodeUserStartupInfo(const uint8_t* startup, UserStartupInfo* output) {
       const_cast<uint8_t*>(startup + argv_offset));
   output->environment = reinterpret_cast<char**>(
       const_cast<uint8_t*>(startup + environment_offset));
+  output->discovery_endpoint = Read32(startup + 8);
   return true;
 }
 

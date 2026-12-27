@@ -35,7 +35,7 @@ bugs before adding dependent features.
 | Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent counts and split the extent B+ tree; grow bitmap indexes and groups on demand; implement transaction/receipt semantics and remove/move; validate interrupted writes through a device with suitable flush guarantees |
 | Drivers/windowing | First ring-3 hardware service is launched and discovered; QEMU smoke exercises virtio-blk geometry, eight-block write/readback, and flush or explicit unsupported status; VFS/OOFS use the same block path for the persistent-disk demonstration; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/virtio_blk.cpp`, `module/examples/abi_smoke.cpp`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add hardware error injection; display/input are later Milestone 8 work |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
-| Userspace runtime | Static `libooos_userspace.a` has tested allocation/sort/search, a v2-v4 startup decoder and `_start`→`main`, `environ`, status-aware exit, process-local `errno`, integer conversion, and freestanding memory/string helpers; a repository-built ELF smoke app launches from EROFS and validates argv, environment and libc behavior; heap extents are process-local | `userspace/Makefile`, `userspace/libc/`, `userspace/examples/libc_smoke.cpp`, `userspace/include/ooos/user_startup.h`, `core/runtime.cpp`, `core/allocator.cpp`, `docs/protocols/native_message_abi.md` | Add VFS file descriptors and file-only stdio; defer terminal streams until VGA and virtual terminal |
+| Userspace runtime | Static `libooos_userspace.a` has tested allocation/sort/search, v2-v4 startup decoding, `_start`→`main`, `environ`, status-aware exit, process-local `errno`, integer conversion, memory/string helpers, and a read-only descriptor subset over discovery and VFS v4; the EROFS-loaded ELF smoke app validates argv, environment and libc behavior; heap extents are process-local | `userspace/Makefile`, `userspace/libc/`, `userspace/examples/libc_smoke.cpp`, `userspace/include/ooos/user_startup.h`, `core/runtime.cpp`, `core/allocator.cpp`, `docs/protocols/native_message_abi.md` | Settle writable-open revision ownership; add descriptor writes/stat and file-only stdio; defer terminal streams until VGA and virtual terminal |
 
 Comprehensive test coverage, led by integration tests of real kernel behavior,
 is an essential long-term goal. Unit tests for pure logic are also important
@@ -583,12 +583,14 @@ metadata remain in userspace.
    error/range behavior. Add TLS when userspace threads arrive. Defer
    floating-point conversion until compiler/runtime ABI requirements are
    known.
-4. Implement native descriptor I/O over service discovery and VFS v4. Keep a
-   per-process descriptor table that wraps sender-bound VFS open tokens; add
-   `open`, `close`, `read`, `write`, `pread`, `pwrite`, `lseek`, and a bounded
-   file-stat operation, with a stable native-to-`errno` mapping. Handle partial
-   transfers and closed service routes explicitly. Add directory traversal
-   APIs after the VFS cursor contract is in place.
+4. [partial] Implement native descriptor I/O over service discovery and VFS
+   v4. The runtime decodes the startup discovery endpoint, finds `vfs`, and
+   supports read-only `open`, `close`, `read`, `pread`, and `lseek` over
+   sender-bound VFS tokens. Descriptor storage and reply buffers use the
+   userspace allocator; transfers are capped at the VFS 12 KiB range limit.
+   Add `write`/`pwrite`, file stat, and directory traversal after the VFS
+   writable-open revision contract and cursor API are settled. Preserve partial
+   transfer behavior and explicitly handle closed service routes.
 5. Add file-oriented stdio on top of descriptors and the userspace allocator:
    `FILE`, buffering, `fopen`/`fclose`, `fread`/`fwrite`, `fprintf`, and
    `snprintf`. Define flushing, short-write, EOF, and error behavior. Defer
@@ -599,10 +601,11 @@ metadata remain in userspace.
 6. [partial] Build and package a small userspace ELF application with the
    repository toolchain. The EROFS/QEMU smoke path verifies startup arguments,
    environment, allocation, reallocation, strings, sorting, and a zero process
-   exit status without console I/O. Extend this app after VFS descriptors land
-   to exercise file create/write/close/reopen/read and error reporting through
-   process results or file contents. Keep compatibility wrappers separate
-   from native libc.
+   exit status without console I/O. Add a VFS-backed read smoke now that the
+   libc descriptor client exists; add file create/write/close/reopen/read and
+   mutation error reporting after the writable-open contract is settled.
+   Verify through process results or file contents. Keep compatibility
+   wrappers separate from native libc.
 7. Later, add thread-local storage and thread-safe allocator/stdio behavior
    once userspace thread creation and synchronization exist. Keep `pthread`
    and process-control APIs gated on those kernel/service contracts.

@@ -3218,7 +3218,8 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   const char* libc_environment[] = {"OOOS_TEST=ready"};
   const ProcessLaunchArguments libc_arguments{
       2, libc_argv, 1, libc_environment};
-  if (!LaunchBootErofsProcess("boot/libc_smoke.elf", 0,
+  if (!LaunchBootErofsProcess("boot/libc_smoke.elf",
+                              g_boot_services.DiscoveryEndpoint(),
                               &g_libc_smoke_process, 0, 0, 0, nullptr, 0, 0,
                               &libc_arguments)) {
     Panic("unable to launch userspace libc smoke application");

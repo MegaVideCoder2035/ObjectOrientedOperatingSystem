@@ -242,9 +242,16 @@ $(ROOT)/build/module/oofs.elf: $(ROOT)/module/Makefile \
 $(ROOT)/build/userspace/libc_smoke.elf: $(ROOT)/userspace/Makefile \
 	$(ROOT)/userspace/application.ld \
 	$(ROOT)/userspace/examples/libc_smoke.cpp \
-	$(ROOT)/userspace/libc/crt_entry.cpp \
-	$(ROOT)/userspace/libc/startup.cpp \
-	$(ROOT)/userspace/libc/stdlib.cpp
+	$(wildcard $(ROOT)/userspace/include/*.h \
+		$(ROOT)/userspace/include/ooos/*.h) \
+	$(wildcard $(ROOT)/userspace/libc/*.cpp) \
+	$(ROOT)/core/runtime.cpp $(ROOT)/core/allocator.cpp \
+	$(ROOT)/kernel/discovery_protocol.cpp \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/module/protocols/vfs_object_protocol.cpp \
+	$(ROOT)/module/protocols/vfs_object_operations.cpp \
+	$(ROOT)/module/include/ooos/vfs_object_protocol.h \
+	$(ROOT)/module/include/ooos/vfs_object_operations.h
 	$(MAKE) -C $(ROOT)/userspace libc_smoke
 
 $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \

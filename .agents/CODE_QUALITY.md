@@ -65,6 +65,11 @@ This file tracks concrete readability and maintenance work. It complements
   `realloc` growth must leave the old block live. Kernel heap growth must
   remain page-rounded, process-scoped, and roll back partial mappings on
   failure.
+- The initial libc descriptor layer keeps only sender-bound VFS tokens and
+  file offsets in a dynamically grown userspace table. Protocol replies use
+  allocator-backed storage; requests remain bounded by the VFS frame limits.
+  Keep the single-threaded assumption explicit until process threads exist,
+  and preserve fail-closed behavior when a VFS route or token becomes stale.
 - Userspace now compiles the shared `core/runtime.cpp` and exposes its memory
   and string functions through `userspace/include/string.h`. Keep one
   implementation so kernel and userspace behavior do not drift.

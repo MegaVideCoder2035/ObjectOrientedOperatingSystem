@@ -9,6 +9,7 @@ struct UserStartupInfo {
   int argc;
   char** argv;
   char** environment;
+  uint32_t discovery_endpoint;
 };
 
 // Decodes kernel-written startup-info versions 2-4. The returned vectors and

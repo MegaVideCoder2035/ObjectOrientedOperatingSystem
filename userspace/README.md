@@ -26,7 +26,13 @@ null. Allocation failure returns null. `make -C userspace libc_smoke` builds a
 small static ELF against the archive; the kernel packages it in EROFS and
 launches it through the normal ELF/process path. Its QEMU smoke checks startup
 arguments, environment, allocation, reallocation, string comparison, sorting,
-and successful exit. User ELFs currently use `-mcmodel=large` because their
+and successful exit. The runtime also implements read-only `open`, `close`,
+`read`, `pread`, and `lseek` through discovery and VFS object protocol v4.
+The descriptor table grows through the userspace allocator. `open` currently
+accepts absolute paths rooted at the global VFS root, and only `O_RDONLY` is
+supported. Reads return at most the VFS 12 KiB range limit per call. Write
+descriptors and file-oriented stdio are not implemented yet. User ELFs
+currently use `-mcmodel=large` because their
 link address lies far outside the small model's RIP-relative range. Integer
 conversions set `EINVAL` for invalid bases and saturate with `ERANGE` on
 overflow. `atoi`, `abs`, and `labs` also saturate and set `ERANGE` when their

@@ -1,0 +1,547 @@
+#include "ooos/file_descriptor.h"
+
+#include <stddef.h>
+#include <stdint.h>
+#include <limits.h>
+
+#include "errno.h"
+#include "fcntl.h"
+#include "ooos/discovery_protocol.h"
+#include "ooos/native_syscall.h"
+#include "ooos/user_syscall.h"
+#include "ooos/vfs_object_operations.h"
+#include "ooos/vfs_object_protocol.h"
+#include "ooos/wire.h"
+#include "stdlib.h"
+#include "unistd.h"
+
+namespace ooos::userspace {
+namespace {
+
+constexpr int kFirstDescriptor = 3;
+constexpr uint32_t kMaximumPathBytes = 4096;
+constexpr uint32_t kMaximumReadBytes =
+    module::kVfsObjectMaximumRangeBytes;
+constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
+
+struct Descriptor {
+  bool occupied = false;
+  uint64_t token = 0;
+  uint64_t size = 0;
+  uint64_t offset = 0;
+};
+
+Descriptor* g_descriptors = nullptr;
+uint32_t g_descriptor_capacity = 0;
+uint32_t g_discovery_endpoint = 0;
+uint32_t g_vfs_send_handle = kInvalidHandle;
+uint32_t g_reply_receive_handle = kInvalidHandle;
+uint32_t g_reply_endpoint = 0;
+uint32_t g_next_request_id = 1;
+
+uint32_t NextRequestId() {
+  uint32_t result = g_next_request_id++;
+  if (result == 0) result = g_next_request_id++;
+  if (g_next_request_id == 0) g_next_request_id = 1;
+  return result;
+}
+
+void ClearDescriptors() {
+  for (uint32_t index = 0; index < g_descriptor_capacity; ++index)
+    g_descriptors[index] = Descriptor{};
+}
+
+void DisconnectVfs() {
+  if (g_vfs_send_handle != kInvalidHandle) {
+    (void)NativeCall(module::NativeSyscall::kClose, g_vfs_send_handle);
+  }
+  if (g_reply_receive_handle != kInvalidHandle) {
+    (void)NativeCall(module::NativeSyscall::kClose,
+                     g_reply_receive_handle);
+  }
+  g_vfs_send_handle = kInvalidHandle;
+  g_reply_receive_handle = kInvalidHandle;
+  g_reply_endpoint = 0;
+  ClearDescriptors();
+}
+
+int StatusErrno(module::VfsObjectStatus status) {
+  switch (status) {
+    case module::VfsObjectStatus::kOk: return 0;
+    case module::VfsObjectStatus::kInvalidRequest: return EINVAL;
+    case module::VfsObjectStatus::kNotFound: return ENOENT;
+    case module::VfsObjectStatus::kAlreadyExists: return EEXIST;
+    case module::VfsObjectStatus::kPermissionDenied: return EACCES;
+    case module::VfsObjectStatus::kNoSpace: return ENOSPC;
+    case module::VfsObjectStatus::kStaleToken: return EBADF;
+    case module::VfsObjectStatus::kConflict: return EAGAIN;
+    case module::VfsObjectStatus::kInvalidMount: return EIO;
+    case module::VfsObjectStatus::kTransactionTooLarge: return EFBIG;
+    case module::VfsObjectStatus::kOutcomeUnknown: return EIO;
+    case module::VfsObjectStatus::kUnsupported: return ENOSYS;
+    case module::VfsObjectStatus::kIoError: return EIO;
+    case module::VfsObjectStatus::kReadOnly: return EROFS;
+    case module::VfsObjectStatus::kTableFull: return EMFILE;
+  }
+  return EIO;
+}
+
+bool ConnectToVfs() {
+  if (g_vfs_send_handle != kInvalidHandle &&
+      g_reply_receive_handle != kInvalidHandle) {
+    return true;
+  }
+  if (g_discovery_endpoint == 0) {
+    errno = ENOSYS;
+    return false;
+  }
+
+  uint32_t discovery_send = kInvalidHandle;
+  if (NativeCall(module::NativeSyscall::kOpenSendHandle,
+                 g_discovery_endpoint,
+                 reinterpret_cast<uint64_t>(&discovery_send)) != 0) {
+    errno = EIO;
+    return false;
+  }
+
+  uint32_t reply_receive = kInvalidHandle;
+  uint32_t reply_endpoint = 0;
+  if (NativeCall(module::NativeSyscall::kCreateEndpoint, 1,
+                 reinterpret_cast<uint64_t>(&reply_receive),
+                 reinterpret_cast<uint64_t>(&reply_endpoint)) != 0) {
+    (void)NativeCall(module::NativeSyscall::kClose, discovery_send);
+    errno = EIO;
+    return false;
+  }
+
+  DiscoveryRequestMessage request{};
+  request.version = kDiscoveryProtocolVersion;
+  request.request_id = NextRequestId();
+  request.request = DiscoveryRequest::kLookup;
+  request.reply_endpoint = reply_endpoint;
+  request.name_length = 3;
+  request.name[0] = 'v';
+  request.name[1] = 'f';
+  request.name[2] = 's';
+  uint8_t request_wire[kMaximumDiscoveryMessageSize]{};
+  uint32_t request_length = 0;
+  const bool encoded =
+      EncodeDiscoveryRequest(request, request_wire, sizeof(request_wire),
+                             &request_length) ==
+      DiscoveryProtocolStatus::kOk;
+  bool sent = false;
+  if (encoded) {
+    sent = NativeCall(module::NativeSyscall::kSend, discovery_send,
+                      reinterpret_cast<uint64_t>(request_wire),
+                      request_length) == 0;
+  }
+  uint8_t reply_wire[10]{};
+  uint32_t reply_length = 0;
+  const bool received = sent &&
+      NativeCall(module::NativeSyscall::kReceive, reply_receive,
+                 reinterpret_cast<uint64_t>(reply_wire), sizeof(reply_wire),
+                 reinterpret_cast<uint64_t>(&reply_length)) == 0;
+  DiscoveryReplyMessage reply{};
+  const bool decoded = received &&
+      DecodeDiscoveryReply(reply_wire, reply_length, &reply) ==
+          DiscoveryProtocolStatus::kOk &&
+      reply.request_id == request.request_id &&
+      reply.status == ServiceStatus::kOk;
+  (void)NativeCall(module::NativeSyscall::kClose, discovery_send);
+  if (!decoded) {
+    (void)NativeCall(module::NativeSyscall::kClose, reply_receive);
+    errno = received ? ENOENT : EIO;
+    return false;
+  }
+
+  uint32_t vfs_send = kInvalidHandle;
+  uint32_t vfs_owner = 0;
+  if (NativeCall(module::NativeSyscall::kOpenSendHandleWithOwner,
+                 reply.endpoint, reinterpret_cast<uint64_t>(&vfs_send),
+                 reinterpret_cast<uint64_t>(&vfs_owner)) != 0 ||
+      vfs_owner == 0) {
+    if (vfs_send != kInvalidHandle)
+      (void)NativeCall(module::NativeSyscall::kClose, vfs_send);
+    (void)NativeCall(module::NativeSyscall::kClose, reply_receive);
+    errno = EIO;
+    return false;
+  }
+  g_vfs_send_handle = vfs_send;
+  g_reply_receive_handle = reply_receive;
+  g_reply_endpoint = reply_endpoint;
+  return true;
+}
+
+bool VfsCall(module::VfsObjectOperation operation, const uint8_t* payload,
+             uint32_t payload_length, uint8_t* reply_payload,
+             uint32_t reply_capacity, uint32_t* reply_length) {
+  if (reply_length == nullptr ||
+      (reply_capacity != 0 && reply_payload == nullptr) ||
+      reply_capacity > module::kVfsObjectMaximumMessageBytes -
+                           module::kVfsObjectReplyHeaderBytes) {
+    errno = EINVAL;
+    return false;
+  }
+  if (!ConnectToVfs()) return false;
+
+  uint8_t request_wire[module::kVfsObjectRequestHeaderBytes + 5 +
+                       module::kVfsObjectMaximumComponentBytes]{};
+  uint32_t encoded_length = 0;
+  const uint32_t request_id = NextRequestId();
+  const module::VfsObjectRequest request{
+      module::kVfsObjectProtocolVersion, request_id, operation,
+      g_reply_endpoint, payload_length, payload};
+  if (module::EncodeVfsObjectRequest(
+          request, request_wire, sizeof(request_wire), &encoded_length) !=
+      module::VfsObjectProtocolStatus::kOk) {
+    errno = EINVAL;
+    return false;
+  }
+  const uint32_t capacity = reply_capacity +
+                            module::kVfsObjectReplyHeaderBytes;
+  auto* reply_wire = static_cast<uint8_t*>(malloc(capacity));
+  if (reply_wire == nullptr) {
+    errno = ENOMEM;
+    return false;
+  }
+  if (NativeCall(module::NativeSyscall::kSend, g_vfs_send_handle,
+                 reinterpret_cast<uint64_t>(request_wire), encoded_length) !=
+      0) {
+    free(reply_wire);
+    DisconnectVfs();
+    errno = EIO;
+    return false;
+  }
+
+  uint32_t received_length = 0;
+  const bool received =
+      NativeCall(module::NativeSyscall::kReceive, g_reply_receive_handle,
+                 reinterpret_cast<uint64_t>(reply_wire), capacity,
+                 reinterpret_cast<uint64_t>(&received_length)) == 0;
+  module::VfsObjectReply reply{};
+  const bool decoded = received &&
+      module::DecodeVfsObjectReply(reply_wire, received_length, &reply) ==
+          module::VfsObjectProtocolStatus::kOk &&
+      reply.request_id == request_id;
+  if (!decoded) {
+    free(reply_wire);
+    DisconnectVfs();
+    errno = EIO;
+    return false;
+  }
+  if (reply.status != module::VfsObjectStatus::kOk) {
+    free(reply_wire);
+    errno = StatusErrno(reply.status);
+    return false;
+  }
+  if (reply.payload_length > reply_capacity) {
+    free(reply_wire);
+    DisconnectVfs();
+    errno = EIO;
+    return false;
+  }
+  for (uint32_t index = 0; index < reply.payload_length; ++index)
+    reply_payload[index] = reply.payload[index];
+  *reply_length = reply.payload_length;
+  free(reply_wire);
+  return true;
+}
+
+bool LookupComponent(uint32_t folder, const char* component,
+                     uint32_t component_length, uint8_t* kind,
+                     uint64_t* identity) {
+  uint8_t request_payload[5 + module::kVfsObjectMaximumComponentBytes]{};
+  wire::Write32(request_payload, folder);
+  request_payload[4] = static_cast<uint8_t>(component_length);
+  for (uint32_t index = 0; index < component_length; ++index)
+    request_payload[5 + index] = static_cast<uint8_t>(component[index]);
+  uint8_t result[module::kVfsObjectLookupResultBytes]{};
+  uint32_t result_length = 0;
+  if (!VfsCall(module::VfsObjectOperation::kLookup, request_payload,
+               5 + component_length, result, sizeof(result), &result_length)) {
+    return false;
+  }
+  if (result_length != sizeof(result) || result[0] < 1 || result[0] > 2) {
+    errno = EIO;
+    return false;
+  }
+  *kind = result[0];
+  *identity = wire::Read64(result + 1);
+  if (*identity == 0) {
+    errno = EIO;
+    return false;
+  }
+  return true;
+}
+
+int FindFreeDescriptor() {
+  for (uint32_t index = 0; index < g_descriptor_capacity; ++index) {
+    if (!g_descriptors[index].occupied)
+      return kFirstDescriptor + static_cast<int>(index);
+  }
+  if (g_descriptor_capacity >=
+      static_cast<uint32_t>(INT_MAX - kFirstDescriptor + 1)) {
+    errno = EMFILE;
+    return -1;
+  }
+  const uint32_t old_capacity = g_descriptor_capacity;
+  uint32_t new_capacity = old_capacity == 0 ? 8 : old_capacity * 2;
+  const uint32_t maximum_capacity =
+      static_cast<uint32_t>(INT_MAX - kFirstDescriptor + 1);
+  if (new_capacity < old_capacity || new_capacity > maximum_capacity)
+    new_capacity = maximum_capacity;
+  if (new_capacity <= old_capacity) {
+    errno = EMFILE;
+    return -1;
+  }
+  auto* grown = static_cast<Descriptor*>(
+      realloc(g_descriptors, static_cast<size_t>(new_capacity) *
+                                 sizeof(Descriptor)));
+  if (grown == nullptr) {
+    errno = ENOMEM;
+    return -1;
+  }
+  g_descriptors = grown;
+  for (uint32_t index = old_capacity; index < new_capacity; ++index)
+    g_descriptors[index] = Descriptor{};
+  g_descriptor_capacity = new_capacity;
+  return kFirstDescriptor + static_cast<int>(old_capacity);
+}
+
+Descriptor* FindDescriptor(int descriptor) {
+  if (descriptor < kFirstDescriptor ||
+      static_cast<uint32_t>(descriptor - kFirstDescriptor) >=
+          g_descriptor_capacity) {
+    return nullptr;
+  }
+  Descriptor& entry = g_descriptors[descriptor - kFirstDescriptor];
+  return entry.occupied ? &entry : nullptr;
+}
+
+}  // namespace
+
+void InitializeFileDescriptors(uint32_t discovery_endpoint) {
+  g_discovery_endpoint = discovery_endpoint;
+}
+
+}  // namespace ooos::userspace
+
+extern "C" int open(const char* path, int flags, ...) {
+  using namespace ooos;
+  using namespace ooos::userspace;
+  if (path == nullptr) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (flags != O_RDONLY) {
+    errno = (flags & (O_WRONLY | O_RDWR)) != 0 ? EROFS : ENOSYS;
+    return -1;
+  }
+  const int descriptor = FindFreeDescriptor();
+  if (descriptor < 0) {
+    errno = EMFILE;
+    return -1;
+  }
+
+  uint32_t path_length = 0;
+  while (path_length < kMaximumPathBytes && path[path_length] != '\0')
+    ++path_length;
+  if (path_length == 0) {
+    errno = ENOENT;
+    return -1;
+  }
+  if (path_length == kMaximumPathBytes) {
+    errno = ENAMETOOLONG;
+    return -1;
+  }
+  if (path[0] != '/') {
+    errno = EINVAL;
+    return -1;
+  }
+  if (path[path_length - 1] == '/') {
+    errno = EISDIR;
+    return -1;
+  }
+
+  uint32_t folder = 1;
+  uint32_t cursor = 0;
+  uint32_t final_component_offset = 0;
+  uint32_t final_component_length = 0;
+  while (cursor < path_length) {
+    while (cursor < path_length && path[cursor] == '/') ++cursor;
+    if (cursor == path_length) break;
+    const uint32_t start = cursor;
+    while (cursor < path_length && path[cursor] != '/') ++cursor;
+    const uint32_t length = cursor - start;
+    uint32_t after_separator = cursor;
+    while (after_separator < path_length && path[after_separator] == '/')
+      ++after_separator;
+    if (length == 1 && path[start] == '.') {
+      if (after_separator == path_length) {
+        errno = EISDIR;
+        return -1;
+      }
+      cursor = after_separator;
+      continue;
+    }
+    if (length == 2 && path[start] == '.' && path[start + 1] == '.') {
+      errno = EINVAL;
+      return -1;
+    }
+    if (length > module::kVfsObjectMaximumComponentBytes) {
+      errno = ENAMETOOLONG;
+      return -1;
+    }
+    if (after_separator == path_length) {
+      final_component_offset = start;
+      final_component_length = length;
+      break;
+    }
+    uint8_t kind = 0;
+    uint64_t identity = 0;
+    if (!LookupComponent(folder, path + start, length, &kind, &identity))
+      return -1;
+    if (kind != 1 || identity > UINT32_MAX) {
+      errno = ENOTDIR;
+      return -1;
+    }
+    folder = static_cast<uint32_t>(identity);
+    cursor = after_separator;
+  }
+  if (final_component_length == 0) {
+    errno = EISDIR;
+    return -1;
+  }
+
+  uint8_t request_payload[5 + module::kVfsObjectMaximumComponentBytes]{};
+  wire::Write32(request_payload, folder);
+  request_payload[4] = static_cast<uint8_t>(final_component_length);
+  for (uint32_t index = 0; index < final_component_length; ++index)
+    request_payload[5 + index] =
+        static_cast<uint8_t>(path[final_component_offset + index]);
+  uint8_t result[module::kVfsObjectOpenResultBytes]{};
+  uint32_t result_length = 0;
+  if (!VfsCall(module::VfsObjectOperation::kOpen, request_payload,
+               5 + final_component_length, result, sizeof(result),
+               &result_length)) {
+    return -1;
+  }
+  if (result_length != sizeof(result) || wire::Read64(result) == 0) {
+    errno = EIO;
+    return -1;
+  }
+  g_descriptors[descriptor - kFirstDescriptor] =
+      Descriptor{true, wire::Read64(result), wire::Read64(result + 8), 0};
+  return descriptor;
+}
+
+extern "C" int close(int descriptor) {
+  using namespace ooos;
+  using namespace ooos::userspace;
+  Descriptor* entry = FindDescriptor(descriptor);
+  if (entry == nullptr) {
+    errno = EBADF;
+    return -1;
+  }
+  uint8_t payload[8]{};
+  wire::Write64(payload, entry->token);
+  uint32_t reply_length = 0;
+  const bool closed = VfsCall(module::VfsObjectOperation::kClose, payload,
+                              sizeof(payload), nullptr, 0, &reply_length);
+  *entry = Descriptor{};
+  if (!closed) return -1;
+  if (reply_length != 0) {
+    errno = EIO;
+    return -1;
+  }
+  return 0;
+}
+
+extern "C" ssize_t pread(int descriptor, void* buffer, size_t count,
+                          off_t offset) {
+  using namespace ooos;
+  using namespace ooos::userspace;
+  Descriptor* entry = FindDescriptor(descriptor);
+  if (entry == nullptr) {
+    errno = EBADF;
+    return -1;
+  }
+  if (offset < 0 || (count != 0 && buffer == nullptr)) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (count == 0) return 0;
+  if (static_cast<uint64_t>(offset) >= entry->size) return 0;
+  const uint32_t requested =
+      count > kMaximumReadBytes
+          ? kMaximumReadBytes
+          : static_cast<uint32_t>(count);
+  const uint64_t available = entry->size - static_cast<uint64_t>(offset);
+  const uint32_t bounded_request =
+      available < requested ? static_cast<uint32_t>(available) : requested;
+  uint8_t payload[module::kVfsObjectReadRangeRequestBytes]{};
+  wire::Write64(payload, entry->token);
+  wire::Write64(payload + 8, static_cast<uint64_t>(offset));
+  wire::Write32(payload + 16, bounded_request);
+  uint32_t reply_length = 0;
+  if (!VfsCall(module::VfsObjectOperation::kReadRange, payload,
+               sizeof(payload), static_cast<uint8_t*>(buffer), bounded_request,
+               &reply_length)) {
+    return -1;
+  }
+  return static_cast<ssize_t>(reply_length);
+}
+
+extern "C" ssize_t read(int descriptor, void* buffer, size_t count) {
+  using namespace ooos;
+  using namespace ooos::userspace;
+  Descriptor* entry = FindDescriptor(descriptor);
+  if (entry == nullptr) {
+    errno = EBADF;
+    return -1;
+  }
+  if (entry->offset > static_cast<uint64_t>(LONG_MAX)) {
+    errno = EOVERFLOW;
+    return -1;
+  }
+  const ssize_t result = pread(descriptor, buffer, count,
+                               static_cast<off_t>(entry->offset));
+  if (result > 0) entry->offset += static_cast<uint64_t>(result);
+  return result;
+}
+
+extern "C" off_t lseek(int descriptor, off_t offset, int whence) {
+  using namespace ooos;
+  using namespace ooos::userspace;
+  Descriptor* entry = FindDescriptor(descriptor);
+  if (entry == nullptr) {
+    errno = EBADF;
+    return -1;
+  }
+  uint64_t base = 0;
+  if (whence == SEEK_CUR) {
+    base = entry->offset;
+  } else if (whence == SEEK_END) {
+    base = entry->size;
+  } else if (whence != SEEK_SET) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (base > static_cast<uint64_t>(LONG_MAX)) {
+    errno = EOVERFLOW;
+    return -1;
+  }
+  const int64_t signed_base = static_cast<int64_t>(base);
+  if ((offset > 0 && signed_base > INT64_MAX - offset) ||
+      (offset < 0 && offset < -signed_base)) {
+    errno = EOVERFLOW;
+    return -1;
+  }
+  const int64_t result = signed_base + offset;
+  if (result < 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  entry->offset = static_cast<uint64_t>(result);
+  return static_cast<off_t>(result);
+}
