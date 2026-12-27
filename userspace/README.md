@@ -26,12 +26,15 @@ null. Allocation failure returns null. `make -C userspace libc_smoke` builds a
 small static ELF against the archive; the kernel packages it in EROFS and
 launches it through the normal ELF/process path. Its QEMU smoke checks startup
 arguments, environment, allocation, reallocation, string comparison, sorting,
-and successful exit. The runtime also implements read-only `open`, `close`,
-`read`, `pread`, and `lseek` through discovery and VFS object protocol v4.
+and successful exit. The runtime also implements `open`, `close`, `read`,
+`write`, `pread`, `pwrite`, and `lseek` through discovery and VFS object
+protocol v4.
 The descriptor table grows through the userspace allocator. `open` currently
-accepts absolute paths rooted at the global VFS root, and only `O_RDONLY` is
-supported. Reads return at most the VFS 12 KiB range limit per call. Write
-descriptors and file-oriented stdio are not implemented yet. User ELFs
+accepts absolute paths rooted at the global VFS root. `O_RDONLY`, `O_WRONLY`,
+`O_RDWR`, and `O_APPEND` work on existing files; `O_CREAT` and `O_TRUNC` are
+not implemented. Reads and writes return at most the VFS 12 KiB range limit
+per call. EROFS writes return `EROFS`. File-oriented stdio is not implemented
+yet. User ELFs
 also have bounded `snprintf`/`vsnprintf` for strings, characters, signed and
 unsigned integers, octal/hexadecimal output, pointers, width, precision, and
 alignment. Floating-point and `%n` conversions are unsupported. File streams

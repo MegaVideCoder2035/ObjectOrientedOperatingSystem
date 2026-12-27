@@ -168,7 +168,7 @@ VfsObjectStatus EncodeVfsObjectMutationResult(
 }
 
 VfsObjectStatus EncodeVfsObjectOpenResult(uint64_t token, uint64_t size,
-                                          uint8_t* output,
+                                          uint64_t revision, uint8_t* output,
                                           uint32_t capacity,
                                           uint32_t* length) {
   if (token == 0 || output == nullptr || length == nullptr)
@@ -177,7 +177,23 @@ VfsObjectStatus EncodeVfsObjectOpenResult(uint64_t token, uint64_t size,
     return VfsObjectStatus::kNoSpace;
   wire::Write64(output, token);
   wire::Write64(output + 8, size);
+  wire::Write64(output + 16, revision);
   *length = kVfsObjectOpenResultBytes;
+  return VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus EncodeVfsObjectDescribeResult(uint64_t size,
+                                              uint64_t revision,
+                                              uint8_t* output,
+                                              uint32_t capacity,
+                                              uint32_t* length) {
+  if (output == nullptr || length == nullptr)
+    return VfsObjectStatus::kInvalidRequest;
+  if (capacity < kVfsObjectDescribeResultBytes)
+    return VfsObjectStatus::kNoSpace;
+  wire::Write64(output, size);
+  wire::Write64(output + 8, revision);
+  *length = kVfsObjectDescribeResultBytes;
   return VfsObjectStatus::kOk;
 }
 

@@ -14,8 +14,8 @@ constexpr uint32_t kVfsObjectLookupResultBytes = 17;
 constexpr uint32_t kVfsObjectListResultHeaderBytes = 10;
 constexpr uint32_t kVfsObjectListEntryHeaderBytes = 18;
 constexpr uint32_t kVfsObjectTokenBytes = 8;
-constexpr uint32_t kVfsObjectOpenResultBytes = 16;
-constexpr uint32_t kVfsObjectDescribeResultBytes = 8;
+constexpr uint32_t kVfsObjectOpenResultBytes = 24;
+constexpr uint32_t kVfsObjectDescribeResultBytes = 16;
 constexpr uint32_t kVfsObjectReadRangeRequestBytes = 20;
 constexpr uint32_t kVfsObjectWriteRangeHeaderBytes = 24;
 constexpr uint32_t kVfsObjectResizeRequestBytes = 24;
@@ -90,9 +90,14 @@ VfsObjectStatus EncodeVfsObjectMutationResult(
     uint64_t revision, uint64_t size, uint8_t* output, uint32_t capacity,
     uint32_t* length);
 VfsObjectStatus EncodeVfsObjectOpenResult(uint64_t token, uint64_t size,
-                                          uint8_t* output,
+                                          uint64_t revision, uint8_t* output,
                                           uint32_t capacity,
                                           uint32_t* length);
+VfsObjectStatus EncodeVfsObjectDescribeResult(uint64_t size,
+                                              uint64_t revision,
+                                              uint8_t* output,
+                                              uint32_t capacity,
+                                              uint32_t* length);
 
 }  // namespace ooos::module
 

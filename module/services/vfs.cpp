@@ -1294,7 +1294,7 @@ ooos::module::VfsObjectStatus HandleObjectOpen(
     g_open_tokens[slot] = token;
     uint32_t payload_result_length = 0;
     status = ooos::module::EncodeVfsObjectOpenResult(
-        token.token, token.size, g_object_reply_payload,
+        token.token, token.size, token.revision, g_object_reply_payload,
         sizeof(g_object_reply_payload), &payload_result_length);
     if (status != ooos::module::VfsObjectStatus::kOk) {
       g_open_tokens[slot] = OpenTokenState{};
@@ -1345,7 +1345,7 @@ ooos::module::VfsObjectStatus HandleObjectOpen(
   g_open_tokens[slot] = token;
   uint32_t payload_length = 0;
   status = ooos::module::EncodeVfsObjectOpenResult(
-      token.token, token.size, g_object_reply_payload,
+      token.token, token.size, token.revision, g_object_reply_payload,
       sizeof(g_object_reply_payload), &payload_length);
   if (status != ooos::module::VfsObjectStatus::kOk) {
     g_open_tokens[slot] = OpenTokenState{};
@@ -1371,9 +1371,13 @@ ooos::module::VfsObjectStatus HandleObjectDescribe(
   ooos::MountInfo mount{};
   if (!CurrentTokenMount(token, &mount))
     return ooos::module::VfsObjectStatus::kInvalidMount;
-  ooos::wire::Write64(g_object_reply_payload, token.size);
+  uint32_t result_length = 0;
+  status = ooos::module::EncodeVfsObjectDescribeResult(
+      token.size, token.revision, g_object_reply_payload,
+      sizeof(g_object_reply_payload), &result_length);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
   reply->payload = g_object_reply_payload;
-  reply->payload_length = ooos::module::kVfsObjectDescribeResultBytes;
+  reply->payload_length = result_length;
   return ooos::module::VfsObjectStatus::kOk;
 }
 

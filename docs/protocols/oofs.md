@@ -183,16 +183,21 @@ instance gets a new identity. IDs are not reused during a VFS lifetime. The
 prototype retains at most 256 identities and returns `kTableFull` before
 issuing another. List keeps file identities at zero until it has an operation
 that can use a global file identity. Open uses the same component payload and
-replies with an open token u64 and file size u64. Only regular files resolvable
-by the filesystem v1 lookup path can be opened. CreateDirectory replies with
-the new global folder ID u32.
+replies with open token u64, file size u64, and current revision u64. Legacy
+read-only filesystems report revision zero. Only regular files can be opened.
+CreateDirectory replies with the new global folder ID u32.
 
 Describe and Close use an open-token payload containing token u64. Describe
-replies with size u64. ReadRange uses token u64, offset u64, and requested
-length u32. Requested length is 1–12 KiB. The reply contains bytes only and
-may be shorter at end of file. The v1 adapter reads in chunks of at most 45
-bytes and rejects offsets that cannot be represented by v1. Close returns an
-empty success reply and invalidates the token. Tokens are bound to the
+replies with size u64 and current revision u64. Writable clients send that
+revision as `expected_revision` with WriteRange and Resize. Successful
+mutations reply with the new revision u64 and size u64; clients use those
+values for their next mutation. A conflict leaves the descriptor revision
+unchanged, so the client can Describe and decide whether to retry. ReadRange
+uses token u64, offset u64, and requested length u32. Requested length is
+1–12 KiB. The reply contains bytes only and may be shorter at end of file.
+The v1 adapter reads in chunks of at most 45 bytes and rejects offsets that
+cannot be represented by v1. Close returns an empty success reply and
+invalidates the token. Tokens are bound to the
 verified sender process and current mount folder, service, and instance. A
 different sender or an unknown token returns `kStaleToken`; an unmounted or
 replaced route returns `kInvalidMount`. The VFS holds 32 tokens and returns

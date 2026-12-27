@@ -1131,13 +1131,14 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   }
   const uint64_t proof_token = ooos::wire::Read64(proof_reply.payload);
   const uint64_t proof_size = ooos::wire::Read64(proof_reply.payload + 8);
+  const uint64_t proof_revision = ooos::wire::Read64(proof_reply.payload + 16);
   if (proof_token == 0) Fail();
 
   if (new_proof || proof_size == 0) {
     uint8_t write_payload[ooos::module::kVfsObjectWriteRangeHeaderBytes +
                           sizeof(kProofContents) - 1]{};
     ooos::wire::Write64(write_payload, proof_token);
-    ooos::wire::Write64(write_payload + 8, 1);
+    ooos::wire::Write64(write_payload + 8, proof_revision);
     ooos::wire::Write64(write_payload + 16, 0);
     for (uint32_t index = 0; index < sizeof(kProofContents) - 1; ++index)
       write_payload[ooos::module::kVfsObjectWriteRangeHeaderBytes + index] =

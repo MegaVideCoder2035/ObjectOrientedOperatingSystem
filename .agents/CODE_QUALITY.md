@@ -65,9 +65,10 @@ This file tracks concrete readability and maintenance work. It complements
   `realloc` growth must leave the old block live. Kernel heap growth must
   remain page-rounded, process-scoped, and roll back partial mappings on
   failure.
-- The initial libc descriptor layer keeps only sender-bound VFS tokens and
-  file offsets in a dynamically grown userspace table. Protocol replies use
-  allocator-backed storage; requests remain bounded by the VFS frame limits.
+- The initial libc descriptor layer keeps sender-bound VFS tokens, file
+  offsets, and expected revisions in a dynamically grown userspace table.
+  Protocol replies use allocator-backed storage; requests remain bounded by
+  the VFS frame limits.
   Keep the single-threaded assumption explicit until process threads exist,
   and preserve fail-closed behavior when a VFS route or token becomes stale.
 - The first formatter is a bounded, allocation-free `snprintf` subset. Keep

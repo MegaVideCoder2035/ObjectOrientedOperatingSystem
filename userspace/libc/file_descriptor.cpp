@@ -29,6 +29,8 @@ struct Descriptor {
   uint64_t token = 0;
   uint64_t size = 0;
   uint64_t offset = 0;
+  uint64_t revision = 0;
+  int flags = O_RDONLY;
 };
 
 Descriptor* g_descriptors = nullptr;
@@ -177,6 +179,8 @@ bool VfsCall(module::VfsObjectOperation operation, const uint8_t* payload,
              uint32_t reply_capacity, uint32_t* reply_length) {
   if (reply_length == nullptr ||
       (reply_capacity != 0 && reply_payload == nullptr) ||
+      payload_length > module::kVfsObjectMaximumPayloadBytes ||
+      (payload_length != 0 && payload == nullptr) ||
       reply_capacity > module::kVfsObjectMaximumMessageBytes -
                            module::kVfsObjectReplyHeaderBytes) {
     errno = EINVAL;
@@ -184,16 +188,22 @@ bool VfsCall(module::VfsObjectOperation operation, const uint8_t* payload,
   }
   if (!ConnectToVfs()) return false;
 
-  uint8_t request_wire[module::kVfsObjectRequestHeaderBytes + 5 +
-                       module::kVfsObjectMaximumComponentBytes]{};
+  const uint32_t request_capacity =
+      module::kVfsObjectRequestHeaderBytes + payload_length;
+  auto* request_wire = static_cast<uint8_t*>(malloc(request_capacity));
+  if (request_wire == nullptr) {
+    errno = ENOMEM;
+    return false;
+  }
   uint32_t encoded_length = 0;
   const uint32_t request_id = NextRequestId();
   const module::VfsObjectRequest request{
       module::kVfsObjectProtocolVersion, request_id, operation,
       g_reply_endpoint, payload_length, payload};
   if (module::EncodeVfsObjectRequest(
-          request, request_wire, sizeof(request_wire), &encoded_length) !=
+          request, request_wire, request_capacity, &encoded_length) !=
       module::VfsObjectProtocolStatus::kOk) {
+    free(request_wire);
     errno = EINVAL;
     return false;
   }
@@ -201,17 +211,20 @@ bool VfsCall(module::VfsObjectOperation operation, const uint8_t* payload,
                             module::kVfsObjectReplyHeaderBytes;
   auto* reply_wire = static_cast<uint8_t*>(malloc(capacity));
   if (reply_wire == nullptr) {
+    free(request_wire);
     errno = ENOMEM;
     return false;
   }
   if (NativeCall(module::NativeSyscall::kSend, g_vfs_send_handle,
                  reinterpret_cast<uint64_t>(request_wire), encoded_length) !=
       0) {
+    free(request_wire);
     free(reply_wire);
     DisconnectVfs();
     errno = EIO;
     return false;
   }
+  free(request_wire);
 
   uint32_t received_length = 0;
   const bool received =
@@ -274,6 +287,71 @@ bool LookupComponent(uint32_t folder, const char* component,
   return true;
 }
 
+bool RefreshDescriptor(Descriptor* entry) {
+  uint8_t request_payload[module::kVfsObjectTokenBytes]{};
+  wire::Write64(request_payload, entry->token);
+  uint8_t result[module::kVfsObjectDescribeResultBytes]{};
+  uint32_t result_length = 0;
+  if (!VfsCall(module::VfsObjectOperation::kDescribe, request_payload,
+               sizeof(request_payload), result, sizeof(result),
+               &result_length)) {
+    return false;
+  }
+  if (result_length != sizeof(result)) {
+    errno = EIO;
+    return false;
+  }
+  entry->size = wire::Read64(result);
+  entry->revision = wire::Read64(result + 8);
+  return true;
+}
+
+ssize_t WriteRangeAt(Descriptor* entry, const void* buffer, size_t count,
+                     uint64_t offset) {
+  const uint32_t amount = count > kMaximumReadBytes
+                              ? kMaximumReadBytes
+                              : static_cast<uint32_t>(count);
+  if (offset > static_cast<uint64_t>(LONG_MAX)) {
+    errno = EFBIG;
+    return -1;
+  }
+  const uint64_t remaining_off_t =
+      static_cast<uint64_t>(LONG_MAX) - offset;
+  const uint32_t bounded_amount =
+      remaining_off_t < amount ? static_cast<uint32_t>(remaining_off_t) : amount;
+  if (bounded_amount == 0) {
+    errno = EFBIG;
+    return -1;
+  }
+  const uint32_t payload_length =
+      module::kVfsObjectWriteRangeHeaderBytes + bounded_amount;
+  auto* payload = static_cast<uint8_t*>(malloc(payload_length));
+  if (payload == nullptr) {
+    errno = ENOMEM;
+    return -1;
+  }
+  wire::Write64(payload, entry->token);
+  wire::Write64(payload + 8, entry->revision);
+  wire::Write64(payload + 16, offset);
+  for (uint32_t index = 0; index < bounded_amount; ++index)
+    payload[module::kVfsObjectWriteRangeHeaderBytes + index] =
+        static_cast<const uint8_t*>(buffer)[index];
+  uint8_t result[module::kVfsObjectMutationResultBytes]{};
+  uint32_t result_length = 0;
+  const bool written = VfsCall(module::VfsObjectOperation::kWriteRange,
+                               payload, payload_length, result, sizeof(result),
+                               &result_length);
+  free(payload);
+  if (!written) return -1;
+  if (result_length != sizeof(result)) {
+    errno = EIO;
+    return -1;
+  }
+  entry->revision = wire::Read64(result);
+  entry->size = wire::Read64(result + 8);
+  return static_cast<ssize_t>(bounded_amount);
+}
+
 int FindFreeDescriptor() {
   for (uint32_t index = 0; index < g_descriptor_capacity; ++index) {
     if (!g_descriptors[index].occupied)
@@ -333,8 +411,14 @@ extern "C" int open(const char* path, int flags, ...) {
     errno = EINVAL;
     return -1;
   }
-  if (flags != O_RDONLY) {
-    errno = (flags & (O_WRONLY | O_RDWR)) != 0 ? EROFS : ENOSYS;
+  const int access_mode = flags & O_ACCMODE;
+  if (access_mode == O_ACCMODE ||
+      ((flags & O_APPEND) != 0 && access_mode == O_RDONLY)) {
+    errno = EINVAL;
+    return -1;
+  }
+  if ((flags & ~(O_ACCMODE | O_APPEND)) != 0) {
+    errno = ENOSYS;
     return -1;
   }
   const int descriptor = FindFreeDescriptor();
@@ -431,7 +515,8 @@ extern "C" int open(const char* path, int flags, ...) {
     return -1;
   }
   g_descriptors[descriptor - kFirstDescriptor] =
-      Descriptor{true, wire::Read64(result), wire::Read64(result + 8), 0};
+      Descriptor{true, wire::Read64(result), wire::Read64(result + 8), 0,
+                 wire::Read64(result + 16), flags};
   return descriptor;
 }
 
@@ -470,7 +555,12 @@ extern "C" ssize_t pread(int descriptor, void* buffer, size_t count,
     errno = EINVAL;
     return -1;
   }
+  if ((entry->flags & O_ACCMODE) == O_WRONLY) {
+    errno = EBADF;
+    return -1;
+  }
   if (count == 0) return 0;
+  if (!RefreshDescriptor(entry)) return -1;
   if (static_cast<uint64_t>(offset) >= entry->size) return 0;
   const uint32_t requested =
       count > kMaximumReadBytes
@@ -490,6 +580,58 @@ extern "C" ssize_t pread(int descriptor, void* buffer, size_t count,
     return -1;
   }
   return static_cast<ssize_t>(reply_length);
+}
+
+extern "C" ssize_t pwrite(int descriptor, const void* buffer, size_t count,
+                           off_t offset) {
+  using namespace ooos;
+  using namespace ooos::userspace;
+  Descriptor* entry = FindDescriptor(descriptor);
+  if (entry == nullptr) {
+    errno = EBADF;
+    return -1;
+  }
+  if ((entry->flags & O_ACCMODE) == O_RDONLY) {
+    errno = EBADF;
+    return -1;
+  }
+  if (offset < 0 || (count != 0 && buffer == nullptr)) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (count == 0) return 0;
+  if (!RefreshDescriptor(entry)) return -1;
+  return WriteRangeAt(entry, buffer, count, static_cast<uint64_t>(offset));
+}
+
+extern "C" ssize_t write(int descriptor, const void* buffer, size_t count) {
+  using namespace ooos;
+  using namespace ooos::userspace;
+  Descriptor* entry = FindDescriptor(descriptor);
+  if (entry == nullptr) {
+    errno = EBADF;
+    return -1;
+  }
+  if ((entry->flags & O_ACCMODE) == O_RDONLY) {
+    errno = EBADF;
+    return -1;
+  }
+  if (count != 0 && buffer == nullptr) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (count == 0) return 0;
+  if (count == 0) return 0;
+  if (!RefreshDescriptor(entry)) return -1;
+  const uint64_t write_offset =
+      (entry->flags & O_APPEND) != 0 ? entry->size : entry->offset;
+  if (write_offset > static_cast<uint64_t>(LONG_MAX)) {
+    errno = EOVERFLOW;
+    return -1;
+  }
+  const ssize_t result = WriteRangeAt(entry, buffer, count, write_offset);
+  if (result > 0) entry->offset = write_offset + static_cast<uint64_t>(result);
+  return result;
 }
 
 extern "C" ssize_t read(int descriptor, void* buffer, size_t count) {

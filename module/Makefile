@@ -63,6 +63,7 @@ $(BUILD)/abi_smoke.o: $(ROOT)/module/Makefile \
 	$(ROOT)/module/include/ooos/filesystem_protocol.h \
 	$(ROOT)/module/include/ooos/vfs_file_protocol.h \
 	$(ROOT)/module/include/ooos/vfs_object_protocol.h \
+	$(ROOT)/module/include/ooos/vfs_object_operations.h \
 	$(ROOT)/module/include/ooos/boot_image_protocol.h \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
 	$(ROOT)/kernel/include/ooos/folder_protocol.h \
