@@ -101,6 +101,19 @@ int FindCharactersAndSubstring() {
   return 0;
 }
 
+int SpanAndCharacterSetSearch() {
+  const char sample[] = "abcdef";
+  OOOS_CHECK(strspn("aaabxyz", "ab") == 4);
+  OOOS_CHECK(strspn("xyz", "ab") == 0);
+  OOOS_CHECK(strspn("abc", "") == 0);
+  OOOS_CHECK(strcspn("abcde", "dx") == 3);
+  OOOS_CHECK(strcspn("abc", "") == 3);
+  OOOS_CHECK(strpbrk(sample, "xzde") == sample + 3);
+  OOOS_CHECK(strpbrk("abcdef", "xyz") == nullptr);
+  OOOS_CHECK(strpbrk("abc", "") == nullptr);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -110,6 +123,7 @@ int main() {
       {"runtime.length_compare", LengthAndCompare},
       {"runtime.copy_concat", CopyAndConcat},
       {"runtime.find", FindCharactersAndSubstring},
+      {"runtime.span_search", SpanAndCharacterSetSearch},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

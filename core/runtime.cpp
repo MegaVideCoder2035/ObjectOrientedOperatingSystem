@@ -162,4 +162,48 @@ char* strstr(const char* haystack, const char* needle) {
   return nullptr;
 }
 
+size_t strspn(const char* string, const char* accept) {
+  size_t length = 0;
+  while (string[length] != '\0') {
+    bool found = false;
+    for (size_t index = 0; accept[index] != '\0'; ++index) {
+      if (static_cast<unsigned char>(string[length]) ==
+          static_cast<unsigned char>(accept[index])) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) break;
+    ++length;
+  }
+  return length;
+}
+
+size_t strcspn(const char* string, const char* reject) {
+  size_t length = 0;
+  while (string[length] != '\0') {
+    for (size_t index = 0; reject[index] != '\0'; ++index) {
+      if (static_cast<unsigned char>(string[length]) ==
+          static_cast<unsigned char>(reject[index])) {
+        return length;
+      }
+    }
+    ++length;
+  }
+  return length;
+}
+
+char* strpbrk(const char* string, const char* accept) {
+  for (size_t string_index = 0; string[string_index] != '\0'; ++string_index) {
+    for (size_t accept_index = 0; accept[accept_index] != '\0';
+         ++accept_index) {
+      if (static_cast<unsigned char>(string[string_index]) ==
+          static_cast<unsigned char>(accept[accept_index])) {
+        return const_cast<char*>(string + string_index);
+      }
+    }
+  }
+  return nullptr;
+}
+
 }  // extern "C"

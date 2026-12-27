@@ -24,6 +24,9 @@ char* strncat(char* destination, const char* source, size_t count);
 char* strchr(const char* string, int character);
 char* strrchr(const char* string, int character);
 char* strstr(const char* haystack, const char* needle);
+size_t strspn(const char* string, const char* accept);
+size_t strcspn(const char* string, const char* reject);
+char* strpbrk(const char* string, const char* accept);
 
 #ifdef __cplusplus
 }

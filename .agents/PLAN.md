@@ -562,11 +562,12 @@ application's allocator for dynamically sized runtime values. The kernel's
 heap-growth syscall only supplies process-owned pages; allocation policy and
 metadata remain in userspace.
 
-1. [partial] Make the existing surface buildable and testable as a library.
+1. [done] Make the existing surface buildable and testable as a library.
    Host tests now cover `malloc`, `calloc`, `realloc`, `free`, `qsort`, and
    `bsearch`, including overflow, alignment, zero-size requests, allocation
-   failure, and preservation after failed `realloc`. Extend them across the
-   full shared memory/string surface and keep declarations in sync.
+   failure, and preservation after failed `realloc`. The shared memory/string
+   functions have host coverage and matching declarations. Extend coverage as
+   the API surface grows.
 2. Specify the native application entry and termination contract before
    implementing startup glue: stack alignment and initial values, how `argc`
    and `argv` arrive, environment representation, exit status handling,
