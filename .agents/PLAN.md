@@ -8,9 +8,12 @@ the work required to make it a real, isolated operating system.
 Each milestone has a concrete implementation path, an explicit boundary for
 what is not yet complete, and a reviewable completion condition.
 
-Current priority: finish OOFS transaction, namespace mutation, and recovery
-coverage over the now-working VFS-to-OOFS-to-virtio-blk path. Preserve folder
-v3, VFS-file v1, EROFS, and block-protocol v1 behavior while extending them.
+Current priority: grow the userspace runtime into a usable libc and link the
+first repository-built ELF applications against it. The persistent-disk path
+is demonstrated end to end; continue its remaining transaction, namespace,
+and hardware-failure milestones after establishing the application ABI.
+Preserve folder v3, VFS-file v1, EROFS, and block-protocol v1 behavior while
+extending them.
 Generic serialization, wire helpers, object policy, and reusable EROFS image
 parsing live in `core/`; reusable ELF64 parsing is still a core extraction
 goal. The kernel passes selected ring-3 processes a private endpoint
@@ -29,10 +32,10 @@ bugs before adding dependent features.
 | Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-20; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO operations, process-local heap growth, kernel-verified filesystem and block-service endpoint registration, and startup v3's optional kernel-bound trusted peer PID | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | General service lifecycle and endpoint connection model |
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
-| Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent count and split the extent B+ tree, add on-demand bitmap groups, implement transaction/receipt semantics and additional namespace mutations, then add device-level interrupted-write validation |
+| Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent counts and split the extent B+ tree; grow bitmap indexes and groups on demand; implement transaction/receipt semantics and remove/move; validate interrupted writes through a device with suitable flush guarantees |
 | Drivers/windowing | First ring-3 hardware service is launched and discovered; QEMU smoke exercises virtio-blk geometry, eight-block write/readback, and flush or explicit unsupported status; VFS/OOFS use the same block path for the persistent-disk demonstration; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/virtio_blk.cpp`, `module/examples/abi_smoke.cpp`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add hardware error injection; display/input are later Milestone 8 work |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
-| Userspace runtime | Static `libooos_userspace.a` with allocation/sort/search routines, shared freestanding memory/string helpers, and a centralized native syscall wrapper; heap extents are process-local | `userspace/Makefile`, `userspace/include/ooos/user_syscall.h`, `userspace/libc/stdlib.cpp`, `core/runtime.cpp`, `core/allocator.cpp`, syscall 18 | Add I/O libraries and repository-built applications |
+| Userspace runtime | Static `libooos_userspace.a` with malloc/calloc/realloc/free, qsort/bsearch, shared freestanding memory/string helpers, and a centralized native syscall wrapper; heap extents are process-local and grown by syscall 18 | `userspace/Makefile`, `userspace/include/ooos/user_syscall.h`, `userspace/libc/stdlib.cpp`, `core/runtime.cpp`, `core/allocator.cpp`, syscall 18 | Verify current allocator and string contracts; settle startup/termination and errno contracts; add process-local libc state, native file descriptors and stdio; link and run a small ELF application |
 
 Comprehensive test coverage, led by integration tests of real kernel behavior,
 is an essential long-term goal. Unit tests for pure logic are also important
@@ -409,8 +412,10 @@ other mounted filesystems. Application and library sources belong in
    `docs/protocols/module_abi.md`; startup info version 2, or version 3 with a
    kernel-provided trusted peer ID, is passed in `RDI`.
    `module/` has a freestanding ELF build and ABI smoke example. The
-   `userspace/` source root is established, but it has no build/runtime ABI
-   yet. A transactional address-space target now allocates pages, copies
+   `userspace/` builds `libooos_userspace.a` with process-local heap
+   allocation, sorting/searching, shared memory/string helpers, and native
+   syscall wrappers. Application startup and termination conventions remain
+   to be specified. A transactional address-space target allocates pages, copies
    segments, zero-fills BSS, and rolls back partial mapping. Boot reads, maps,
    and starts one ABI smoke image from EROFS as a short-lived ring-3 user
    process. It exits through syscall 7. Discovery and the VFS namespace
@@ -474,17 +479,21 @@ other mounted filesystems. Application and library sources belong in
    marker and immediately after attempting to flush it; remount sees the old
    or recovered new state, respectively. A real virtio-backed QEMU disk now
    survives a complete guest restart through the VFS-to-OOFS path. Device-level
-   interrupted-write validation remains outstanding.
+   interrupted-write validation against a real device or faithful device
+   fault model remains outstanding.
    VFS v4 now routes create-file, write-range, and resize using sender-bound
    tokens and expected revisions. OOFS streams copy-on-write through one 4 KiB
    buffer and supports up to two extents across bitmap groups (256 MiB maximum
    file size). A file-backed test persists a write across the 128 MiB logical
    extent boundary, reopens the image, shrinks it to one extent, and checks the
-   result. Remaining work: general extent counts and B+ tree splits,
-   bitmap-index growth and group creation,
-   remove/move, multi-object transaction admission and receipts, additional VFS
-   end-to-end coverage, then device-level fault-point validation. The
-   persistent virtio restart path is demonstrated by `make -C kernel check`.
+   result. Remaining storage milestones: (a) general extent counts and extent
+   B+ tree splits; (b) bitmap-index growth and new group creation; (c) atomic
+   remove and move through VFS; (d) multi-object transaction admission and
+   durable save receipts; (e) end-to-end VFS tests for conflicts, failures,
+   and restart; and (f) device-level fault-point validation with suitable
+   flush guarantees. The persistent virtio restart path is demonstrated by
+   `make -C kernel check`; this is a first persistent-disk demonstration, not
+   completion of the permanent-storage milestone.
    Do not add process or endpoint state per record.
 7. Define a compatibility filesystem-module interface whose files expose
    content through one byte-string field, then mount the existing
@@ -529,7 +538,7 @@ An application requests a window through messages and the window manager
 coordinates with display/input driver processes without device policy in the
 kernel.
 
-## Milestone 9: Executable loading and compatibility layers
+## Milestone 9: Executable loading, userspace libc, and compatibility layers
 
 ### 9A. ELF
 
@@ -544,7 +553,54 @@ kernel.
 3. Replace hand-written byte arrays in `RunUserModeSmokeTest()` with a small
    test ELF application built by the repository toolchain.
 
-### 9B. Compatibility
+### 9B. Native C runtime and libc
+
+Keep libc in `userspace/`; keep reusable freestanding algorithms in `core/`.
+Implement against the native process and message ABI first, with a documented
+subset rather than implying full ISO C or POSIX conformance. Use the
+application's allocator for dynamically sized runtime values. The kernel's
+heap-growth syscall only supplies process-owned pages; allocation policy and
+metadata remain in userspace.
+
+1. [current] Make the existing surface buildable and testable as a library.
+   Add host tests for `malloc`, `calloc`, `realloc`, `free`, `qsort`, and
+   `bsearch`, plus boundary tests for overflow, alignment, zero-size requests,
+   allocation failure, and preservation of the old allocation after failed
+   `realloc`. Add coverage for shared memory/string functions and keep their
+   declarations in sync with implementations.
+2. Specify the native application entry and termination contract before
+   implementing startup glue: stack alignment and initial values, how `argc`
+   and `argv` arrive, environment representation, exit status handling,
+   static constructors/destructors, and `atexit`. The module ABI startup
+   record and syscall 7 are inputs to this design. Record non-minor ABI
+   decisions in the architecture/protocol documents before code.
+3. Implement the C process runtime: `_start` to `main`, process-local `errno`,
+   `abort`, `exit`, and `_Exit`, then integer conversion and basic numeric
+   routines (`strtol`, `strtoul`, `atoi`, `abs`, and `labs`). Document exact
+   edge behavior and error reporting. Defer floating-point conversion until
+   compiler/runtime ABI requirements are known.
+4. Implement native descriptor I/O over service discovery and VFS v4. Keep a
+   per-process descriptor table that wraps sender-bound VFS open tokens; add
+   `open`, `close`, `read`, `write`, `pread`, `pwrite`, `lseek`, and a bounded
+   file-stat operation, with a stable native-to-`errno` mapping. Handle partial
+   transfers and closed service routes explicitly. Add directory traversal
+   APIs after the VFS cursor contract is in place.
+5. Add `stdio` on top of descriptors and the userspace allocator: `FILE`, the
+   standard streams, buffering, `fopen`/`fclose`, `fread`/`fwrite`, and output
+   formatting (`printf` family) first. Add input formatting later. Define
+   flushing, short-write, EOF, and error behavior; do not claim full ISO C
+   conformance until the required surface is implemented and tested.
+6. Build a small userspace ELF application with the repository toolchain and
+   link it against the archive. Run it through the real loader and process
+   path; exercise startup arguments, allocation, strings, formatted output,
+   file create/write/close/reopen/read, error reporting, and process exit.
+   Package it in the boot image and add stable QEMU serial assertions. Keep
+   compatibility wrappers separate from native libc.
+7. Later, add thread-local storage and thread-safe allocator/stdio behavior
+   once userspace thread creation and synchronization exist. Keep `pthread`
+   and process-control APIs gated on those kernel/service contracts.
+
+### 9C. Compatibility
 
 1. Define a deliberately small POSIX subset in `compat/posix/` implemented over
    native objects and messages.
@@ -557,9 +613,10 @@ kernel.
 
 ### Completion condition
 
-Validated ELF applications launch through the process/service path. The POSIX
-subset is documented and tested; PE and WinAPI work have explicit boundaries
-and do not leak compatibility policy into the kernel.
+Validated ELF applications launch through the process/service path and use a
+tested native libc subset for allocation, startup, output, and VFS file I/O.
+The POSIX subset is documented and tested; PE and WinAPI work have explicit
+boundaries and do not leak compatibility policy into the kernel.
 
 ## Cross-cutting security and correctness gates
 
@@ -593,18 +650,17 @@ These are required before calling the corresponding subsystem complete:
 
 ## Immediate implementation order
 
-1. Finish QEMU Intel VT-d device operations and kernel-owned DMA buffer
-   allocation, mapping, and teardown. Deliver capabilities only to
-   kernel-launched ring-3 drivers.
-2. Complete ring-3 `virtio-blk` using the existing block protocol. The module
-   owns the device and queue, serves geometry, and handles bounded reads and
-   writes and flush with descriptor chains and used-ring completion. Improve
-   timeout/device-error recovery, then connect block clients through VFS.
-   Enable PCI bus mastering only after the kernel validates the configured
-   rings against that process's approved DMA pages.
-3. Integrate driver reads with VFS/block clients, then continue Milestone 7.
-   SATA/AHCI, NVMe, and compatibility filesystems follow later.
-4. Run bug searches after every 3–5 implementation increments, record findings
+1. Add host tests and contract documentation for the existing libc allocator
+   and string surface; fix discovered issues before adding APIs.
+2. Review and specify native application startup/termination, then implement
+   `_start`, `main` dispatch, exit status, and basic process runtime routines.
+3. Link and boot a small repository-built ELF application. Add native VFS
+   descriptor I/O and `stdio` in increments, exercising each over the real
+   service path.
+4. Resume OOFS work in Milestone 7 order: extent-tree growth, bitmap growth,
+   remove/move, multi-object transactions and receipts, expanded VFS coverage,
+   then device-level interrupted-write validation.
+5. Run bug searches after every 3–5 implementation increments, record findings
    in `.agents/BUGS.md`, fix findings before dependent work, and keep code
    quality notes current.
 
