@@ -239,11 +239,19 @@ $(ROOT)/build/module/oofs.elf: $(ROOT)/module/Makefile \
 	$(ROOT)/module/include/ooos/oofs_readonly.h
 	$(MAKE) -C $(ROOT)/module all
 
+$(ROOT)/build/userspace/libc_smoke.elf: $(ROOT)/userspace/Makefile \
+	$(ROOT)/userspace/application.ld \
+	$(ROOT)/userspace/examples/libc_smoke.cpp \
+	$(ROOT)/userspace/libc/crt_entry.cpp \
+	$(ROOT)/userspace/libc/startup.cpp \
+	$(ROOT)/userspace/libc/stdlib.cpp
+	$(MAKE) -C $(ROOT)/userspace libc_smoke
+
 $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 	$(ROOT)/build/module/abi_smoke.elf $(ROOT)/build/module/discovery.elf \
 	$(ROOT)/build/module/vfs.elf $(ROOT)/build/module/erofs.elf \
 	$(ROOT)/build/module/ram_block.elf $(ROOT)/build/module/virtio_blk.elf \
-	$(ROOT)/build/module/oofs.elf
+	$(ROOT)/build/module/oofs.elf $(ROOT)/build/userspace/libc_smoke.elf
 	$(BUILD)/mkerois --output $@ --file \
 		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
 		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf --file \
@@ -252,7 +260,8 @@ $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 		boot/erofs.elf=$(ROOT)/build/module/erofs.elf --file \
 		boot/ram_block.elf=$(ROOT)/build/module/ram_block.elf --file \
 		boot/virtio_blk.elf=$(ROOT)/build/module/virtio_blk.elf --file \
-		boot/oofs.elf=$(ROOT)/build/module/oofs.elf
+		boot/oofs.elf=$(ROOT)/build/module/oofs.elf --file \
+		boot/libc_smoke.elf=$(ROOT)/build/userspace/libc_smoke.elf
 
 $(BUILD)/boot_erofs_image.o: $(BUILD)/boot.erofs | $(BUILD)
 	@printf '.section .rodata\n.balign 64\n.global kBootErofsImageStart\nkBootErofsImageStart:\n.incbin "%s"\n.global kBootErofsImageEnd\nkBootErofsImageEnd:\n' \
@@ -423,6 +432,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	grep -F "OOOS: ring-3 VFS service launched" "$$serial_log"; \
 	grep -F "OOOS: process exit notification sent to discovery" "$$serial_log"; \
 	grep -F "OOOS: module ABI smoke process exited" "$$serial_log"; \
+	grep -F "OOOS: userspace libc startup smoke passed" "$$serial_log"; \
 	grep -F "OOOS: ring-3 module echo passed" "$$serial_log"; \
 	grep -F "OOOS: ring-3 boot image capability read passed" "$$serial_log"; \
 	grep -F "OOOS: boot service smoke test passed" "$$serial_log"; \
@@ -456,6 +466,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 		-cdrom "$(ISO)" -display none \
 		-serial "file:$$restart_log" -no-reboot -no-shutdown >/dev/null 2>&1 || true; \
 	grep -F "OOOS: module ABI smoke process exited" "$$restart_log"; \
+	grep -F "OOOS: userspace libc startup smoke passed" "$$restart_log"; \
 	$(OOFS_IMAGE_TEST) verify-persistent "$(VIRTIO_TEST_IMAGE)"; \
 	$(OOFS_TOOL) check "$(VIRTIO_TEST_IMAGE)"; \
 	echo "QEMU boot check passed: $$serial_log"

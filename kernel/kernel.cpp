@@ -50,6 +50,7 @@ BootServiceManager g_boot_services;
 KernelEventDispatcher g_kernel_events;
 ModuleMemoryTarget g_module_memory_target;
 ProcessId g_module_smoke_process = 0;
+ProcessId g_libc_smoke_process = 0;
 ProcessId g_module_echo_client = 0;
 ProcessId g_vfs_process = 0;
 EndpointId g_vfs_lifecycle_endpoint = 0;
@@ -2666,7 +2667,9 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
                              uint32_t device_capability_id = 0,
                              EndpointId* out_lifecycle_endpoint = nullptr,
                              uint16_t trusted_filesystem_protocol = 0,
-                             ProcessId trusted_peer_process = 0) {
+                             ProcessId trusted_peer_process = 0,
+                             const ProcessLaunchArguments* startup_arguments =
+                                 nullptr) {
   if (image == nullptr || image_size == 0 || out_process == nullptr)
     return false;
   ProcessId process = existing_process;
@@ -2825,7 +2828,8 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
   }
   if (g_launcher.Launch(process, loaded.entry_point, stack_top - 8,
                         kModuleStartupAddress, KernelProcessMemoryWriter(),
-                        discovery_endpoint, trusted_peer_process) !=
+                        discovery_endpoint, trusted_peer_process,
+                        startup_arguments) !=
       ProcessStatus::kOk) {
     WakeList wakes;
     g_messages.DestroyProcess(process, &wakes);
@@ -2847,14 +2851,16 @@ bool LaunchBootErofsProcess(const char* path, uint32_t discovery_endpoint,
                             uint32_t device_capability_id = 0,
                             EndpointId* out_lifecycle_endpoint = nullptr,
                             uint16_t trusted_filesystem_protocol = 0,
-                            ProcessId trusted_peer_process = 0) {
+                            ProcessId trusted_peer_process = 0,
+                            const ProcessLaunchArguments* startup_arguments =
+                                nullptr) {
   uint8_t* image = nullptr;
   uint32_t image_size = 0;
   if (!LoadBootErofsFile(path, &image, &image_size)) return false;
   const bool launched = LaunchErofsImageProcess(
       image, image_size, discovery_endpoint, out_process, existing_process,
       boot_image_endpoint, device_capability_id, out_lifecycle_endpoint,
-      trusted_filesystem_protocol, trusted_peer_process);
+      trusted_filesystem_protocol, trusted_peer_process, startup_arguments);
   FreeBootErofsFile(image, image_size);
   return launched;
 }
@@ -3208,6 +3214,16 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
                               g_boot_image_endpoint)) {
     Panic("unable to launch EROFS module smoke process");
   }
+  const char* libc_argv[] = {"libc-smoke", "accepted"};
+  const char* libc_environment[] = {"OOOS_TEST=ready"};
+  const ProcessLaunchArguments libc_arguments{
+      2, libc_argv, 1, libc_environment};
+  if (!LaunchBootErofsProcess("boot/libc_smoke.elf", 0,
+                              &g_libc_smoke_process, 0, 0, 0, nullptr, 0, 0,
+                              &libc_arguments)) {
+    Panic("unable to launch userspace libc smoke application");
+  }
+  WriteSerialLine("OOOS: userspace libc ELF launched");
 
   ProcessId first_user = 0;
   ProcessId second_user = 0;
@@ -4119,6 +4135,13 @@ void BlockAndSwitchUserProcess(uint64_t* registers, uint64_t* frame,
   WriteSerialLine("OOOS: user process blocked in message wait");
 }
 
+void ReportLibcSmokeExit(ProcessId process_id, uint32_t exit_status) {
+  if (process_id != g_libc_smoke_process) return;
+  if (exit_status != 0) Panic("userspace libc smoke returned failure status");
+  WriteSerialLine("OOOS: userspace libc startup smoke passed");
+  g_libc_smoke_process = 0;
+}
+
 void ExitUserProcess(uint64_t* registers, uint64_t* frame,
                      ProcessId process_id) {
   const uint32_t exit_status = static_cast<uint32_t>(registers[8]);
@@ -4149,6 +4172,7 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
       WriteSerialLine("OOOS: retaining address space after DMA teardown failure");
     }
     ReleaseProcessDmaPages(process_id);
+    ReportLibcSmokeExit(process_id, exit_status);
     if (process_id == g_module_smoke_process) {
       if (service_count != 0)
         Panic("unexpected kernel service registration on module exit");
@@ -4174,6 +4198,7 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
     WriteSerialLine("OOOS: retaining address space after DMA teardown failure");
   }
   ReleaseProcessDmaPages(process_id);
+  ReportLibcSmokeExit(process_id, exit_status);
   if (process_id == g_module_smoke_process) {
     if (service_count != 0)
       Panic("unexpected kernel service registration on module exit");

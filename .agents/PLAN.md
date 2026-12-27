@@ -35,7 +35,7 @@ bugs before adding dependent features.
 | Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent counts and split the extent B+ tree; grow bitmap indexes and groups on demand; implement transaction/receipt semantics and remove/move; validate interrupted writes through a device with suitable flush guarantees |
 | Drivers/windowing | First ring-3 hardware service is launched and discovered; QEMU smoke exercises virtio-blk geometry, eight-block write/readback, and flush or explicit unsupported status; VFS/OOFS use the same block path for the persistent-disk demonstration; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/virtio_blk.cpp`, `module/examples/abi_smoke.cpp`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add hardware error injection; display/input are later Milestone 8 work |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
-| Userspace runtime | Static `libooos_userspace.a` has tested allocation/sort/search, a v2-v4 startup decoder and `_start`→`main`, `environ`, status-aware exit, process-local `errno`, integer conversion, and freestanding memory/string helpers; heap extents are process-local | `userspace/Makefile`, `userspace/libc/`, `userspace/include/ooos/user_startup.h`, `core/runtime.cpp`, `core/allocator.cpp`, `docs/protocols/native_message_abi.md` | Link a repository-built ELF app; add VFS file descriptors and file-only stdio; defer terminal streams until VGA and virtual terminal |
+| Userspace runtime | Static `libooos_userspace.a` has tested allocation/sort/search, a v2-v4 startup decoder and `_start`→`main`, `environ`, status-aware exit, process-local `errno`, integer conversion, and freestanding memory/string helpers; a repository-built ELF smoke app launches from EROFS and validates argv, environment and libc behavior; heap extents are process-local | `userspace/Makefile`, `userspace/libc/`, `userspace/examples/libc_smoke.cpp`, `userspace/include/ooos/user_startup.h`, `core/runtime.cpp`, `core/allocator.cpp`, `docs/protocols/native_message_abi.md` | Add VFS file descriptors and file-only stdio; defer terminal streams until VGA and virtual terminal |
 
 Comprehensive test coverage, led by integration tests of real kernel behavior,
 is an essential long-term goal. Unit tests for pure logic are also important
@@ -550,8 +550,10 @@ kernel.
 2. Add kernel load targets and an ELF loader service that create an address
    space, map validated segments, create a stack, and start a process using the
    documented module startup ABI.
-3. Replace hand-written byte arrays in `RunUserModeSmokeTest()` with a small
-   test ELF application built by the repository toolchain.
+3. [partial] A libc application ELF is now built by the repository toolchain,
+   packaged in EROFS, and run through the normal process path. Replace the
+   remaining hand-written byte-array smoke processes in
+   `RunUserModeSmokeTest()` with repository-built test ELFs.
 
 ### 9B. Native C runtime and libc
 
@@ -594,13 +596,12 @@ metadata remain in userspace.
    console I/O until the text VGA driver and virtual terminal exist. Do not
    claim full ISO C conformance until the required surface is implemented and
    tested.
-6. Build a small userspace ELF application with the repository toolchain and
-   link it against the archive. Run it through the real loader and process
-   path; exercise startup arguments, allocation, strings, file create/write/
-   close/reopen/read, error reporting, and process exit. Verify behavior
-   through process results or file contents rather than console output.
-   Package it in the boot image and add stable QEMU assertions that do not
-   depend on application console I/O. Keep compatibility wrappers separate
+6. [partial] Build and package a small userspace ELF application with the
+   repository toolchain. The EROFS/QEMU smoke path verifies startup arguments,
+   environment, allocation, reallocation, strings, sorting, and a zero process
+   exit status without console I/O. Extend this app after VFS descriptors land
+   to exercise file create/write/close/reopen/read and error reporting through
+   process results or file contents. Keep compatibility wrappers separate
    from native libc.
 7. Later, add thread-local storage and thread-safe allocator/stdio behavior
    once userspace thread creation and synchronization exist. Keep `pthread`

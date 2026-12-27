@@ -22,13 +22,18 @@ allocation. Each pool includes one metadata page followed by an arena whose
 size is a whole MiB. There is no userspace heap shrink yet. `malloc(0)` and
 zero-sized `calloc` return null. `free(nullptr)` is a no-op. `realloc` keeps
 the old block when growth fails; a zero-size request frees it and returns
-null. Allocation failure returns null. The application build and broader
-runtime ABI are still being established. Integer conversions set `EINVAL` for
-invalid bases and saturate with `ERANGE` on overflow. `atoi`, `abs`, and `labs`
-also saturate and set `ERANGE` when their result type cannot represent the
-mathematical result. Exit status is passed to syscall 7
+null. Allocation failure returns null. `make -C userspace libc_smoke` builds a
+small static ELF against the archive; the kernel packages it in EROFS and
+launches it through the normal ELF/process path. Its QEMU smoke checks startup
+arguments, environment, allocation, reallocation, string comparison, sorting,
+and successful exit. User ELFs currently use `-mcmodel=large` because their
+link address lies far outside the small model's RIP-relative range. Integer
+conversions set `EINVAL` for invalid bases and saturate with `ERANGE` on
+overflow. `atoi`, `abs`, and `labs` also saturate and set `ERANGE` when their
+result type cannot represent the mathematical result. Exit status is passed
+to syscall 7
 and included in private process-exit events, though no parent-facing wait API
 exists yet. Console streams and console I/O are
-deferred until the text VGA driver and virtual terminal are available. Kernel
-startup still has hand-written machine-code smoke processes; replacing them
-with repository-built ELF applications remains planned work.
+deferred until the text VGA driver and virtual terminal are available. Other
+kernel startup smoke processes still use hand-written machine code; migrating
+those is separate from the libc smoke application.
