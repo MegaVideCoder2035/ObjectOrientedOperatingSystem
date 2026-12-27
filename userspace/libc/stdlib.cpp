@@ -7,6 +7,11 @@ void operator delete(void*, void*) noexcept {}
 #include "core/allocator.h"
 #include "ooos/user_syscall.h"
 
+#if defined(OOOS_USERSPACE_HOST_TEST)
+extern "C" uint64_t ooos_userspace_test_heap_expand(uint64_t size,
+                                                     uint64_t* base);
+#endif
+
 namespace {
 
 constexpr uint64_t kPageBytes = 4096;
@@ -32,9 +37,13 @@ Pool* g_first_pool = nullptr;
 Pool* g_last_pool = nullptr;
 
 uint64_t CallHeapExpand(uint64_t size, uint64_t* base) {
+#if defined(OOOS_USERSPACE_HOST_TEST)
+  return ooos_userspace_test_heap_expand(size, base);
+#else
   return ooos::userspace::NativeCall(
       ooos::module::NativeSyscall::kHeapExpand, size,
       reinterpret_cast<uint64_t>(base));
+#endif
 }
 
 uint64_t RoundUp(uint64_t value, uint64_t alignment) {

@@ -562,12 +562,11 @@ application's allocator for dynamically sized runtime values. The kernel's
 heap-growth syscall only supplies process-owned pages; allocation policy and
 metadata remain in userspace.
 
-1. [current] Make the existing surface buildable and testable as a library.
-   Add host tests for `malloc`, `calloc`, `realloc`, `free`, `qsort`, and
-   `bsearch`, plus boundary tests for overflow, alignment, zero-size requests,
-   allocation failure, and preservation of the old allocation after failed
-   `realloc`. Add coverage for shared memory/string functions and keep their
-   declarations in sync with implementations.
+1. [partial] Make the existing surface buildable and testable as a library.
+   Host tests now cover `malloc`, `calloc`, `realloc`, `free`, `qsort`, and
+   `bsearch`, including overflow, alignment, zero-size requests, allocation
+   failure, and preservation after failed `realloc`. Extend them across the
+   full shared memory/string surface and keep declarations in sync.
 2. Specify the native application entry and termination contract before
    implementing startup glue: stack alignment and initial values, how `argc`
    and `argv` arrive, environment representation, exit status handling,
@@ -585,17 +584,21 @@ metadata remain in userspace.
    file-stat operation, with a stable native-to-`errno` mapping. Handle partial
    transfers and closed service routes explicitly. Add directory traversal
    APIs after the VFS cursor contract is in place.
-5. Add `stdio` on top of descriptors and the userspace allocator: `FILE`, the
-   standard streams, buffering, `fopen`/`fclose`, `fread`/`fwrite`, and output
-   formatting (`printf` family) first. Add input formatting later. Define
-   flushing, short-write, EOF, and error behavior; do not claim full ISO C
-   conformance until the required surface is implemented and tested.
+5. Add file-oriented stdio on top of descriptors and the userspace allocator:
+   `FILE`, buffering, `fopen`/`fclose`, `fread`/`fwrite`, `fprintf`, and
+   `snprintf`. Define flushing, short-write, EOF, and error behavior. Defer
+   `stdin`, `stdout`, `stderr`, `printf`/`puts`, terminal input, and all other
+   console I/O until the text VGA driver and virtual terminal exist. Do not
+   claim full ISO C conformance until the required surface is implemented and
+   tested.
 6. Build a small userspace ELF application with the repository toolchain and
    link it against the archive. Run it through the real loader and process
-   path; exercise startup arguments, allocation, strings, formatted output,
-   file create/write/close/reopen/read, error reporting, and process exit.
-   Package it in the boot image and add stable QEMU serial assertions. Keep
-   compatibility wrappers separate from native libc.
+   path; exercise startup arguments, allocation, strings, file create/write/
+   close/reopen/read, error reporting, and process exit. Verify behavior
+   through process results or file contents rather than console output.
+   Package it in the boot image and add stable QEMU assertions that do not
+   depend on application console I/O. Keep compatibility wrappers separate
+   from native libc.
 7. Later, add thread-local storage and thread-safe allocator/stdio behavior
    once userspace thread creation and synchronization exist. Keep `pthread`
    and process-control APIs gated on those kernel/service contracts.
@@ -614,7 +617,8 @@ metadata remain in userspace.
 ### Completion condition
 
 Validated ELF applications launch through the process/service path and use a
-tested native libc subset for allocation, startup, output, and VFS file I/O.
+tested native libc subset for allocation, startup, and VFS file I/O. Console
+streams remain a later gate tied to the VGA and virtual-terminal services.
 The POSIX subset is documented and tested; PE and WinAPI work have explicit
 boundaries and do not leak compatibility policy into the kernel.
 

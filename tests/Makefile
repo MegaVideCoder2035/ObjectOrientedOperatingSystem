@@ -35,6 +35,7 @@ SHARED_OBJECTS += $(BUILD)/pci.o
 SHARED_OBJECTS += $(BUILD)/virtio_queue.o
 
 TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
+	$(wildcard $(ROOT)/tests/unit/userspace/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/serialization/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/protocol/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/storage/*_test.cpp) \
@@ -342,6 +343,24 @@ $(BUILD)/service_manager.o: $(ROOT)/kernel/service_manager.cpp \
 
 $(BUILD)/protocol/boot_image_protocol_test: \
 	$(ROOT)/module/include/ooos/boot_image_protocol.h
+
+$(BUILD)/userspace/libc_test: \
+	$(ROOT)/tests/unit/userspace/libc_test.cpp \
+	$(BUILD)/userspace/stdlib_test.o $(BUILD)/allocator.o \
+	$(ROOT)/tests/unit/test_harness.h | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(HOST_CXXFLAGS) $< $(BUILD)/userspace/stdlib_test.o \
+		$(BUILD)/allocator.o -o $@
+
+$(BUILD)/userspace/stdlib_test.o: $(ROOT)/userspace/libc/stdlib.cpp \
+	$(ROOT)/userspace/include/stdlib.h \
+	$(ROOT)/core/include/core/allocator.h \
+	$(ROOT)/userspace/include/ooos/user_syscall.h | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -I$(ROOT)/userspace/include \
+		-DOOOS_USERSPACE_HOST_TEST \
+		-Dmalloc=ooos_test_malloc -Dcalloc=ooos_test_calloc \
+		-Drealloc=ooos_test_realloc -Dfree=ooos_test_free -c $< -o $@
 
 # Each test source under tests/unit/<dir>/<name>_test.cpp links the shared
 # objects.
