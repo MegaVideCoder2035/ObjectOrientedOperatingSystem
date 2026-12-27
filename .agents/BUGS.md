@@ -745,3 +745,18 @@ and writes a file through VFS, verifies the image, restarts QEMU with the same
 disk, reads the file through VFS again, and verifies the image a second time.
 Both guest boots and host image checks pass. Device-level interrupted-write
 testing remains outstanding.
+
+## Userspace libc descriptor and stream review (2026-12-28)
+
+- Reviewed VFS discovery, sender-bound descriptor tokens, path traversal,
+  expected-revision refresh, create/exclusive-create/truncate behavior, stream
+  buffering, and format argument handling.
+- Finding 72 (fixed): `vfprintf` measured formatted output and then formatted
+  it again using the same `va_list`. The first pass consumes the argument
+  cursor, making the second pass invalid. It now copies and ends an independent
+  `va_list` for each formatting pass.
+- Removed a duplicate zero-length check in `write`; no behavior changed.
+- No other correctness issue was confirmed in this review. VFS open-token
+  exhaustion after a client loses a reply remains a lifecycle limitation: the
+  VFS reaps tokens when the client exits, but libc cannot reconcile a lost
+  synchronous reply within the current request protocol.
