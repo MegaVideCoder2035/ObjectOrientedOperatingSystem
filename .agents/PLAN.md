@@ -517,10 +517,14 @@ the native filesystem.
 
 1. Define module discovery, ownership, capabilities, initialization,
    request/reply, timeout, and failure protocols under
-   `docs/protocols/driver.md`.
-2. Add a VGA text-mode module under `module/`, followed by framebuffer display
-   support when boot framebuffer discovery is defined. Retain COM1 for early
-   diagnostics.
+   `docs/protocols/driver.md`. The VGA service now uses a private kernel
+   endpoint through existing message syscalls; no text-specific syscall was
+   added.
+2. Implement ring-3 VGA text and virtual-terminal services under `module/`.
+   Applications can send basic write and clear requests to VTerm, which owns
+   the 80×25 buffer, scrolling, and cursor policy. The VGA service mediates
+   bounded cell and cursor requests with the kernel. Retain COM1 for early
+   diagnostics. Framebuffer support waits for boot framebuffer discovery.
 3. Add a keyboard module under `module/` with interrupt-backed key events and
    capability-controlled delivery.
 4. Implement a tiling window manager in `userspace/`. Support terminal-emulator

@@ -83,7 +83,13 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/core/include/ooos/serialization.h $(ROOT)/kernel/include/ooos/service.h \
 	$(ROOT)/kernel/include/ooos/syscall.h \
 	$(ROOT)/kernel/include/ooos/syscall_handler.h \
-	$(ROOT)/kernel/include/ooos/vfs.h | $(BUILD)
+	$(ROOT)/kernel/include/ooos/vfs.h \
+	$(ROOT)/module/include/ooos/vga_text_protocol.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vga_text_protocol.o: $(ROOT)/module/protocols/vga_text_protocol.cpp \
+	$(ROOT)/module/include/ooos/vga_text_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/runtime.o: $(ROOT)/core/runtime.cpp $(ROOT)/core/include/core/runtime.h | $(BUILD)
@@ -258,7 +264,9 @@ $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 	$(ROOT)/build/module/abi_smoke.elf $(ROOT)/build/module/discovery.elf \
 	$(ROOT)/build/module/vfs.elf $(ROOT)/build/module/erofs.elf \
 	$(ROOT)/build/module/ram_block.elf $(ROOT)/build/module/virtio_blk.elf \
-	$(ROOT)/build/module/oofs.elf $(ROOT)/build/userspace/libc_smoke.elf
+	$(ROOT)/build/module/oofs.elf $(ROOT)/build/module/vga_text.elf \
+	$(ROOT)/build/module/virtual_terminal.elf \
+	$(ROOT)/build/userspace/libc_smoke.elf
 	$(BUILD)/mkerois --output $@ --file \
 		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
 		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf --file \
@@ -268,6 +276,8 @@ $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 		boot/ram_block.elf=$(ROOT)/build/module/ram_block.elf --file \
 		boot/virtio_blk.elf=$(ROOT)/build/module/virtio_blk.elf --file \
 		boot/oofs.elf=$(ROOT)/build/module/oofs.elf --file \
+		boot/vga_text.elf=$(ROOT)/build/module/vga_text.elf --file \
+		boot/virtual_terminal.elf=$(ROOT)/build/module/virtual_terminal.elf --file \
 		boot/libc_smoke.elf=$(ROOT)/build/userspace/libc_smoke.elf
 
 $(BUILD)/boot_erofs_image.o: $(BUILD)/boot.erofs | $(BUILD)
@@ -344,6 +354,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 	$(BUILD)/folder_protocol.o $(BUILD)/vfs_namespace.o $(BUILD)/mount_table.o \
 	$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/kernel_event_dispatcher.o $(BUILD)/folder_service.o \
 	$(BUILD)/file_protocol.o $(BUILD)/file_service.o $(BUILD)/runtime.o \
+	$(BUILD)/vga_text_protocol.o \
 	$(BUILD)/allocator.o $(BUILD)/kernel_allocator.o \
 	$(BUILD)/mkerois $(BUILD)/boot.erofs $(ROOT)/kernel/linker.ld
 	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o $(BUILD)/virtio_queue.o $(BUILD)/kernel.o $(BUILD)/serial.o \
@@ -362,7 +373,8 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 		$(BUILD)/mount_table.o \
 		$(BUILD)/vfs.o $(BUILD)/service_manager.o $(BUILD)/kernel_event_dispatcher.o \
 		$(BUILD)/folder_service.o $(BUILD)/file_protocol.o \
-		$(BUILD)/file_service.o $(BUILD)/runtime.o $(BUILD)/allocator.o \
+		$(BUILD)/file_service.o $(BUILD)/runtime.o \
+		$(BUILD)/vga_text_protocol.o $(BUILD)/allocator.o \
 		$(BUILD)/kernel_allocator.o -o $@
 	$(OBJCOPY) --only-keep-debug $@ $(BUILD)/kernel.debug
 

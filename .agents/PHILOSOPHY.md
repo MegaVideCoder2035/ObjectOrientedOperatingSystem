@@ -34,8 +34,11 @@ Example: for each filesystem kind there's a driver process that knows how to par
 When, a userspace sends request for mounting a new drive (the request is sent to a folder where mount is to take place,
 thus there's a VFS tree which allows to mount many real file systems), the request is translated into queries to the specific FS driver.
 
-Example: When an userspace applications sends a request to open a window to the window manager process,
-the window manager translates it into queries to the VGA driver process.
+Example: applications send text requests to the virtual terminal service. The
+terminal owns text layout and sends bounded cell updates to the VGA service.
+The VGA service uses the existing message syscall to request privileged writes
+from the kernel's private display capability. Do not add a dedicated syscall
+for each device operation.
 
    Exokernel separation is a requirement: device drivers and optional kernel
    services that are not part of the small kernel mechanism are separate kernel

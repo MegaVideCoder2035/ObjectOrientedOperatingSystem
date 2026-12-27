@@ -16,7 +16,8 @@ LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/module/module.ld
 
 all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/erofs.elf $(BUILD)/ram_block.elf $(BUILD)/virtio_blk.elf \
-	$(BUILD)/oofs.elf \
+	$(BUILD)/oofs.elf $(BUILD)/vga_text.elf \
+	$(BUILD)/virtual_terminal.elf \
 	$(BUILD)/filesystem_protocol.o $(BUILD)/vfs_file_protocol.o \
 	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o \
 	$(BUILD)/vfs_object_dispatcher.o \
@@ -25,7 +26,50 @@ all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/oofs_disk_format.o \
 	$(BUILD)/oofs_readonly.o \
 	$(BUILD)/oofs_volume.o \
+	$(BUILD)/vga_text_protocol.o \
+	$(BUILD)/virtual_terminal_protocol.o \
 	$(BUILD)/block_protocol.o
+
+$(BUILD)/vga_text_protocol.o: $(ROOT)/module/protocols/vga_text_protocol.cpp \
+	$(ROOT)/module/include/ooos/vga_text_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/virtual_terminal_protocol.o: \
+	$(ROOT)/module/protocols/virtual_terminal_protocol.cpp \
+	$(ROOT)/module/include/ooos/virtual_terminal_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vga_text.o: $(ROOT)/module/services/vga_text.cpp \
+	$(ROOT)/module/include/ooos/vga_text_protocol.h \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/vga_text.elf: $(BUILD)/vga_text.o \
+	$(BUILD)/vga_text_protocol.o $(BUILD)/discovery_protocol.o \
+	$(BUILD)/erofs_runtime.o $(ROOT)/module/module.ld
+	$(LD) $(LDFLAGS) $(BUILD)/vga_text.o \
+		$(BUILD)/vga_text_protocol.o $(BUILD)/discovery_protocol.o \
+		$(BUILD)/erofs_runtime.o -o $@
+	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
+
+$(BUILD)/virtual_terminal.o: $(ROOT)/module/services/virtual_terminal.cpp \
+	$(ROOT)/module/include/ooos/virtual_terminal_protocol.h \
+	$(ROOT)/module/include/ooos/vga_text_protocol.h \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/virtual_terminal.elf: $(BUILD)/virtual_terminal.o \
+	$(BUILD)/virtual_terminal_protocol.o $(BUILD)/vga_text_protocol.o \
+	$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o \
+	$(ROOT)/module/module.ld
+	$(LD) $(LDFLAGS) $(BUILD)/virtual_terminal.o \
+		$(BUILD)/virtual_terminal_protocol.o $(BUILD)/vga_text_protocol.o \
+		$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o -o $@
+	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 
 $(BUILD)/block_protocol.o: $(ROOT)/module/protocols/block_protocol.cpp \
 	$(ROOT)/module/include/ooos/block_protocol.h \

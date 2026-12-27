@@ -33,6 +33,7 @@
 #include "ooos/timer.h"
 #include "ooos/virtio_queue.h"
 #include "ooos/vfs.h"
+#include "ooos/vga_text_protocol.h"
 #include "ooos/wire.h"
 
 #include <stdint.h>
@@ -58,6 +59,9 @@ ProcessId g_erofs_process = 0;
 ProcessId g_ram_block_process = 0;
 ProcessId g_virtio_block_process = 0;
 ProcessId g_oofs_process = 0;
+ProcessId g_vga_text_process = 0;
+ProcessId g_virtual_terminal_process = 0;
+EndpointId g_vga_text_kernel_endpoint = 0;
 uint64_t g_next_filesystem_binding_id = 1;
 uint64_t g_next_block_service_binding_id = 1;
 struct BlockServiceBindingState {
@@ -70,6 +74,8 @@ struct BlockServiceBindingState {
 BlockServiceBindingState g_block_service_bindings[16]{};
 EndpointId g_boot_image_endpoint = 0;
 uint8_t g_boot_image_request_buffer[kMaximumMessageSize]{};
+uint8_t g_vga_text_request_buffer[
+    ooos::module::kVgaTextMaximumRequestBytes]{};
 
 bool UserRangeMapped(ProcessId process_id, uint64_t address, uint64_t length);
 bool UserRangeWritable(ProcessId process_id, uint64_t address,
@@ -1309,18 +1315,49 @@ BootInfo ValidateBootInfo(uint32_t multiboot_magic,
   return BootInfo{multiboot_magic, info};
 }
 
-void ClearVga() {
-  for (uint32_t index = 0; index < kVgaWidth * kVgaHeight; ++index) {
-    kVga[index] = static_cast<uint16_t>(' ') |
-                  (static_cast<uint16_t>(0x07) << 8);
-  }
+ooos::module::VgaTextStatus WriteVgaTextCells(
+    uint16_t row, uint16_t column, uint16_t count, const uint8_t* cell_bytes) {
+  if (cell_bytes == nullptr || row >= kVgaHeight || column >= kVgaWidth ||
+      count == 0 || count > kVgaWidth - column)
+    return ooos::module::VgaTextStatus::kInvalidRequest;
+  const uint32_t offset = row * kVgaWidth + column;
+  for (uint16_t index = 0; index < count; ++index)
+    kVga[offset + index] =
+        ooos::wire::Read16(cell_bytes + index * sizeof(uint16_t));
+  return ooos::module::VgaTextStatus::kOk;
 }
 
-void WriteVga(const char* message) {
-  for (uint32_t index = 0; message[index] != '\0'; ++index) {
-    kVga[index] = static_cast<uint16_t>(message[index]) |
-                  (static_cast<uint16_t>(0x0F) << 8);
+ooos::module::VgaTextStatus SetVgaTextCursor(uint16_t row, uint16_t column,
+                                             bool visible) {
+  if (row >= kVgaHeight || column >= kVgaWidth)
+    return ooos::module::VgaTextStatus::kInvalidRequest;
+  if (!visible) {
+    __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(0x0A)),
+                     "Nd"(static_cast<uint16_t>(0x3D4)));
+    __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(0x20)),
+                     "Nd"(static_cast<uint16_t>(0x3D5)));
+    return ooos::module::VgaTextStatus::kOk;
   }
+  __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(0x0A)),
+                   "Nd"(static_cast<uint16_t>(0x3D4)));
+  __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(0x0D)),
+                   "Nd"(static_cast<uint16_t>(0x3D5)));
+  __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(0x0B)),
+                   "Nd"(static_cast<uint16_t>(0x3D4)));
+  __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(0x0F)),
+                   "Nd"(static_cast<uint16_t>(0x3D5)));
+  const uint16_t position = row * kVgaWidth + column;
+  __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(0x0F)),
+                   "Nd"(static_cast<uint16_t>(0x3D4)));
+  __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(position)),
+                   "Nd"(static_cast<uint16_t>(0x3D5)));
+  __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(0x0E)),
+                   "Nd"(static_cast<uint16_t>(0x3D4)));
+  __asm__ volatile("outb %0, %1"
+                   :
+                   : "a"(static_cast<uint8_t>(position >> 8)),
+                     "Nd"(static_cast<uint16_t>(0x3D5)));
+  return ooos::module::VgaTextStatus::kOk;
 }
 
 void WriteSerialHex(uint64_t value) {
@@ -2669,7 +2706,8 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
                              uint16_t trusted_filesystem_protocol = 0,
                              ProcessId trusted_peer_process = 0,
                              const ProcessLaunchArguments* startup_arguments =
-                                 nullptr) {
+                                 nullptr,
+                             EndpointId private_kernel_endpoint = 0) {
   if (image == nullptr || image_size == 0 || out_process == nullptr)
     return false;
   ProcessId process = existing_process;
@@ -2799,6 +2837,19 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
       return false;
     }
   }
+  if (private_kernel_endpoint != 0) {
+    Handle capability_handle = kInvalidHandle;
+    if (g_messages.OpenSendHandle(process, Privilege::kKernel,
+                                  private_kernel_endpoint,
+                                  &capability_handle) != MessageStatus::kOk) {
+      WakeList wakes;
+      g_messages.DestroyProcess(process, &wakes);
+      ApplyMessageWakes(wakes);
+      (void)g_scheduler.Exit(process);
+      (void)g_processes.Destroy(process);
+      return false;
+    }
+  }
   if (device_capability_id != 0) {
     HandleTable* handles = g_messages.Handles().GetOrCreate(process);
     Handle device_handle = kInvalidHandle;
@@ -2853,14 +2904,16 @@ bool LaunchBootErofsProcess(const char* path, uint32_t discovery_endpoint,
                             uint16_t trusted_filesystem_protocol = 0,
                             ProcessId trusted_peer_process = 0,
                             const ProcessLaunchArguments* startup_arguments =
-                                nullptr) {
+                                nullptr,
+                            EndpointId private_kernel_endpoint = 0) {
   uint8_t* image = nullptr;
   uint32_t image_size = 0;
   if (!LoadBootErofsFile(path, &image, &image_size)) return false;
   const bool launched = LaunchErofsImageProcess(
       image, image_size, discovery_endpoint, out_process, existing_process,
       boot_image_endpoint, device_capability_id, out_lifecycle_endpoint,
-      trusted_filesystem_protocol, trusted_peer_process, startup_arguments);
+      trusted_filesystem_protocol, trusted_peer_process, startup_arguments,
+      private_kernel_endpoint);
   FreeBootErofsFile(image, image_size);
   return launched;
 }
@@ -2951,6 +3004,55 @@ void PumpBootImageCapability() {
       WriteSerialLine("OOOS: ring-3 boot image capability read passed");
     }
   }
+}
+
+void PumpVgaTextCapability() {
+  if (g_vga_text_kernel_endpoint == 0 || g_vga_text_process == 0) return;
+  const ObjectId kernel_owner = g_processes.RootProcess();
+  uint32_t request_length = 0;
+  ObjectId sender = 0;
+  WakeList wakes;
+  const MessageStatus received = g_messages.Endpoints().Receive(
+      g_vga_text_kernel_endpoint, kernel_owner, g_vga_text_request_buffer,
+      sizeof(g_vga_text_request_buffer), &request_length, &sender, &wakes);
+  ApplyMessageWakes(wakes);
+  if (received != MessageStatus::kOk || sender != g_vga_text_process) return;
+
+  ooos::module::VgaTextRequest request{};
+  if (!ooos::module::DecodeVgaTextRequest(g_vga_text_request_buffer,
+                                          request_length, &request)) {
+    return;
+  }
+  ObjectId reply_owner = 0;
+  if (g_messages.Endpoints().Owner(request.reply_endpoint, &reply_owner) !=
+          MessageStatus::kOk ||
+      reply_owner != sender) {
+    return;
+  }
+
+  ooos::module::VgaTextStatus status =
+      ooos::module::VgaTextStatus::kInvalidRequest;
+  if (request.operation == ooos::module::VgaTextOperation::kWriteCells) {
+    status = WriteVgaTextCells(request.row, request.column,
+                               request.cell_count, request.cell_bytes);
+  } else if (request.operation ==
+             ooos::module::VgaTextOperation::kSetCursor) {
+    status = SetVgaTextCursor(request.row, request.column,
+                              request.cursor_visible);
+  }
+  uint8_t reply_wire[ooos::module::kVgaTextReplyBytes]{};
+  uint32_t reply_length = 0;
+  if (!ooos::module::EncodeVgaTextReply(
+          ooos::module::VgaTextReply{request.request_id, status}, reply_wire,
+          sizeof(reply_wire), &reply_length)) {
+    return;
+  }
+  wakes = WakeList{};
+  const MessageStatus sent = g_messages.Endpoints().Send(
+      request.reply_endpoint, kernel_owner, reply_wire, reply_length, &wakes);
+  ApplyMessageWakes(wakes);
+  if (sent != MessageStatus::kOk)
+    WriteSerialLine("OOOS: VGA text capability reply failed");
 }
 
 [[noreturn]] void SwitchToProcess(ProcessId next) {
@@ -3169,6 +3271,28 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
     Panic("unable to register boot services with discovery");
   }
   WriteSerialLine("OOOS: ring-3 discovery received boot registrations");
+  Handle vga_text_kernel_receive_handle = kInvalidHandle;
+  if (g_messages.CreateEndpoint(g_processes.RootProcess(), false,
+                                &vga_text_kernel_receive_handle,
+                                &g_vga_text_kernel_endpoint) !=
+          MessageStatus::kOk ||
+      g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
+                         &g_virtual_terminal_process) != ProcessStatus::kOk ||
+      g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
+                         &g_vga_text_process) != ProcessStatus::kOk) {
+    Panic("VGA text service capability setup failed");
+  }
+  if (!LaunchBootErofsProcess("boot/virtual_terminal.elf", discovery_endpoint,
+                              &g_virtual_terminal_process,
+                              g_virtual_terminal_process, 0, 0, nullptr, 0,
+                              g_vga_text_process) ||
+      !LaunchBootErofsProcess("boot/vga_text.elf", discovery_endpoint,
+                              &g_vga_text_process, g_vga_text_process, 0, 0,
+                              nullptr, 0, g_virtual_terminal_process, nullptr,
+                              g_vga_text_kernel_endpoint)) {
+    Panic("unable to launch ring-3 text display services");
+  }
+  WriteSerialLine("OOOS: ring-3 VGA text and virtual terminal launched");
   if (!LaunchBootErofsProcess("boot/vfs.elf", discovery_endpoint,
                               &g_vfs_process, 0, 0, 0,
                               &g_vfs_lifecycle_endpoint)) {
@@ -4276,7 +4400,10 @@ extern "C" void SyscallDispatch(uint64_t* registers, uint64_t* frame) {
   }
   const SyscallOutcome outcome = g_syscalls.Dispatch(caller, registers);
   ApplyMessageWakes(outcome.wakes);
-  if (call == NativeSyscall::kSend) PumpBootImageCapability();
+  if (call == NativeSyscall::kSend) {
+    PumpBootImageCapability();
+    PumpVgaTextCapability();
+  }
   if (outcome.blocked) {
     registers[14] = MessageStatusValue(outcome.status);
     BlockAndSwitchUserProcess(registers, frame, caller);
@@ -4470,9 +4597,6 @@ extern "C" void kmain(uint32_t multiboot_magic,
   InitializeTimer();
   WriteSerialLine("OOOS: kernel online");
   RunUserModeSmokeTest();
-
-  ClearVga();
-  WriteVga("Object Oriented Operating System - 64-bit kernel online");
   Halt();
 }
 
