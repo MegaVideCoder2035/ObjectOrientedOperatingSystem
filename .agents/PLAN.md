@@ -35,7 +35,7 @@ bugs before adding dependent features.
 | Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent counts and split the extent B+ tree; grow bitmap indexes and groups on demand; implement transaction/receipt semantics and remove/move; validate interrupted writes through a device with suitable flush guarantees |
 | Drivers/windowing | First ring-3 hardware service is launched and discovered; QEMU smoke exercises virtio-blk geometry, eight-block write/readback, and flush or explicit unsupported status; VFS/OOFS use the same block path for the persistent-disk demonstration; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/virtio_blk.cpp`, `module/examples/abi_smoke.cpp`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add hardware error injection; display/input are later Milestone 8 work |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
-| Userspace runtime | Static `libooos_userspace.a` with malloc/calloc/realloc/free, qsort/bsearch, shared freestanding memory/string helpers, and a centralized native syscall wrapper; heap extents are process-local and grown by syscall 18 | `userspace/Makefile`, `userspace/include/ooos/user_syscall.h`, `userspace/libc/stdlib.cpp`, `core/runtime.cpp`, `core/allocator.cpp`, syscall 18 | Verify current allocator and string contracts; settle startup/termination and errno contracts; add process-local libc state, native file descriptors and stdio; link and run a small ELF application |
+| Userspace runtime | Static `libooos_userspace.a` has tested allocation/sort/search, a v2-v4 startup decoder and `_start`→`main`, `environ`, status-aware exit, process-local `errno`, integer conversion, and freestanding memory/string helpers; heap extents are process-local | `userspace/Makefile`, `userspace/libc/`, `userspace/include/ooos/user_startup.h`, `core/runtime.cpp`, `core/allocator.cpp`, `docs/protocols/native_message_abi.md` | Link a repository-built ELF app; add VFS file descriptors and file-only stdio; defer terminal streams until VGA and virtual terminal |
 
 Comprehensive test coverage, led by integration tests of real kernel behavior,
 is an essential long-term goal. Unit tests for pure logic are also important
@@ -568,17 +568,19 @@ metadata remain in userspace.
    failure, and preservation after failed `realloc`. The shared memory/string
    functions have host coverage and matching declarations. Extend coverage as
    the API surface grows.
-2. Specify the native application entry and termination contract before
-   implementing startup glue: stack alignment and initial values, how `argc`
-   and `argv` arrive, environment representation, exit status handling,
-   static constructors/destructors, and `atexit`. The module ABI startup
-   record and syscall 7 are inputs to this design. Record non-minor ABI
-   decisions in the architecture/protocol documents before code.
-3. Implement the C process runtime: `_start` to `main`, process-local `errno`,
-   `abort`, `exit`, and `_Exit`, then integer conversion and basic numeric
-   routines (`strtol`, `strtoul`, `atoi`, `abs`, and `labs`). Document exact
-   edge behavior and error reporting. Defer floating-point conversion until
-   compiler/runtime ABI requirements are known.
+2. [done] Define native application entry and termination. C applications use
+   startup-info v4 with bounded `argc`, `argv`, and environment vectors while
+   keeping the module entry in `RDI`; syscall 7 accepts a u32 exit status in
+   `RDI`, which is included in private process-exit events. v2/v3 service
+   startup remains supported. Constructors, destructors, and `atexit` are
+   deferred until static initialization needs are specified.
+3. [done] Implement the initial C process runtime. `_start` calls
+   `main(argc, argv)` and initializes `environ`; `exit`, `_Exit`, and `abort`
+   terminate through syscall 7. Process-local single-threaded `errno`,
+   `strtol`, `strtoul`, `atoi`, `abs`, and `labs` are implemented with tested
+   error/range behavior. Add TLS when userspace threads arrive. Defer
+   floating-point conversion until compiler/runtime ABI requirements are
+   known.
 4. Implement native descriptor I/O over service discovery and VFS v4. Keep a
    per-process descriptor table that wraps sender-bound VFS open tokens; add
    `open`, `close`, `read`, `write`, `pread`, `pwrite`, `lseek`, and a bounded

@@ -347,20 +347,39 @@ $(BUILD)/protocol/boot_image_protocol_test: \
 $(BUILD)/userspace/libc_test: \
 	$(ROOT)/tests/unit/userspace/libc_test.cpp \
 	$(BUILD)/userspace/stdlib_test.o $(BUILD)/allocator.o \
-	$(ROOT)/tests/unit/test_harness.h | $(BUILD)
+	$(ROOT)/tests/unit/test_harness.h \
+	$(ROOT)/userspace/include/errno.h | $(BUILD)
 	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(HOST_CXXFLAGS) $< $(BUILD)/userspace/stdlib_test.o \
+	$(HOST_CXX) $(HOST_CXXFLAGS) -I$(ROOT)/userspace/include $< \
+		$(BUILD)/userspace/stdlib_test.o \
 		$(BUILD)/allocator.o -o $@
+
+$(BUILD)/userspace/startup_test: \
+	$(ROOT)/tests/unit/userspace/startup_test.cpp \
+	$(BUILD)/userspace/startup_test.o $(ROOT)/tests/unit/test_harness.h | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -I$(ROOT)/userspace/include $< \
+		$(BUILD)/userspace/startup_test.o -o $@
+
+$(BUILD)/userspace/startup_test.o: $(ROOT)/userspace/libc/startup.cpp \
+	$(ROOT)/userspace/include/ooos/user_startup.h | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -I$(ROOT)/userspace/include -c $< -o $@
 
 $(BUILD)/userspace/stdlib_test.o: $(ROOT)/userspace/libc/stdlib.cpp \
 	$(ROOT)/userspace/include/stdlib.h \
+	$(ROOT)/userspace/include/errno.h \
 	$(ROOT)/core/include/core/allocator.h \
 	$(ROOT)/userspace/include/ooos/user_syscall.h | $(BUILD)
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -I$(ROOT)/userspace/include \
 		-DOOOS_USERSPACE_HOST_TEST \
 		-Dmalloc=ooos_test_malloc -Dcalloc=ooos_test_calloc \
-		-Drealloc=ooos_test_realloc -Dfree=ooos_test_free -c $< -o $@
+		-Drealloc=ooos_test_realloc -Dfree=ooos_test_free \
+		-Dexit=ooos_test_exit -D_Exit=ooos_test__Exit \
+		-Dabort=ooos_test_abort -Dstrtol=ooos_test_strtol \
+		-Dstrtoul=ooos_test_strtoul -Datoi=ooos_test_atoi \
+		-Dabs=ooos_test_abs -Dlabs=ooos_test_labs -c $< -o $@
 
 # Each test source under tests/unit/<dir>/<name>_test.cpp links the shared
 # objects.

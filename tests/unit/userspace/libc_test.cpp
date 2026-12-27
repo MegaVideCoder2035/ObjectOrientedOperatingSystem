@@ -1,13 +1,25 @@
 #include <cstddef>
 #include <cstdint>
+#include <limits.h>
 #include <limits>
+#include <setjmp.h>
 
+#include "errno.h"
 #include "test_harness.h"
 
 extern "C" void* ooos_test_malloc(size_t size);
 extern "C" void* ooos_test_calloc(size_t count, size_t size);
 extern "C" void* ooos_test_realloc(void* memory, size_t size);
 extern "C" void ooos_test_free(void* memory);
+extern "C" [[noreturn]] void ooos_test_exit(int status);
+extern "C" [[noreturn]] void ooos_test__Exit(int status);
+extern "C" [[noreturn]] void ooos_test_abort();
+extern "C" long ooos_test_strtol(const char* string, char** end, int base);
+extern "C" unsigned long ooos_test_strtoul(const char* string, char** end,
+                                             int base);
+extern "C" int ooos_test_atoi(const char* string);
+extern "C" int ooos_test_abs(int value);
+extern "C" long ooos_test_labs(long value);
 extern "C" void qsort(void* base, size_t count, size_t size,
                        int (*compare)(const void*, const void*));
 extern "C" void* bsearch(const void* key, const void* base, size_t count,
@@ -19,6 +31,8 @@ namespace {
 alignas(4096) uint8_t g_heap[8 * 1024 * 1024];
 size_t g_heap_used = 0;
 bool g_heap_fails = false;
+jmp_buf g_exit_jump;
+uint32_t g_exit_status = 0;
 
 int CompareInts(const void* left, const void* right) {
   const int first = *static_cast<const int*>(left);
@@ -90,6 +104,43 @@ int SortingAndSearching() {
   return 0;
 }
 
+int ProcessExitStatus() {
+  if (setjmp(g_exit_jump) == 0) ooos_test_exit(-7);
+  OOOS_CHECK(g_exit_status == static_cast<uint32_t>(-7));
+  if (setjmp(g_exit_jump) == 0) ooos_test__Exit(23);
+  OOOS_CHECK(g_exit_status == 23);
+  if (setjmp(g_exit_jump) == 0) ooos_test_abort();
+  OOOS_CHECK(g_exit_status == 134);
+  return 0;
+}
+
+int IntegerConversionAndErrno() {
+  errno = 0;
+  char* end = nullptr;
+  OOOS_CHECK(ooos_test_strtol("  -0x2a!", &end, 0) == -42);
+  OOOS_CHECK(*end == '!');
+  OOOS_CHECK(errno == 0);
+  OOOS_CHECK(ooos_test_strtol("077x", &end, 0) == 63 && *end == 'x');
+  OOOS_CHECK(ooos_test_strtol("-9223372036854775808z", &end, 10) == LONG_MIN);
+  OOOS_CHECK(*end == 'z');
+  OOOS_CHECK(ooos_test_strtoul("-1!", &end, 10) == ULONG_MAX && *end == '!');
+
+  const char* no_digits = "  +x";
+  OOOS_CHECK(ooos_test_strtol(no_digits, &end, 10) == 0);
+  OOOS_CHECK(end == no_digits);
+  OOOS_CHECK(ooos_test_strtol("12", &end, 1) == 0);
+  OOOS_CHECK(end[0] == '1' && errno == EINVAL);
+  OOOS_CHECK(ooos_test_strtol("999999999999999999999999999999", &end, 10) ==
+             LONG_MAX);
+  OOOS_CHECK(*end == '\0' && errno == ERANGE);
+  OOOS_CHECK(ooos_test_atoi("-23") == -23);
+  OOOS_CHECK(ooos_test_atoi("999999999999999999999") == INT_MAX);
+  OOOS_CHECK(ooos_test_abs(-7) == 7);
+  OOOS_CHECK(ooos_test_abs(INT_MIN) == INT_MIN && errno == ERANGE);
+  OOOS_CHECK(ooos_test_labs(LONG_MIN) == LONG_MIN && errno == ERANGE);
+  return 0;
+}
+
 }  // namespace
 
 extern "C" uint64_t ooos_userspace_test_heap_expand(uint64_t size,
@@ -103,11 +154,18 @@ extern "C" uint64_t ooos_userspace_test_heap_expand(uint64_t size,
   return 0;
 }
 
+extern "C" [[noreturn]] void ooos_userspace_test_exit(uint32_t status) {
+  g_exit_status = status;
+  longjmp(g_exit_jump, 1);
+}
+
 int main() {
   const TestCase tests[] = {
       {"userspace.basic_allocation_resize", BasicAllocationAndResize},
       {"userspace.overflow_failed_growth", OverflowAndFailedGrowth},
       {"userspace.sort_search", SortingAndSearching},
+      {"userspace.process_exit_status", ProcessExitStatus},
+      {"userspace.integer_conversion_errno", IntegerConversionAndErrno},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

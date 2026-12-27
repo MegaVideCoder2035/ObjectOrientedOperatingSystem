@@ -1,15 +1,18 @@
 #include <stddef.h>
 #include <stdint.h>
+#include <limits.h>
 
 void* operator new(size_t, void* address) noexcept { return address; }
 void operator delete(void*, void*) noexcept {}
 
 #include "core/allocator.h"
+#include "errno.h"
 #include "ooos/user_syscall.h"
 
 #if defined(OOOS_USERSPACE_HOST_TEST)
 extern "C" uint64_t ooos_userspace_test_heap_expand(uint64_t size,
                                                      uint64_t* base);
+extern "C" [[noreturn]] void ooos_userspace_test_exit(uint32_t status);
 #endif
 
 namespace {
@@ -35,6 +38,85 @@ struct alignas(16) AllocationHeader {
 
 Pool* g_first_pool = nullptr;
 Pool* g_last_pool = nullptr;
+int g_errno = 0;
+
+int DigitValue(uint8_t character) {
+  if (character >= '0' && character <= '9') return character - '0';
+  if (character >= 'a' && character <= 'z') return character - 'a' + 10;
+  if (character >= 'A' && character <= 'Z') return character - 'A' + 10;
+  return -1;
+}
+
+bool IsSpace(uint8_t character) {
+  return character == ' ' || character == '\t' || character == '\n' ||
+         character == '\v' || character == '\f' || character == '\r';
+}
+
+struct ParsedInteger {
+  unsigned long magnitude;
+  const char* end;
+  bool negative;
+  bool converted;
+  bool overflow;
+};
+
+ParsedInteger ParseInteger(const char* string, int requested_base,
+                           unsigned long positive_limit,
+                           unsigned long negative_limit) {
+  ParsedInteger parsed{0, string, false, false, false};
+  if (string == nullptr) return parsed;
+  const char* cursor = string;
+  while (IsSpace(static_cast<uint8_t>(*cursor))) ++cursor;
+  if (*cursor == '+' || *cursor == '-') {
+    parsed.negative = *cursor == '-';
+    ++cursor;
+  }
+
+  int base = requested_base;
+  if (base == 0 || base == 16) {
+    if (cursor[0] == '0' && (cursor[1] == 'x' || cursor[1] == 'X') &&
+        DigitValue(static_cast<uint8_t>(cursor[2])) >= 0 &&
+        DigitValue(static_cast<uint8_t>(cursor[2])) < 16) {
+      base = 16;
+      cursor += 2;
+    }
+  }
+  if (base == 0) base = *cursor == '0' ? 8 : 10;
+  if (base < 2 || base > 36) return parsed;
+
+  const unsigned long limit =
+      parsed.negative ? negative_limit : positive_limit;
+  for (;;) {
+    const int digit = DigitValue(static_cast<uint8_t>(*cursor));
+    if (digit < 0 || digit >= base) break;
+    parsed.converted = true;
+    if (!parsed.overflow) {
+      const unsigned long unsigned_digit = static_cast<unsigned long>(digit);
+      if (parsed.magnitude > limit / static_cast<unsigned long>(base) ||
+          (parsed.magnitude == limit / static_cast<unsigned long>(base) &&
+           unsigned_digit > limit % static_cast<unsigned long>(base))) {
+        parsed.overflow = true;
+      } else {
+        parsed.magnitude =
+            parsed.magnitude * static_cast<unsigned long>(base) +
+            unsigned_digit;
+      }
+    }
+    ++cursor;
+  }
+  if (parsed.converted) parsed.end = cursor;
+  return parsed;
+}
+
+[[noreturn]] void TerminateProcess(int status) {
+#if defined(OOOS_USERSPACE_HOST_TEST)
+  ooos_userspace_test_exit(static_cast<uint32_t>(status));
+#else
+  (void)ooos::userspace::NativeCall(
+      ooos::module::NativeSyscall::kExit, static_cast<uint32_t>(status));
+#endif
+  for (;;) __asm__ volatile("pause");
+}
 
 uint64_t CallHeapExpand(uint64_t size, uint64_t* base) {
 #if defined(OOOS_USERSPACE_HOST_TEST)
@@ -136,6 +218,8 @@ void SiftDown(uint8_t* base, uint64_t root, uint64_t end, uint64_t size,
 
 }  // namespace
 
+extern "C" int* __ooos_errno_location(void) { return &g_errno; }
+
 extern "C" void* malloc(size_t size) {
   if (size == 0 ||
       size > UINT64_MAX - sizeof(AllocationHeader) - (kMallocAlignment - 1))
@@ -171,6 +255,86 @@ extern "C" void free(void* memory) {
   header->magic = 0;
   (void)pool->allocator.Free(allocation_base, allocation_size);
 }
+
+extern "C" long strtol(const char* string, char** end, int base) {
+  const unsigned long positive_limit = static_cast<unsigned long>(LONG_MAX);
+  const unsigned long negative_limit = positive_limit + 1;
+  const ParsedInteger parsed =
+      ParseInteger(string, base, positive_limit, negative_limit);
+  if (end != nullptr) {
+    *end = const_cast<char*>(parsed.converted ? parsed.end : string);
+  }
+  if (string == nullptr || (base != 0 && (base < 2 || base > 36))) {
+    errno = EINVAL;
+    return 0;
+  }
+  if (parsed.overflow) {
+    errno = ERANGE;
+    return parsed.negative ? LONG_MIN : LONG_MAX;
+  }
+  if (!parsed.converted || parsed.magnitude == 0) return 0;
+  if (parsed.negative) {
+    if (parsed.magnitude == negative_limit) return LONG_MIN;
+    return -static_cast<long>(parsed.magnitude);
+  }
+  return static_cast<long>(parsed.magnitude);
+}
+
+extern "C" unsigned long strtoul(const char* string, char** end, int base) {
+  const ParsedInteger parsed =
+      ParseInteger(string, base, ULONG_MAX, ULONG_MAX);
+  if (end != nullptr) {
+    *end = const_cast<char*>(parsed.converted ? parsed.end : string);
+  }
+  if (string == nullptr || (base != 0 && (base < 2 || base > 36))) {
+    errno = EINVAL;
+    return 0;
+  }
+  if (parsed.overflow) {
+    errno = ERANGE;
+    return ULONG_MAX;
+  }
+  return parsed.negative ? 0UL - parsed.magnitude : parsed.magnitude;
+}
+
+extern "C" int atoi(const char* string) {
+  const long value = strtol(string, nullptr, 10);
+  if (value > INT_MAX) {
+    errno = ERANGE;
+    return INT_MAX;
+  }
+  if (value < INT_MIN) {
+    errno = ERANGE;
+    return INT_MIN;
+  }
+  return static_cast<int>(value);
+}
+
+extern "C" int abs(int value) {
+  if (value == INT_MIN) {
+    errno = ERANGE;
+    return INT_MIN;
+  }
+  return value < 0 ? -value : value;
+}
+
+extern "C" long labs(long value) {
+  if (value == LONG_MIN) {
+    errno = ERANGE;
+    return LONG_MIN;
+  }
+  return value < 0 ? -value : value;
+}
+
+extern "C" [[noreturn]] void exit(int status) {
+  TerminateProcess(status);
+}
+
+extern "C" [[noreturn]] void _Exit(int status) {
+  TerminateProcess(status);
+}
+
+extern "C" [[noreturn]] void abort() { TerminateProcess(134); }
 
 extern "C" void* realloc(void* memory, size_t size) {
   if (memory == nullptr) return malloc(size);

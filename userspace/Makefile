@@ -20,6 +20,7 @@ $(BUILD):
 
 $(BUILD)/stdlib.o: $(ROOT)/userspace/libc/stdlib.cpp \
 	$(ROOT)/userspace/include/stdlib.h \
+	$(ROOT)/userspace/include/errno.h \
 	$(ROOT)/core/include/core/allocator.h \
 	$(ROOT)/module/include/ooos/native_syscall.h \
 	$(ROOT)/userspace/include/ooos/user_syscall.h | $(BUILD)
@@ -34,6 +35,15 @@ $(BUILD)/allocator.o: $(ROOT)/core/allocator.cpp \
 	$(ROOT)/core/include/core/allocator.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/startup.o: $(ROOT)/userspace/libc/startup.cpp \
+	$(ROOT)/userspace/include/ooos/user_startup.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/crt_entry.o: $(ROOT)/userspace/libc/crt_entry.cpp \
+	$(ROOT)/userspace/include/ooos/user_startup.h \
+	$(ROOT)/userspace/include/stdlib.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/libooos_userspace.a: $(BUILD)/stdlib.o $(BUILD)/runtime.o \
-	$(BUILD)/allocator.o
+	$(BUILD)/allocator.o $(BUILD)/startup.o $(BUILD)/crt_entry.o
 	$(AR) rcs $@ $^
