@@ -21,15 +21,17 @@ CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding -fno-built
 ASFLAGS := -target x86_64-unknown-none-elf -ffreestanding -c -g
 LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/kernel/linker.ld
 
-.PHONY: all iso check run clean
+.PHONY: all iso check run clean FORCE
 
 all: $(KERNEL)
 
 $(BUILD):
 	mkdir -p $@
 
-$(VIRTIO_TEST_IMAGE): | $(BUILD)
+$(VIRTIO_TEST_IMAGE): FORCE | $(BUILD)
 	truncate -s 64K $@
+
+FORCE:
 
 $(BUILD)/boot.o: $(ROOT)/kernel/boot.S | $(BUILD)
 	$(CC) $(ASFLAGS) $< -o $@

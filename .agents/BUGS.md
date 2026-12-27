@@ -703,3 +703,12 @@ full are still open boundaries.
   correctness finding was identified. Mutation still supports at most two
   extents in one extent-tree leaf. Extent/bitmap tree splits, on-demand bitmap
   groups, and hardware power-loss validation remain outstanding.
+
+## Virtio smoke image reuse review (2026-12-27)
+
+- Finding 64 (fixed): `build/kernel/virtio-test.img` could outlive a change to
+  the configured image size. Make considered the existing file up to date, so
+  the ABI smoke test observed 1,024 sectors while expecting 128 and halted
+  before the persistent mount path. The image target now depends on a phony
+  force prerequisite and is recreated on each check. Two consecutive
+  `make -C kernel check` runs passed with a 65,536-byte test image.
