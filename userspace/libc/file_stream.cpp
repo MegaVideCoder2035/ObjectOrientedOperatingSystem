@@ -359,7 +359,10 @@ extern "C" int vfprintf(FILE* stream, const char* format,
     errno = EBADF;
     return -1;
   }
-  const int length = vsnprintf(nullptr, 0, format, arguments);
+  va_list measure_arguments;
+  va_copy(measure_arguments, arguments);
+  const int length = vsnprintf(nullptr, 0, format, measure_arguments);
+  va_end(measure_arguments);
   if (length < 0) {
     stream->error = true;
     return -1;
@@ -371,8 +374,13 @@ extern "C" int vfprintf(FILE* stream, const char* format,
     stream->error = true;
     return -1;
   }
-  if (vsnprintf(text, static_cast<size_t>(length) + 1, format, arguments) !=
-      length) {
+  va_list format_arguments;
+  va_copy(format_arguments, arguments);
+  const int formatted_length =
+      vsnprintf(text, static_cast<size_t>(length) + 1, format,
+                format_arguments);
+  va_end(format_arguments);
+  if (formatted_length != length) {
     free(text);
     stream->error = true;
     return -1;

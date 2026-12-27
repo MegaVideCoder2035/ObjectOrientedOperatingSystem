@@ -691,7 +691,6 @@ extern "C" ssize_t write(int descriptor, const void* buffer, size_t count) {
     return -1;
   }
   if (count == 0) return 0;
-  if (count == 0) return 0;
   if (!RefreshDescriptor(entry)) return -1;
   const uint64_t write_offset =
       (entry->flags & O_APPEND) != 0 ? entry->size : entry->offset;
