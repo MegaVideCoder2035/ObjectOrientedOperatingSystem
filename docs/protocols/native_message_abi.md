@@ -29,7 +29,7 @@ memory. The kernel validates every user pointer and length before it writes.
 | 4 | `Poll` | `rdi` = handle, `rsi` = output ready flag address (u32) |
 | 5 | `Wait` | `rdi` = handle |
 | 6 | `Close` | `rdi` = handle |
-| 7 | `Exit` | none |
+| 7 | `Exit` | `rdi` = process exit status (u32; upper bits ignored) |
 | 8 | `CreateEndpoint` | `rdi` = public flag (nonzero means public to userspace), `rsi` = output handle address (u32), `rdx` = output endpoint ID address (u32) |
 | 9 | `OpenSendHandle` | `rdi` = endpoint ID, `rsi` = output handle address (u32) |
 | 10 | `ReceiveWithSender` | Same arguments as `Receive`, plus `r8` = output sender process ID address (u32) |
@@ -305,8 +305,31 @@ Startup info version 2 is little-endian:
 The block size is `12 + 4 * handle_count` bytes. Version 3 has the same prefix
 and appends an 8-byte trusted peer process ID after the initial handles. The
 kernel emits version 3 only when it binds the child to a live peer process;
-version 2 remains the default. The whole block must be in writable user memory
-of the child. A user process reads the discovery endpoint ID and calls
+version 2 remains the default for services without that binding. Version 4 is
+used for C applications and keeps the same prefix, then always includes an
+8-byte trusted-peer field (zero when none was assigned) and this 24-byte
+extension:
+
+| Extension offset | Size | Field |
+|---|---:|---|
+| 0 | 4 | `argc` |
+| 4 | 4 | environment entry count |
+| 8 | 4 | `argv` vector offset from startup block |
+| 12 | 4 | environment vector offset from startup block |
+| 16 | 4 | string-table offset from startup block |
+| 20 | 4 | string-table byte count |
+
+Each vector contains `count + 1` little-endian u64 child virtual addresses and
+ends in a null pointer. The string table stores the argument and environment
+strings as NUL-terminated byte strings; vector pointers refer to those strings
+inside the startup block. Counts are each limited to 32, combined string bytes
+to 2,048, and the complete block to 4,096 bytes. The kernel rejects null
+string entries and unterminated strings. A v4 block is emitted only when the
+launcher is given application arguments; ordinary service launches retain
+versions 2 and 3.
+
+The whole block must be in writable user memory of the child. A user process
+reads the discovery endpoint ID and calls
 `OpenSendHandle` to get a send handle to the discovery service.
 The discovery service handoff is documented in
 `docs/protocols/service_discovery.md`. Device handles cannot be used with
@@ -322,6 +345,11 @@ the configured peer. OOFS uses this for its VFS-only request boundary.
 The VFS receives one private receive handle in its initial handle list for
 kernel process-exit events. The endpoint ID is not published to clients. Its
 event loop polls the private handle alongside its public request endpoint.
+
+`Exit` accepts a u32 process status in `rdi`; upper bits are ignored. The
+kernel records the status and includes it in the private `ProcessExited` event
+payload after the u64 process ID. Subscribed services can observe the status.
+A general parent-facing process wait/reap API is not implemented yet.
 
 First-run register state:
 

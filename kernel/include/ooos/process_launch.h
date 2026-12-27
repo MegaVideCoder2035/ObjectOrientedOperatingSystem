@@ -9,28 +9,40 @@
 
 namespace ooos {
 
-// Startup info block that the kernel writes into a new process's address
-// space before the process first runs. The layout is little-endian:
-//   offset 0: u32 version (2, or 3 when a trusted peer is bound)
-//   offset 4: u32 handle_count
-//   offset 8: u32 discovery endpoint ID (0 means none)
-//   offset 12: handle_count u32 initial handle numbers, in handle order.
-//              Entries may be endpoint handles or kernel-assigned device
-//              capability handles.
-//   version 3 only: trusted peer process ID u64 after the handle array
-// See docs/protocols/native_message_abi.md, "Process launch contract".
+// Startup info block written to a new process before it first runs. Versions
+// 2 and 3 retain the service launch layout. Version 4 appends an optional
+// trusted peer ID and argv/environment vectors and strings for C applications.
+// All fields are little-endian; v4 vector pointers are child virtual addresses.
 struct StartupInfoLayout {
   static constexpr uint32_t kVersion = 2;
   static constexpr uint32_t kTrustedPeerVersion = 3;
+  static constexpr uint32_t kApplicationVersion = 4;
   static constexpr uint32_t kVersionOffset = 0;
   static constexpr uint32_t kHandleCountOffset = 4;
   static constexpr uint32_t kDiscoveryEndpointOffset = 8;
   static constexpr uint32_t kHandlesOffset = 12;
   static constexpr uint32_t kHeaderBytes = 12;
   static constexpr uint32_t kTrustedPeerBytes = 8;
+  static constexpr uint32_t kApplicationHeaderBytes = 24;
+  static constexpr uint32_t kMaximumArguments = 32;
+  static constexpr uint32_t kMaximumArgumentBytes = 2048;
+  static constexpr uint32_t kMaximumBytes = 4096;
+  static constexpr uint32_t kArgcOffset = 0;
+  static constexpr uint32_t kEnvironmentCountOffset = 4;
+  static constexpr uint32_t kArgvOffset = 8;
+  static constexpr uint32_t kEnvironmentOffset = 12;
+  static constexpr uint32_t kStringsOffset = 16;
+  static constexpr uint32_t kStringsBytesOffset = 20;
   static constexpr uint64_t kUserCodeSegment = 0x23;
   static constexpr uint64_t kUserStackSegment = 0x2B;
   static constexpr uint64_t kUserRflags = 0x202;
+};
+
+struct ProcessLaunchArguments {
+  uint32_t argc;
+  const char* const* argv;
+  uint32_t environment_count;
+  const char* const* environment;
 };
 
 // Writes bytes into a process's user memory. The kernel adapter switches to
@@ -57,7 +69,8 @@ class ProcessLauncher {
                        uint64_t stack_pointer, uint64_t startup_info_address,
                        const ProcessMemoryWriter& writer,
                        uint32_t discovery_endpoint = 0,
-                       ProcessId trusted_peer_process = 0);
+                       ProcessId trusted_peer_process = 0,
+                       const ProcessLaunchArguments* arguments = nullptr);
 
  private:
   ProcessTable* processes_ = nullptr;

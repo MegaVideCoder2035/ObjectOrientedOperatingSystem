@@ -33,6 +33,7 @@ struct KernelEventView {
 
 struct ProcessExitedEvent {
   uint64_t process_id;
+  uint32_t exit_status;
 };
 
 struct FilesystemBindingAvailableEvent {
@@ -64,7 +65,7 @@ inline bool EncodeKernelEvent(KernelEventKind kind, uint64_t sequence,
   }
   const uint8_t event_kind = static_cast<uint8_t>(kind);
   if ((event_kind == static_cast<uint8_t>(KernelEventKind::kProcessExited) &&
-       payload_bytes != 8) ||
+       payload_bytes != 12) ||
       (event_kind == static_cast<uint8_t>(
                          KernelEventKind::kFilesystemBindingAvailable) &&
        payload_bytes != 24) ||
@@ -106,7 +107,7 @@ inline bool DecodeKernelEvent(const uint8_t* input, uint32_t length,
     return false;
   }
   if ((input[1] == static_cast<uint8_t>(KernelEventKind::kProcessExited) &&
-       payload_bytes != 8) ||
+       payload_bytes != 12) ||
       (input[1] == static_cast<uint8_t>(
                        KernelEventKind::kFilesystemBindingAvailable) &&
        payload_bytes != 24) ||
@@ -126,22 +127,29 @@ inline bool DecodeKernelEvent(const uint8_t* input, uint32_t length,
   return true;
 }
 
-inline bool EncodeProcessExitedPayload(uint64_t process_id, uint8_t* output,
+inline bool EncodeProcessExitedPayload(uint64_t process_id,
+                                       uint32_t exit_status, uint8_t* output,
                                        uint32_t capacity) {
-  if (process_id == 0 || output == nullptr || capacity < 8) return false;
+  if (process_id == 0 || output == nullptr || capacity < 12) return false;
   for (uint32_t index = 0; index < 8; ++index)
     output[index] = static_cast<uint8_t>(process_id >> (index * 8));
+  for (uint32_t index = 0; index < 4; ++index)
+    output[8 + index] = static_cast<uint8_t>(exit_status >> (index * 8));
   return true;
 }
 
 inline bool DecodeProcessExitedPayload(const uint8_t* input, uint32_t length,
                                        ProcessExitedEvent* event) {
-  if (input == nullptr || event == nullptr || length != 8) return false;
+  if (input == nullptr || event == nullptr || length != 12) return false;
   uint64_t process_id = 0;
   for (uint32_t index = 0; index < 8; ++index)
     process_id |= static_cast<uint64_t>(input[index]) << (index * 8);
   if (process_id == 0) return false;
   event->process_id = process_id;
+  event->exit_status = static_cast<uint32_t>(input[8]) |
+                       (static_cast<uint32_t>(input[9]) << 8) |
+                       (static_cast<uint32_t>(input[10]) << 16) |
+                       (static_cast<uint32_t>(input[11]) << 24);
   return true;
 }
 

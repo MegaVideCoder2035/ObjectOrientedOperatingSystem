@@ -40,7 +40,8 @@ struct ServiceThreadSink {
 
 struct ServiceEventSink {
   void* context = nullptr;
-  bool (*process_exited)(void* context, ObjectId process) = nullptr;
+  bool (*process_exited)(void* context, ObjectId process,
+                         uint32_t exit_status) = nullptr;
 };
 
 class BootServiceManager {
@@ -60,7 +61,7 @@ class BootServiceManager {
                       EndpointId filesystem_endpoint);
   ServiceStatus Start(ObjectId owner, EndpointTable* endpoints);
   // Drops registrations and mount availability for a process that exited.
-  uint32_t ProcessExited(ObjectId owner);
+  uint32_t ProcessExited(ObjectId owner, uint32_t exit_status = 0);
 
   // Starts the kernel-resident folder and file bootstrap services as separate
   // kernel-level service processes. Each service owns a public listening

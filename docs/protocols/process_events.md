@@ -26,12 +26,14 @@ shared codec is `core/include/ooos/kernel_event_protocol.h`.
 
 | Kind | Payload |
 |---|---|
-| `1` ProcessExited | Exited process ID, u64 and nonzero |
+| `1` ProcessExited | Exited process ID, u64 and nonzero; exit status, u32 |
 | `2` FilesystemBindingAvailable | Endpoint ID u32, owner process ID u64, filesystem protocol version u16, reserved u16 zero, binding ID u64 and nonzero |
 | `3` BlockServiceBindingAvailable | Endpoint ID u32, owner process ID u64, block protocol version u16, reserved u16 zero, kernel-issued device identity u64, binding ID u64; all identity fields are nonzero |
 
 Process-exit notifications let subscribed services release state owned by an
-exited client. The filesystem-binding event carries kernel-verified routing
+exited client and observe its u32 exit status. The status is supplied to
+syscall 7 in `rdi`; upper bits are ignored. A parent-facing wait/reap API is
+not implemented yet. The filesystem-binding event carries kernel-verified routing
 metadata; it does not make the endpoint directly callable by applications.
 VFS still validates that an incoming binding event is from the kernel sender.
 The block-service event is emitted only after the kernel verifies that the

@@ -6,9 +6,10 @@
 namespace ooos {
 
 // Ring-3 modules are entered with one pointer in RDI. It addresses the same
-// little-endian startup block used by ProcessLauncher (version 2); the block
-// and every initial handle remain owned by the process. A module exits through
-// the process exit syscall and requests kernel services through syscalls.
+// little-endian startup block used by ProcessLauncher (versions 2-4); the
+// block and every initial handle remain owned by the process. A module exits
+// through the process exit syscall and requests kernel services through
+// syscalls.
 using ModuleEntry = void (*)(const uint8_t* startup_info);
 
 constexpr uint32_t kModuleAbiVersion = 1;

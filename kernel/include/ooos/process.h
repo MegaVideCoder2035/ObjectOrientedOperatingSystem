@@ -65,6 +65,7 @@ struct ProcessInfo {
   uint16_t trusted_filesystem_protocol_version = 0;
   uint32_t trusted_filesystem_endpoint = 0;
   uint64_t trusted_filesystem_binding_id = 0;
+  uint32_t exit_status = 0;
 };
 
 class ProcessTable {
@@ -75,6 +76,7 @@ class ProcessTable {
   ProcessStatus Create(ProcessId parent_id, Privilege privilege,
                        ProcessId* process_id);
   ProcessStatus SetState(ProcessId process_id, ProcessState state);
+  ProcessStatus SetExitStatus(ProcessId process_id, uint32_t exit_status);
   // Destroys an exited process's address space and releases its table slot.
   // The root kernel process and non-exited processes are rejected.
   ProcessStatus Destroy(ProcessId process_id);

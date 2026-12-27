@@ -88,6 +88,21 @@ ProcessStatus ProcessTable::SetState(ProcessId process_id, ProcessState state) {
   return ProcessStatus::kInvalidProcess;
 }
 
+ProcessStatus ProcessTable::SetExitStatus(ProcessId process_id,
+                                           uint32_t exit_status) {
+  for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
+    if (!slots_[index].occupied || slots_[index].info.id != process_id)
+      continue;
+    if (slots_[index].info.state == ProcessState::kEmpty ||
+        slots_[index].info.state == ProcessState::kExited) {
+      return ProcessStatus::kInvalidState;
+    }
+    slots_[index].info.exit_status = exit_status;
+    return ProcessStatus::kOk;
+  }
+  return ProcessStatus::kInvalidProcess;
+}
+
 ProcessStatus ProcessTable::Destroy(ProcessId process_id) {
   if (process_id == root_process_id_) return ProcessStatus::kPrivilegeViolation;
   for (uint32_t index = 0; index < kMaximumProcesses; ++index) {

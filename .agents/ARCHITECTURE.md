@@ -456,9 +456,15 @@ relocations, overlapping segments, and segments requesting both write and
 execute access. Page tables do not yet enforce NX; EFER.NXE and per-page
 execute permissions are a long-term memory-protection goal. The version 1
 entry receives startup-info version 2, or version 3 with an optional trusted
-peer binding, in `RDI` and runs in ring 3. Modules
-terminate through the process exit syscall; returning from the entry function
-is not a supported exit path. The smoke module exercises this syscall. Loaded
+peer binding, in `RDI` and runs in ring 3. Startup-info version 4 retains this
+entry contract and adds bounded `argc`/`argv` and environment vectors for C
+applications. Syscall 7 accepts a u32 exit status in `RDI`; the kernel includes
+it in private process-exit events. A parent-facing wait/reap API remains future
+work. `userspace/` owns libc and the C entry shim; reusable allocation, memory,
+and string primitives remain in `core/`. Console streams wait for the text VGA
+driver and virtual terminal. Modules terminate through the process exit
+syscall; returning from the entry function is not a supported exit path. The
+smoke module exercises this syscall. Loaded
 modules request privileged operations through kernel syscalls or message
 protocols; they cannot access hardware directly.
 

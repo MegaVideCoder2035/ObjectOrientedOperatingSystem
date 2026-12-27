@@ -54,9 +54,11 @@ void ooos_module_main(const uint8_t* startup_info);
 
 The process starts with the startup-info address in `RDI`. The pointed-to
 little-endian block uses startup-info version 2, or version 3 when the kernel
-provides a trusted peer process binding, as specified in
-`docs/protocols/native_message_abi.md`: version, initial handle count,
-discovery endpoint ID, initial handle numbers, and the optional v3 peer ID.
+provides a trusted peer process binding. C applications with arguments use
+version 4, which includes bounded `argv` and environment vectors. These
+versions are specified in `docs/protocols/native_message_abi.md`: version,
+initial handle count, discovery endpoint ID, initial handle numbers, trusted
+peer ID where present, and v4 application arguments/environment.
 The entry is a process
 entry point and must terminate through the process exit syscall; returning
 from it is unsupported. Kernel services and hardware operations are accessed

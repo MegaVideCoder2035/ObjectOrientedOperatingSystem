@@ -162,9 +162,11 @@ Example: file contents and size are mutable fields, driver's type - an immutable
 
 29. Version 1 modules use static little-endian x86-64 ELF64 `ET_EXEC` images.
     Their entry point receives startup-info version 2 in `RDI`, or version 3
-    when the kernel binds a trusted peer process, and
-    exits through the process exit syscall. Dynamic linking, relocations, and writable
-    executable segments are outside the initial module ABI.
+    when the kernel binds a trusted peer process. C applications use version 4
+    for bounded arguments and environment data. Syscall 7 receives a u32 exit
+    status in `RDI`; private process-exit events carry that status. Dynamic
+    linking, relocations, and writable-executable segments are outside the
+    initial module ABI.
 
 30. Each userspace process owns a contiguous heap range in its address space.
     It requests page-rounded growth from the kernel when its allocator needs

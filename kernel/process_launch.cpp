@@ -5,20 +5,43 @@
 namespace ooos {
 namespace {
 
-bool WriteU32(const ProcessMemoryWriter& writer, ObjectId process,
-              uint64_t address, uint32_t value) {
-  uint8_t bytes[4];
-  wire::Write32(bytes, value);
-  return writer.write_bytes(writer.context, process, address, bytes,
-                            sizeof(bytes));
+bool MeasureStrings(uint32_t count, const char* const* strings,
+                    uint32_t* total_bytes) {
+  if (count > StartupInfoLayout::kMaximumArguments ||
+      (count != 0 && strings == nullptr) || total_bytes == nullptr) {
+    return false;
+  }
+  for (uint32_t index = 0; index < count; ++index) {
+    if (strings[index] == nullptr ||
+        *total_bytes >= StartupInfoLayout::kMaximumArgumentBytes) {
+      return false;
+    }
+    const uint32_t remaining =
+        StartupInfoLayout::kMaximumArgumentBytes - *total_bytes;
+    uint32_t length = 0;
+    while (length < remaining && strings[index][length] != '\0') ++length;
+    if (length == remaining) return false;
+    *total_bytes += length + 1;
+  }
+  return true;
 }
 
-bool WriteU64(const ProcessMemoryWriter& writer, ObjectId process,
-              uint64_t address, uint64_t value) {
-  uint8_t bytes[8];
-  wire::Write64(bytes, value);
-  return writer.write_bytes(writer.context, process, address, bytes,
-                            sizeof(bytes));
+void WriteStringVector(uint8_t* output, uint64_t startup_address,
+                       uint32_t vector_offset, uint32_t count,
+                       const char* const* strings, uint32_t* string_cursor) {
+  for (uint32_t index = 0; index < count; ++index) {
+    wire::Write64(output + vector_offset + index * sizeof(uint64_t),
+                  startup_address + *string_cursor);
+    uint32_t character = 0;
+    while (strings[index][character] != '\0') {
+      output[*string_cursor + character] =
+          static_cast<uint8_t>(strings[index][character]);
+      ++character;
+    }
+    output[*string_cursor + character] = 0;
+    *string_cursor += character + 1;
+  }
+  wire::Write64(output + vector_offset + count * sizeof(uint64_t), 0);
 }
 
 }  // namespace
@@ -35,7 +58,8 @@ ProcessStatus ProcessLauncher::Launch(ProcessId process, uint64_t entry_point,
                                       uint64_t startup_info_address,
                                       const ProcessMemoryWriter& writer,
                                       uint32_t discovery_endpoint,
-                                      ProcessId trusted_peer_process) {
+                                      ProcessId trusted_peer_process,
+                                      const ProcessLaunchArguments* arguments) {
   if (processes_ == nullptr || scheduler_ == nullptr || handles_ == nullptr) {
     return ProcessStatus::kInvalidProcess;
   }
@@ -68,39 +92,86 @@ ProcessStatus ProcessLauncher::Launch(ProcessId process, uint64_t entry_point,
       return ProcessStatus::kInvalidState;
     }
   }
-  const uint64_t startup_bytes =
-      StartupInfoLayout::kHandlesOffset +
-      static_cast<uint64_t>(handle_count) * sizeof(uint32_t) +
+  const uint64_t handles_end64 = StartupInfoLayout::kHandlesOffset +
+                                 static_cast<uint64_t>(handle_count) *
+                                     sizeof(uint32_t);
+  const uint64_t legacy_startup_bytes =
+      handles_end64 +
       (trusted_peer_process == 0 ? 0 : StartupInfoLayout::kTrustedPeerBytes);
-  if (startup_info_address > UINT64_MAX - startup_bytes) {
+  if (handles_end64 > StartupInfoLayout::kMaximumBytes ||
+      legacy_startup_bytes > StartupInfoLayout::kMaximumBytes ||
+      startup_info_address > UINT64_MAX - StartupInfoLayout::kMaximumBytes) {
     return ProcessStatus::kInvalidStartupInfo;
   }
+  const uint32_t handles_end = static_cast<uint32_t>(handles_end64);
 
-  if (!WriteU32(writer, process, startup_info_address,
-                trusted_peer_process == 0 ? StartupInfoLayout::kVersion
-                                          : StartupInfoLayout::kTrustedPeerVersion) ||
-      !WriteU32(writer, process,
-                startup_info_address + StartupInfoLayout::kHandleCountOffset,
-                handle_count) ||
-      !WriteU32(writer, process,
-                startup_info_address +
-                    StartupInfoLayout::kDiscoveryEndpointOffset,
-                discovery_endpoint)) {
-    return ProcessStatus::kInvalidStartupInfo;
-  }
+  uint8_t startup[StartupInfoLayout::kMaximumBytes]{};
+  wire::Write32(startup + StartupInfoLayout::kVersionOffset,
+                arguments == nullptr
+                    ? (trusted_peer_process == 0
+                           ? StartupInfoLayout::kVersion
+                           : StartupInfoLayout::kTrustedPeerVersion)
+                    : StartupInfoLayout::kApplicationVersion);
+  wire::Write32(startup + StartupInfoLayout::kHandleCountOffset, handle_count);
+  wire::Write32(startup + StartupInfoLayout::kDiscoveryEndpointOffset,
+                discovery_endpoint);
   for (uint32_t handle = 0; handle < handle_count; ++handle) {
-    const uint64_t address =
-        startup_info_address + StartupInfoLayout::kHandlesOffset +
-        static_cast<uint64_t>(handle) * sizeof(uint32_t);
-    if (!WriteU32(writer, process, address, handle)) {
+    wire::Write32(startup + StartupInfoLayout::kHandlesOffset +
+                      handle * sizeof(uint32_t),
+                  handle);
+  }
+  if (trusted_peer_process != 0)
+    wire::Write64(startup + handles_end, trusted_peer_process);
+  uint32_t startup_bytes = static_cast<uint32_t>(legacy_startup_bytes);
+  if (arguments != nullptr) {
+    uint32_t strings_bytes = 0;
+    if (!MeasureStrings(arguments->argc, arguments->argv, &strings_bytes) ||
+        !MeasureStrings(arguments->environment_count, arguments->environment,
+                        &strings_bytes)) {
       return ProcessStatus::kInvalidStartupInfo;
     }
+    const uint32_t extension_offset =
+        handles_end + StartupInfoLayout::kTrustedPeerBytes;
+    const uint32_t vectors_offset =
+        extension_offset + StartupInfoLayout::kApplicationHeaderBytes;
+    const uint32_t argv_offset = (vectors_offset + 7) & ~uint32_t{7};
+    const uint32_t environment_offset =
+        argv_offset + (arguments->argc + 1) * sizeof(uint64_t);
+    const uint32_t strings_offset =
+        environment_offset +
+        (arguments->environment_count + 1) * sizeof(uint64_t);
+    const uint32_t total_bytes = strings_offset + strings_bytes;
+    if (total_bytes > StartupInfoLayout::kMaximumBytes) {
+      return ProcessStatus::kInvalidStartupInfo;
+    }
+    wire::Write32(startup + extension_offset +
+                      StartupInfoLayout::kArgcOffset,
+                  arguments->argc);
+    wire::Write32(startup + extension_offset +
+                      StartupInfoLayout::kEnvironmentCountOffset,
+                  arguments->environment_count);
+    wire::Write32(startup + extension_offset + StartupInfoLayout::kArgvOffset,
+                  argv_offset);
+    wire::Write32(startup + extension_offset +
+                      StartupInfoLayout::kEnvironmentOffset,
+                  environment_offset);
+    wire::Write32(startup + extension_offset +
+                      StartupInfoLayout::kStringsOffset,
+                  strings_offset);
+    wire::Write32(startup + extension_offset +
+                      StartupInfoLayout::kStringsBytesOffset,
+                  strings_bytes);
+    uint32_t string_cursor = strings_offset;
+    WriteStringVector(startup, startup_info_address, argv_offset,
+                      arguments->argc, arguments->argv, &string_cursor);
+    WriteStringVector(startup, startup_info_address, environment_offset,
+                      arguments->environment_count, arguments->environment,
+                      &string_cursor);
+    startup_bytes = total_bytes;
   }
-  if (trusted_peer_process != 0 &&
-      !WriteU64(writer, process,
-                startup_info_address + StartupInfoLayout::kHandlesOffset +
-                    static_cast<uint64_t>(handle_count) * sizeof(uint32_t),
-                trusted_peer_process)) {
+  if (startup_info_address > UINT64_MAX - startup_bytes ||
+      !writer.write_bytes(writer.context, process, startup_info_address,
+                          startup, startup_bytes)) {
     return ProcessStatus::kInvalidStartupInfo;
   }
 

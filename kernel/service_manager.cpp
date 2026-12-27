@@ -14,9 +14,10 @@ void BootServiceManager::Initialize() {
   events_ = ServiceEventSink{};
 }
 
-uint32_t BootServiceManager::ProcessExited(ObjectId owner) {
+uint32_t BootServiceManager::ProcessExited(ObjectId owner,
+                                           uint32_t exit_status) {
   if (owner != 0 && events_.process_exited != nullptr) {
-    if (!events_.process_exited(events_.context, owner))
+    if (!events_.process_exited(events_.context, owner, exit_status))
       EmitLog("process-exit", "notification-failed");
   } else {
     uint8_t event[ooos::module::kProcessExitEventBytes]{};

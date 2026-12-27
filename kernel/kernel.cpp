@@ -82,15 +82,15 @@ extern "C" [[noreturn]] void RestoreKernelContext(
 extern "C" [[noreturn]] void EnterUserFromKernel(
     const ProcessInfo::UserContext* context, uint64_t address_space_root);
 
-bool PublishProcessExitEvent(void*, ObjectId process) {
+bool PublishProcessExitEvent(void*, ObjectId process, uint32_t exit_status) {
   if (process == 0) return false;
   for (BlockServiceBindingState& binding : g_block_service_bindings) {
     if (binding.occupied && binding.owner == process)
       binding = BlockServiceBindingState{};
   }
   g_kernel_events.UnsubscribeOwner(process);
-  uint8_t payload[8]{};
-  if (!ooos::core::EncodeProcessExitedPayload(process, payload,
+  uint8_t payload[12]{};
+  if (!ooos::core::EncodeProcessExitedPayload(process, exit_status, payload,
                                                sizeof(payload)) ||
       !g_kernel_events.Publish(ooos::core::KernelEventKind::kProcessExited,
                                payload, sizeof(payload))) {
@@ -4121,8 +4121,12 @@ void BlockAndSwitchUserProcess(uint64_t* registers, uint64_t* frame,
 
 void ExitUserProcess(uint64_t* registers, uint64_t* frame,
                      ProcessId process_id) {
+  const uint32_t exit_status = static_cast<uint32_t>(registers[8]);
+  if (g_processes.SetExitStatus(process_id, exit_status) != ProcessStatus::kOk)
+    Panic("unable to store user process exit status");
   WakeList wakes;
-  const uint32_t service_count = g_boot_services.ProcessExited(process_id);
+  const uint32_t service_count =
+      g_boot_services.ProcessExited(process_id, exit_status);
   const bool dma_cleanup_safe = ReleaseProcessDmaPages(process_id);
   g_messages.DestroyProcess(process_id, &wakes);
   ApplyMessageWakes(wakes);

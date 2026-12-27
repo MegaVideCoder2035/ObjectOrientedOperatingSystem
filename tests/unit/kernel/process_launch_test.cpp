@@ -18,6 +18,7 @@ using ooos::NativeMessages;
 using ooos::ObjectId;
 using ooos::Privilege;
 using ooos::ProcessHandleTables;
+using ooos::ProcessLaunchArguments;
 using ooos::ProcessId;
 using ooos::ProcessInfo;
 using ooos::ProcessLauncher;
@@ -132,7 +133,7 @@ int LaunchSetsContextAndEmptyStartupBlock() {
   OOOS_CHECK(ooos::wire::Read32(
                  &writer.bytes[StartupInfoLayout::kDiscoveryEndpointOffset]) ==
              0);
-  OOOS_CHECK(writer.calls == 3);
+  OOOS_CHECK(writer.calls == 1);
 
   ProcessInfo info{};
   OOOS_CHECK(fixture.processes.Get(child, &info));
@@ -179,9 +180,11 @@ int LaunchWithInitialHandles() {
   constexpr uint32_t kDiscoveryEndpoint = 0x00030001u;
   OOOS_CHECK(fixture.launcher.Launch(child, kUserEntry, kStackTop,
                                      kStartupAddress, MakeWriter(&writer),
-                                     kDiscoveryEndpoint) == ProcessStatus::kOk);
+                                     kDiscoveryEndpoint,
+                                     fixture.processes.RootProcess()) ==
+             ProcessStatus::kOk);
   OOOS_CHECK(ooos::wire::Read32(&writer.bytes[StartupInfoLayout::kVersionOffset]) ==
-             StartupInfoLayout::kVersion);
+             StartupInfoLayout::kTrustedPeerVersion);
   OOOS_CHECK(
       ooos::wire::Read32(&writer.bytes[StartupInfoLayout::kHandleCountOffset]) ==
       3);
@@ -195,12 +198,79 @@ int LaunchWithInitialHandles() {
       1);
   OOOS_CHECK(ooos::wire::Read32(
                  &writer.bytes[StartupInfoLayout::kHandlesOffset + 8]) == 2);
+  OOOS_CHECK(ooos::wire::Read64(
+                 &writer.bytes[StartupInfoLayout::kHandlesOffset + 12]) ==
+             fixture.processes.RootProcess());
   uint32_t capability_id = 0;
   OOOS_CHECK(handles->ResolveDevice(device, &capability_id) ==
              MessageStatus::kOk);
   OOOS_CHECK(capability_id == 0x41);
-  OOOS_CHECK(writer.calls == 6);
+  OOOS_CHECK(writer.calls == 1);
 
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
+int LaunchWithApplicationArguments() {
+  Fixture fixture{};
+  Initialize(&fixture);
+  ProcessId child = 0;
+  OOOS_CHECK(fixture.processes.Create(fixture.processes.RootProcess(),
+                                      Privilege::kUser, &child) ==
+             ProcessStatus::kOk);
+  const char* argv[] = {"coast", "north bay"};
+  const char* environment[] = {"MODE=survey"};
+  const ProcessLaunchArguments arguments{2, argv, 1, environment};
+  TestWriter writer{};
+  OOOS_CHECK(fixture.launcher.Launch(child, kUserEntry, kStackTop,
+                                     kStartupAddress, MakeWriter(&writer), 0,
+                                     fixture.processes.RootProcess(),
+                                     &arguments) == ProcessStatus::kOk);
+  OOOS_CHECK(ooos::wire::Read32(&writer.bytes[0]) ==
+             StartupInfoLayout::kApplicationVersion);
+  const uint32_t extension = StartupInfoLayout::kHandlesOffset +
+                             StartupInfoLayout::kTrustedPeerBytes;
+  OOOS_CHECK(ooos::wire::Read64(
+                 &writer.bytes[StartupInfoLayout::kHandlesOffset]) ==
+             fixture.processes.RootProcess());
+  const uint32_t argc = ooos::wire::Read32(
+      &writer.bytes[extension + StartupInfoLayout::kArgcOffset]);
+  const uint32_t envc = ooos::wire::Read32(
+      &writer.bytes[extension + StartupInfoLayout::kEnvironmentCountOffset]);
+  const uint32_t argv_offset = ooos::wire::Read32(
+      &writer.bytes[extension + StartupInfoLayout::kArgvOffset]);
+  const uint32_t env_offset = ooos::wire::Read32(
+      &writer.bytes[extension + StartupInfoLayout::kEnvironmentOffset]);
+  const uint32_t strings_offset = ooos::wire::Read32(
+      &writer.bytes[extension + StartupInfoLayout::kStringsOffset]);
+  OOOS_CHECK(argc == 2 && envc == 1);
+  OOOS_CHECK(argv_offset ==
+             ((extension + StartupInfoLayout::kApplicationHeaderBytes + 7) &
+              ~uint32_t{7}));
+  OOOS_CHECK(env_offset == argv_offset + 3 * sizeof(uint64_t));
+  OOOS_CHECK(strings_offset == env_offset + 2 * sizeof(uint64_t));
+  OOOS_CHECK(ooos::wire::Read64(&writer.bytes[argv_offset]) ==
+             kStartupAddress + strings_offset);
+  OOOS_CHECK(ooos::wire::Read64(&writer.bytes[argv_offset + 8]) ==
+             kStartupAddress + strings_offset + sizeof("coast"));
+  OOOS_CHECK(ooos::wire::Read64(&writer.bytes[argv_offset + 16]) == 0);
+  OOOS_CHECK(ooos::wire::Read64(&writer.bytes[env_offset]) ==
+             kStartupAddress + strings_offset + sizeof("coast") +
+                 sizeof("north bay"));
+  OOOS_CHECK(ooos::wire::Read64(&writer.bytes[env_offset + 8]) == 0);
+  OOOS_CHECK(ooos::wire::Read32(&writer.bytes[extension +
+      StartupInfoLayout::kStringsBytesOffset]) ==
+      sizeof("coast") + sizeof("north bay") + sizeof("MODE=survey"));
+  OOOS_CHECK(writer.bytes[strings_offset] == 'c');
+  OOOS_CHECK(writer.bytes[strings_offset + sizeof("coast")] == 'n');
+  OOOS_CHECK(writer.bytes[strings_offset + sizeof("coast") +
+                          sizeof("north bay")] == 'M');
+  OOOS_CHECK(writer.calls == 1);
+  OOOS_CHECK(fixture.processes.SetExitStatus(child, 23) == ProcessStatus::kOk);
+  ProcessInfo info{};
+  OOOS_CHECK(fixture.processes.Get(child, &info));
+  OOOS_CHECK(info.exit_status == 23);
   Shutdown(&fixture);
   OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
   return 0;
@@ -321,6 +391,8 @@ int main() {
        LaunchSetsContextAndEmptyStartupBlock},
       {"process_launch.launch_with_initial_handles",
        LaunchWithInitialHandles},
+      {"process_launch.launch_with_application_arguments",
+       LaunchWithApplicationArguments},
       {"process_launch.rejects_invalid_launch", RejectsInvalidLaunch},
       {"process_launch.rejects_closed_initial_handle",
        RejectsClosedInitialHandle},
