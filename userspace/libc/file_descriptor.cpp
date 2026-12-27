@@ -274,7 +274,9 @@ bool LookupComponent(uint32_t folder, const char* component,
                5 + component_length, result, sizeof(result), &result_length)) {
     return false;
   }
-  if (result_length != sizeof(result) || result[0] < 1 || result[0] > 2) {
+  if (result_length != sizeof(result) ||
+      result[0] < static_cast<uint8_t>(module::VfsObjectTargetKind::kDirectory) ||
+      result[0] > static_cast<uint8_t>(module::VfsObjectTargetKind::kFile)) {
     errno = EIO;
     return false;
   }
@@ -303,6 +305,26 @@ bool RefreshDescriptor(Descriptor* entry) {
   }
   entry->size = wire::Read64(result);
   entry->revision = wire::Read64(result + 8);
+  return true;
+}
+
+bool ResizeDescriptor(Descriptor* entry, uint64_t size) {
+  uint8_t payload[module::kVfsObjectResizeRequestBytes]{};
+  wire::Write64(payload, entry->token);
+  wire::Write64(payload + 8, entry->revision);
+  wire::Write64(payload + 16, size);
+  uint8_t result[module::kVfsObjectMutationResultBytes]{};
+  uint32_t result_length = 0;
+  if (!VfsCall(module::VfsObjectOperation::kResize, payload, sizeof(payload),
+               result, sizeof(result), &result_length)) {
+    return false;
+  }
+  if (result_length != sizeof(result)) {
+    errno = EIO;
+    return false;
+  }
+  entry->revision = wire::Read64(result);
+  entry->size = wire::Read64(result + 8);
   return true;
 }
 
@@ -413,11 +435,13 @@ extern "C" int open(const char* path, int flags, ...) {
   }
   const int access_mode = flags & O_ACCMODE;
   if (access_mode == O_ACCMODE ||
-      ((flags & O_APPEND) != 0 && access_mode == O_RDONLY)) {
+      ((flags & O_APPEND) != 0 && access_mode == O_RDONLY) ||
+      ((flags & O_EXCL) != 0 && (flags & O_CREAT) == 0) ||
+      ((flags & O_TRUNC) != 0 && access_mode == O_RDONLY)) {
     errno = EINVAL;
     return -1;
   }
-  if ((flags & ~(O_ACCMODE | O_APPEND)) != 0) {
+  if ((flags & ~(O_ACCMODE | O_APPEND | O_CREAT | O_EXCL | O_TRUNC)) != 0) {
     errno = ENOSYS;
     return -1;
   }
@@ -503,6 +527,44 @@ extern "C" int open(const char* path, int flags, ...) {
   for (uint32_t index = 0; index < final_component_length; ++index)
     request_payload[5 + index] =
         static_cast<uint8_t>(path[final_component_offset + index]);
+  uint8_t kind = 0;
+  uint64_t identity = 0;
+  const bool exists = LookupComponent(folder, path + final_component_offset,
+                                      final_component_length, &kind, &identity);
+  if ((flags & O_CREAT) != 0) {
+    if (exists) {
+      if ((flags & O_EXCL) != 0) {
+        errno = EEXIST;
+        return -1;
+      }
+      if (kind != static_cast<uint8_t>(module::VfsObjectTargetKind::kFile)) {
+        errno = EISDIR;
+        return -1;
+      }
+    } else if (errno == ENOENT) {
+      uint8_t create_result[module::kVfsObjectLookupResultBytes]{};
+      uint32_t create_result_length = 0;
+      if (!VfsCall(module::VfsObjectOperation::kCreateFile, request_payload,
+                   5 + final_component_length, create_result,
+                   sizeof(create_result), &create_result_length)) {
+        if (errno != EEXIST || (flags & O_EXCL) != 0) return -1;
+      } else if (create_result_length != sizeof(create_result) ||
+                 create_result[0] != static_cast<uint8_t>(
+                                         module::VfsObjectTargetKind::kFile) ||
+                 wire::Read64(create_result + 1) == 0) {
+        errno = EIO;
+        return -1;
+      }
+    } else {
+      return -1;
+    }
+  } else {
+    if (!exists) return -1;
+    if (kind != static_cast<uint8_t>(module::VfsObjectTargetKind::kFile)) {
+      errno = EISDIR;
+      return -1;
+    }
+  }
   uint8_t result[module::kVfsObjectOpenResultBytes]{};
   uint32_t result_length = 0;
   if (!VfsCall(module::VfsObjectOperation::kOpen, request_payload,
@@ -517,6 +579,14 @@ extern "C" int open(const char* path, int flags, ...) {
   g_descriptors[descriptor - kFirstDescriptor] =
       Descriptor{true, wire::Read64(result), wire::Read64(result + 8), 0,
                  wire::Read64(result + 16), flags};
+  if ((flags & O_TRUNC) != 0 &&
+      g_descriptors[descriptor - kFirstDescriptor].size != 0 &&
+      !ResizeDescriptor(&g_descriptors[descriptor - kFirstDescriptor], 0)) {
+    const int saved_errno = errno;
+    (void)close(descriptor);
+    errno = saved_errno;
+    return -1;
+  }
   return descriptor;
 }
 

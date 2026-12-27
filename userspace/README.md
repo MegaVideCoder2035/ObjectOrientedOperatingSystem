@@ -31,16 +31,16 @@ and successful exit. The runtime also implements `open`, `close`, `read`,
 protocol v4.
 The descriptor table grows through the userspace allocator. `open` currently
 accepts absolute paths rooted at the global VFS root. `O_RDONLY`, `O_WRONLY`,
-`O_RDWR`, and `O_APPEND` work on existing files; `O_CREAT` and `O_TRUNC` are
-not implemented. Reads and writes return at most the VFS 12 KiB range limit
+`O_RDWR`, `O_APPEND`, `O_CREAT`, `O_EXCL`, and `O_TRUNC` are implemented over
+VFS v4. Reads and writes return at most the VFS 12 KiB range limit
 per call. EROFS writes return `EROFS`. User ELFs also have bounded
 `snprintf`/`vsnprintf` for strings, characters, signed and
 unsigned integers, octal/hexadecimal output, pointers, width, precision, and
 alignment. Floating-point and `%n` conversions are unsupported. File streams
 provide dynamic buffering, `fopen`/`fclose`, `fflush`, `fread`/`fwrite`,
-`fseek`/`ftell`, EOF/error indicators, and `fprintf`. Modes `r`, `r+`, `a`, and
-`a+` operate on existing files; `w` and creating `a` modes wait for VFS file
-creation. `stdin`, `stdout`, `stderr`, `printf`, and `puts` remain deferred
+`fseek`/`ftell`, EOF/error indicators, and `fprintf`. Modes `r`, `r+`, `w`,
+`w+`, `a`, and `a+` are supported, including `b` markers. `stdin`, `stdout`,
+`stderr`, `printf`, and `puts` remain deferred
 until text VGA and virtual terminal services exist. User ELFs currently use
 `-mcmodel=large` because their link address lies far outside the small model's
 RIP-relative range. Integer

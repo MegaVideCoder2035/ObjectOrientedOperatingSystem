@@ -99,7 +99,7 @@ bool ParseMode(const char* mode, int* flags, bool* readable, bool* writable) {
   } else if (initial == 'w') {
     *flags = (plus ? O_RDWR : O_WRONLY) | O_CREAT | O_TRUNC;
   } else {
-    *flags = (plus ? O_RDWR : O_WRONLY) | O_APPEND;
+    *flags = (plus ? O_RDWR : O_WRONLY) | O_APPEND | O_CREAT;
   }
   (void)binary;
   return true;
