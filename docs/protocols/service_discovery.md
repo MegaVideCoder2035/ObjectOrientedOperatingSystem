@@ -26,9 +26,10 @@ to the listening endpoint.
 - A service must handle more than one client. In the current prototype the
   service loop handles one request per step. Later versions can use polling,
   asynchronous state, threads, or subprocesses. A request carries the client's
-  public reply endpoint until connection objects exist. The reply endpoint must
-  be owned by the request sender; ring-3 discovery checks it through the normal
-  public-endpoint handle operation.
+  public reply endpoint until connection objects exist. The endpoint must be
+  public and owned by the request sender; ring-3 discovery opens its send
+  handle and checks the owner before replying. Clients close the temporary
+  reply endpoint after receiving the response.
 - Names are byte strings without a character set or normalization rule in
   version 1. A name is 1 to 31 bytes.
 

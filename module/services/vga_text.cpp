@@ -82,7 +82,7 @@ bool RegisterService(const char* name, uint8_t name_length,
   uint32_t reply_endpoint = 0;
   if (Call(kOpenSendHandle, g_discovery_endpoint,
            reinterpret_cast<uint64_t>(&discovery_send_handle)) != 0 ||
-      Call(kCreateEndpoint, 0,
+      Call(kCreateEndpoint, 1,
            reinterpret_cast<uint64_t>(&reply_receive_handle),
            reinterpret_cast<uint64_t>(&reply_endpoint)) != 0) {
     if (discovery_send_handle != kInvalidHandle)
@@ -174,6 +174,18 @@ bool SetCursor(uint16_t row, uint16_t column, bool visible) {
          ooos::module::VgaTextStatus::kOk;
 }
 
+bool SetMode(uint8_t mode) {
+  const uint32_t request_id = g_request_id++;
+  uint32_t request_length = 0;
+  if (!ooos::module::EncodeVgaTextModeRequest(
+          request_id, g_kernel_reply_endpoint, mode, g_request_wire,
+          sizeof(g_request_wire), &request_length)) {
+    return false;
+  }
+  return SendKernelRequest(request_id, request_length) ==
+         ooos::module::VgaTextStatus::kOk;
+}
+
 void Reply(uint64_t sender, const ooos::module::VgaTextRequest& request,
            ooos::module::VgaTextStatus status) {
   uint32_t reply_send_handle = kInvalidHandle;
@@ -242,8 +254,13 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
            reinterpret_cast<uint64_t>(&g_kernel_reply_endpoint)) != 0 ||
       Call(kCreateEndpoint, 1,
            reinterpret_cast<uint64_t>(&g_service_receive_handle),
-           reinterpret_cast<uint64_t>(&g_service_endpoint)) != 0 ||
-      !RegisterService(ooos::module::kVgaTextServiceName,
+           reinterpret_cast<uint64_t>(&g_service_endpoint)) != 0) {
+    Fail();
+  }
+  // Establish the hardware mode before publishing the service endpoint. This
+  // keeps clients from discovering a display that is not ready yet.
+  if (!SetMode(ooos::module::kVgaTextMode80x25)) Fail();
+  if (!RegisterService(ooos::module::kVgaTextServiceName,
                        ooos::module::kVgaTextServiceNameBytes,
                        g_service_endpoint, 0x56474101u)) {
     Fail();

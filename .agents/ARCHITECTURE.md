@@ -502,14 +502,16 @@ terminal service. Applications send bounded text requests to VTerm. VTerm owns
 the 80×25 character buffer, cursor, scrolling, and basic control-character
 policy, then sends cell and cursor requests to the VGA service. The VGA service
 is the only process with a send capability for the kernel's private VGA
-endpoint. It relays requests using the existing `Send` syscall and validates
-that replies came from the kernel. The kernel validates the VGA process,
-request bounds, and reply-endpoint ownership before writing text cells or
-programming the cursor. No text-specific syscall or direct ring-3 hardware
-access is added. COM1 remains the early diagnostic path. Graphics and keyboard
-input remain later work. libc exposes `stdout` and `stderr` on descriptors 1
-and 2 and sends their output through VTerm. `stdin` is defined, but reads
-report `ENOSYS` until a keyboard input service exists.
+endpoint. At startup it asks the kernel to initialize 80×25 VGA text mode
+before clearing the display. It relays requests using the existing `Send`
+syscall and validates that replies came from the kernel. The kernel validates
+the VGA process, request bounds, and reply-endpoint ownership before
+programming VGA registers, writing text cells, or programming the cursor. No
+text-specific syscall or direct ring-3 hardware access is added. COM1 remains
+the early diagnostic path. Graphics and keyboard input remain later work. libc
+exposes `stdout` and `stderr` on descriptors 1 and 2 and sends their output
+through VTerm. `stdin` is defined, but reads report `ENOSYS` until a keyboard
+input service exists.
 
 ### Window system
 

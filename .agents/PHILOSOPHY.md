@@ -36,9 +36,10 @@ thus there's a VFS tree which allows to mount many real file systems), the reque
 
 Example: applications send text requests to the virtual terminal service. The
 terminal owns text layout and sends bounded cell updates to the VGA service.
-The VGA service uses the existing message syscall to request privileged writes
-from the kernel's private display capability. Do not add a dedicated syscall
-for each device operation.
+The VGA service uses the existing message syscall to ask the kernel to
+initialize text mode and to perform privileged cell and cursor operations
+through its private display capability. Do not add a dedicated syscall for
+each device operation.
 
    Exokernel separation is a requirement: device drivers and optional kernel
    services that are not part of the small kernel mechanism are separate kernel

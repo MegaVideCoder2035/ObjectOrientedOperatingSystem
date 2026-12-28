@@ -94,7 +94,7 @@ bool LookupVgaText(uint32_t discovery_endpoint, uint32_t* send_handle,
   uint32_t reply_endpoint = 0;
   if (Call(kOpenSendHandle, discovery_endpoint,
            reinterpret_cast<uint64_t>(&discovery_send_handle)) != 0 ||
-      Call(kCreateEndpoint, 0,
+      Call(kCreateEndpoint, 1,
            reinterpret_cast<uint64_t>(&reply_receive_handle),
            reinterpret_cast<uint64_t>(&reply_endpoint)) != 0) {
     if (discovery_send_handle != kInvalidHandle)
@@ -142,7 +142,7 @@ bool RegisterService() {
   uint32_t reply_endpoint = 0;
   if (Call(kOpenSendHandle, g_discovery_endpoint,
            reinterpret_cast<uint64_t>(&discovery_send_handle)) != 0 ||
-      Call(kCreateEndpoint, 0,
+      Call(kCreateEndpoint, 1,
            reinterpret_cast<uint64_t>(&reply_receive_handle),
            reinterpret_cast<uint64_t>(&reply_endpoint)) != 0) {
     if (discovery_send_handle != kInvalidHandle)
@@ -402,7 +402,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       (void)Call(kYield);
     }
   }
-  if (Call(kCreateEndpoint, 0,
+  if (Call(kCreateEndpoint, 1,
            reinterpret_cast<uint64_t>(&g_vga_reply_receive_handle),
            reinterpret_cast<uint64_t>(&g_vga_reply_endpoint)) != 0 ||
       Call(kCreateEndpoint, 1,

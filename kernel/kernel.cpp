@@ -1328,6 +1328,76 @@ ooos::module::VgaTextStatus WriteVgaTextCells(
   return ooos::module::VgaTextStatus::kOk;
 }
 
+void WritePort8(uint16_t port, uint8_t value) {
+  __asm__ volatile("outb %0, %1" : : "a"(value), "Nd"(port));
+}
+
+uint8_t ReadPort8(uint16_t port) {
+  uint8_t value = 0;
+  __asm__ volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
+  return value;
+}
+
+void InitializeVgaTextMode() {
+  static constexpr uint8_t kSequencerRegisters[] = {
+      0x00, 0x03, 0x00, 0x07,
+  };
+  static constexpr uint8_t kCrtcRegisters[] = {
+      0x5F, 0x4F, 0x50, 0x82, 0x55, 0x81, 0xBF, 0x1F, 0x00,
+      0x4F, 0x0D, 0x0E, 0x00, 0x00, 0x00, 0x00, 0x9C, 0x8E,
+      0x8F, 0x28, 0x1F, 0x96, 0xB9, 0xA3, 0xFF,
+  };
+  static constexpr uint8_t kGraphicsRegisters[] = {
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x0E, 0x0F, 0xFF,
+  };
+  static constexpr uint8_t kAttributeRegisters[] = {
+      0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x14, 0x07, 0x38, 0x39, 0x3A,
+      0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x0C, 0x00, 0x0F, 0x08, 0x00,
+  };
+
+  WritePort8(0x3C2, 0x67);
+  WritePort8(0x3C4, 0x00);
+  WritePort8(0x3C5, 0x01);
+  for (uint8_t index = 0; index < sizeof(kSequencerRegisters); ++index) {
+    WritePort8(0x3C4, index + 1);
+    WritePort8(0x3C5, kSequencerRegisters[index]);
+  }
+
+  WritePort8(0x3D4, 0x11);
+  WritePort8(0x3D5, ReadPort8(0x3D5) & 0x7F);
+  for (uint8_t index = 0; index < sizeof(kCrtcRegisters); ++index) {
+    WritePort8(0x3D4, index);
+    WritePort8(0x3D5, kCrtcRegisters[index]);
+  }
+  for (uint8_t index = 0; index < sizeof(kGraphicsRegisters); ++index) {
+    WritePort8(0x3CE, index);
+    WritePort8(0x3CF, kGraphicsRegisters[index]);
+  }
+
+  (void)ReadPort8(0x3DA);
+  for (uint8_t index = 0; index < sizeof(kAttributeRegisters); ++index) {
+    WritePort8(0x3C0, index);
+    WritePort8(0x3C0, kAttributeRegisters[index]);
+  }
+  WritePort8(0x3C0, 0x20);
+
+  static constexpr uint8_t kDacPalette[] = {
+      0x00, 0x00, 0x00, 0x00, 0x00, 0x2A, 0x00, 0x2A, 0x00, 0x00, 0x2A, 0x2A,
+      0x2A, 0x00, 0x00, 0x2A, 0x00, 0x2A, 0x2A, 0x15, 0x00, 0x2A, 0x2A, 0x2A,
+      0x15, 0x15, 0x15, 0x15, 0x15, 0x3F, 0x15, 0x3F, 0x15, 0x15, 0x3F, 0x3F,
+      0x3F, 0x15, 0x15, 0x3F, 0x15, 0x3F, 0x3F, 0x3F, 0x15, 0x3F, 0x3F, 0x3F,
+  };
+  WritePort8(0x3C8, 0);
+  for (uint8_t index = 0; index < sizeof(kDacPalette); ++index)
+    WritePort8(0x3C9, kDacPalette[index]);
+
+  WritePort8(0x3C4, 0x00);
+  WritePort8(0x3C5, 0x03);
+
+  for (uint32_t index = 0; index < kVgaWidth * kVgaHeight; ++index)
+    kVga[index] = 0x0720;
+}
+
 ooos::module::VgaTextStatus SetVgaTextCursor(uint16_t row, uint16_t column,
                                              bool visible) {
   if (row >= kVgaHeight || column >= kVgaWidth)
@@ -3147,6 +3217,11 @@ void PumpVgaTextCapability() {
              ooos::module::VgaTextOperation::kSetCursor) {
     status = SetVgaTextCursor(request.row, request.column,
                               request.cursor_visible);
+  } else if (request.operation == ooos::module::VgaTextOperation::kSetMode) {
+    if (request.mode == ooos::module::kVgaTextMode80x25) {
+      InitializeVgaTextMode();
+      status = ooos::module::VgaTextStatus::kOk;
+    }
   }
   uint8_t reply_wire[ooos::module::kVgaTextReplyBytes]{};
   uint32_t reply_length = 0;
@@ -3156,11 +3231,9 @@ void PumpVgaTextCapability() {
     return;
   }
   wakes = WakeList{};
-  const MessageStatus sent = g_messages.Endpoints().Send(
-      request.reply_endpoint, kernel_owner, reply_wire, reply_length, &wakes);
+  (void)g_messages.Endpoints().Send(request.reply_endpoint, kernel_owner,
+                                    reply_wire, reply_length, &wakes);
   ApplyMessageWakes(wakes);
-  if (sent != MessageStatus::kOk)
-    WriteSerialLine("OOOS: VGA text capability reply failed");
 }
 
 [[noreturn]] void SwitchToProcess(ProcessId next) {

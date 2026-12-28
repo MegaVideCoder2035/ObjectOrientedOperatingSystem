@@ -54,6 +54,25 @@ bool EncodeVgaTextCursorRequest(uint32_t request_id, uint32_t reply_endpoint,
   return true;
 }
 
+bool EncodeVgaTextModeRequest(uint32_t request_id, uint32_t reply_endpoint,
+                              uint8_t mode, uint8_t* output,
+                              uint32_t capacity, uint32_t* length) {
+  if (reply_endpoint == 0 || mode != kVgaTextMode80x25 || output == nullptr ||
+      length == nullptr || capacity < kVgaTextCommandHeaderBytes) {
+    return false;
+  }
+  output[0] = kVgaTextProtocolVersion;
+  wire::Write32(output + 1, request_id);
+  output[5] = static_cast<uint8_t>(VgaTextOperation::kSetMode);
+  wire::Write32(output + 6, reply_endpoint);
+  output[10] = 0;
+  output[11] = 0;
+  output[12] = mode;
+  output[13] = 0;
+  *length = kVgaTextCommandHeaderBytes;
+  return true;
+}
+
 bool DecodeVgaTextRequest(const uint8_t* input, uint32_t length,
                           VgaTextRequest* request) {
   if (input == nullptr || request == nullptr ||
@@ -93,6 +112,12 @@ bool DecodeVgaTextRequest(const uint8_t* input, uint32_t length,
       return false;
     }
     decoded.cursor_visible = input[12] != 0;
+  } else if (operation == VgaTextOperation::kSetMode) {
+    if (length != kVgaTextCommandHeaderBytes || input[10] != 0 ||
+        input[11] != 0 || input[12] != kVgaTextMode80x25 || input[13] != 0) {
+      return false;
+    }
+    decoded.mode = input[12];
   } else {
     return false;
   }

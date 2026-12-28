@@ -270,6 +270,20 @@ $(ROOT)/build/module/oofs.elf: $(ROOT)/module/Makefile \
 	$(ROOT)/module/include/ooos/oofs_readonly.h
 	$(MAKE) -C $(ROOT)/module all
 
+$(ROOT)/build/module/vga_text.elf: $(ROOT)/module/Makefile \
+	$(ROOT)/module/module.ld $(ROOT)/module/services/vga_text.cpp \
+	$(ROOT)/module/protocols/vga_text_protocol.cpp \
+	$(ROOT)/module/include/ooos/vga_text_protocol.h
+	$(MAKE) -C $(ROOT)/module all
+
+$(ROOT)/build/module/virtual_terminal.elf: $(ROOT)/module/Makefile \
+	$(ROOT)/module/module.ld $(ROOT)/module/services/virtual_terminal.cpp \
+	$(ROOT)/module/protocols/virtual_terminal_protocol.cpp \
+	$(ROOT)/module/protocols/vga_text_protocol.cpp \
+	$(ROOT)/module/include/ooos/virtual_terminal_protocol.h \
+	$(ROOT)/module/include/ooos/vga_text_protocol.h
+	$(MAKE) -C $(ROOT)/module all
+
 $(ROOT)/build/userspace/libc_smoke.elf: $(ROOT)/userspace/Makefile \
 	$(ROOT)/userspace/application.ld \
 	$(ROOT)/userspace/examples/libc_smoke.cpp \
