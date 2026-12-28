@@ -807,3 +807,8 @@ behavior was not exercised in QEMU during this review.
 - Finding 80 (fixed): VTerm registered the truncated name `vter`, while libc
   looked up `vterm`. The client could never resolve the service. Registration
   now uses all five bytes and matches the protocol documentation.
+- Finding 81 (fixed): VTerm retained text and cursor changes after a failed
+  VGA render. libc kept failed stdout bytes buffered, so a later flush could
+  apply those bytes twice. VTerm now snapshots the logical screen and cursor,
+  restores them on display failure, and marks the complete screen dirty for
+  the next render.

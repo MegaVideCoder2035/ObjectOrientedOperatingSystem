@@ -24,4 +24,8 @@ VTerm receives with sender metadata. Before replying, it checks that the
 provided reply endpoint is owned by that sender. Basic output handling supports
 carriage return, line feed, backspace, tabs at 8-column stops, printable ASCII,
 replacement of other bytes with `?`, wrapping, and scrolling. The initial
-attribute is `0x07`.
+attribute is `0x07`. Each write or clear snapshots the logical screen and cursor
+before applying the request. If the VGA service reports a display failure,
+VTerm restores that state and marks the full screen dirty so the next request
+repaints a coherent view. The failed operation can then be retried without
+duplicating its text in VTerm's logical buffer.

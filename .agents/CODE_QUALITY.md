@@ -434,3 +434,6 @@ number of optional services; keep its limit in sync with the documented
 registration set instead of growing it silently in one layer.
 Keep discovery names in shared protocol constants so registration and lookup
 cannot quietly diverge in spelling or byte length.
+VTerm updates its logical screen before issuing bounded device requests. On a
+device failure, restore the prior screen and cursor and mark the full screen
+dirty; this keeps libc retries from duplicating accepted characters.

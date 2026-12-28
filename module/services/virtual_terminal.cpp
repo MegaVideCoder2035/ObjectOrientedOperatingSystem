@@ -47,9 +47,12 @@ uint8_t g_reply_wire[ooos::module::kVirtualTerminalReplyBytes]{};
 uint8_t g_vga_request_wire[ooos::module::kVgaTextMaximumRequestBytes]{};
 uint8_t g_vga_reply_wire[ooos::module::kVgaTextReplyBytes]{};
 uint16_t g_screen[kRows][kColumns]{};
+uint16_t g_saved_screen[kRows][kColumns]{};
 bool g_dirty_rows[kRows]{};
 uint16_t g_cursor_row = 0;
 uint16_t g_cursor_column = 0;
+uint16_t g_saved_cursor_row = 0;
+uint16_t g_saved_cursor_column = 0;
 bool g_cursor_dirty = true;
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
@@ -331,6 +334,25 @@ void Reply(uint64_t sender, const ooos::module::VirtualTerminalRequest& request,
   (void)Call(kClose, reply_send_handle);
 }
 
+void SaveScreenState() {
+  g_saved_cursor_row = g_cursor_row;
+  g_saved_cursor_column = g_cursor_column;
+  for (uint16_t row = 0; row < kRows; ++row)
+    for (uint16_t column = 0; column < kColumns; ++column)
+      g_saved_screen[row][column] = g_screen[row][column];
+}
+
+void RestoreScreenState() {
+  g_cursor_row = g_saved_cursor_row;
+  g_cursor_column = g_saved_cursor_column;
+  for (uint16_t row = 0; row < kRows; ++row) {
+    for (uint16_t column = 0; column < kColumns; ++column)
+      g_screen[row][column] = g_saved_screen[row][column];
+    g_dirty_rows[row] = true;
+  }
+  g_cursor_dirty = true;
+}
+
 void HandleRequest(const uint8_t* input, uint32_t length, uint64_t sender) {
   ooos::module::VirtualTerminalRequest request{};
   if (!ooos::module::DecodeVirtualTerminalRequest(input, length, &request))
@@ -339,15 +361,25 @@ void HandleRequest(const uint8_t* input, uint32_t length, uint64_t sender) {
       ooos::module::VirtualTerminalStatus::kInvalidRequest;
   if (request.operation ==
       ooos::module::VirtualTerminalOperation::kClear) {
+    SaveScreenState();
     ClearScreen();
-    status = Render() ? ooos::module::VirtualTerminalStatus::kOk
-                      : ooos::module::VirtualTerminalStatus::kDisplayUnavailable;
+    if (Render()) {
+      status = ooos::module::VirtualTerminalStatus::kOk;
+    } else {
+      RestoreScreenState();
+      status = ooos::module::VirtualTerminalStatus::kDisplayUnavailable;
+    }
   } else if (request.operation ==
              ooos::module::VirtualTerminalOperation::kWrite) {
+    SaveScreenState();
     for (uint32_t index = 0; index < request.payload_length; ++index)
       PutByte(request.payload[index]);
-    status = Render() ? ooos::module::VirtualTerminalStatus::kOk
-                      : ooos::module::VirtualTerminalStatus::kDisplayUnavailable;
+    if (Render()) {
+      status = ooos::module::VirtualTerminalStatus::kOk;
+    } else {
+      RestoreScreenState();
+      status = ooos::module::VirtualTerminalStatus::kDisplayUnavailable;
+    }
   }
   Reply(sender, request, status);
 }
