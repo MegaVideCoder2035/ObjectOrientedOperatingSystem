@@ -826,3 +826,5 @@ behavior was not exercised in QEMU during this review.
   descriptor-backed buffer.
 - `ungetc` now provides one byte of pushback; it clears EOF, is consumed before
   buffered input, and is discarded by input synchronization and seek.
+- File-position review confirms `ftell` accounts for unread buffered data and
+  pushback; `fgetpos`/`fsetpos` reuse that logical position path.

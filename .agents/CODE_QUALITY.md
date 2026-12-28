@@ -445,3 +445,5 @@ share the stream's buffering, EOF, and error state. Validate `fgets`'s buffer
 and bound before writing, and always terminate successful line results. Keep
 the one-byte `ungetc` slot ahead of buffered bytes, and include it in logical
 position reporting and every input-discard or seek path.
+Implement `fgetpos` and `fsetpos` through `ftell` and `fseek` so file-position
+tokens include unread buffering and pushback consistently.

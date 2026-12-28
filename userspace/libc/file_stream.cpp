@@ -366,6 +366,25 @@ extern "C" long ftell(FILE* stream) {
   return current;
 }
 
+extern "C" int fgetpos(FILE* stream, fpos_t* position) {
+  if (position == nullptr) {
+    errno = EINVAL;
+    return -1;
+  }
+  const long current = ftell(stream);
+  if (current < 0) return -1;
+  *position = current;
+  return 0;
+}
+
+extern "C" int fsetpos(FILE* stream, const fpos_t* position) {
+  if (position == nullptr) {
+    errno = EINVAL;
+    return -1;
+  }
+  return fseek(stream, *position, SEEK_SET);
+}
+
 extern "C" void rewind(FILE* stream) {
   if (!IsStream(stream)) {
     errno = EBADF;

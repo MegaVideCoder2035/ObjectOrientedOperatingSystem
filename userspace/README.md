@@ -46,7 +46,8 @@ EROFS writes return `EROFS`. User ELFs also have bounded
 unsigned integers, octal/hexadecimal output, pointers, width, precision, and
 alignment. Floating-point and `%n` conversions are unsupported. File streams
 provide dynamic buffering, `fopen`/`fclose`, `fflush`, `fread`/`fwrite`,
-`fseek`/`ftell`, EOF/error indicators, and `fprintf`. Modes `r`, `r+`, `w`,
+`fseek`/`ftell`, `fgetpos`/`fsetpos`, EOF/error indicators, and `fprintf`.
+Modes `r`, `r+`, `w`,
 `w+`, `a`, and `a+` are supported, including `b` markers. `fgetc`, `getc`,
 `getchar`, `ungetc`, and `fgets` read regular file streams. Startup initializes
 `stdin`, `stdout`, and `stderr`; `stdout` is line-buffered, `stderr` is

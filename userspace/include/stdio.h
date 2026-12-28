@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 typedef struct ooos_FILE FILE;
+typedef long fpos_t;
 
 extern FILE* stdin;
 extern FILE* stdout;
@@ -33,6 +34,8 @@ int ungetc(int character, FILE* stream);
 char* fgets(char* buffer, int size, FILE* stream);
 int fseek(FILE* stream, long offset, int whence);
 long ftell(FILE* stream);
+int fgetpos(FILE* stream, fpos_t* position);
+int fsetpos(FILE* stream, const fpos_t* position);
 void rewind(FILE* stream);
 int feof(FILE* stream);
 int ferror(FILE* stream);

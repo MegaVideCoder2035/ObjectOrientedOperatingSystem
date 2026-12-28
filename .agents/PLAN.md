@@ -605,7 +605,8 @@ metadata remain in userspace.
 5. [partial] Add stdio on top of descriptors and the userspace allocator.
    Implemented: opaque `FILE`, dynamic file-stream buffers, `stdin`,
    line-buffered `stdout`, unbuffered `stderr`, `fopen`/`fclose`, `fflush`,
-   `fread`/`fwrite`, `fseek`/`ftell`, EOF/error indicators, `fprintf`,
+   `fread`/`fwrite`, `fseek`/`ftell`, `fgetpos`/`fsetpos`, EOF/error
+   indicators, `fprintf`,
    `printf`, `vprintf`, `fputc`, `putchar`, `fputs`, `puts`, `fgetc`, `getc`,
    `getchar`, `ungetc`, `fgets`, and bounded
    `snprintf`/`vsnprintf`. Standard output uses VTerm through discovery and
