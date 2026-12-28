@@ -447,3 +447,10 @@ the one-byte `ungetc` slot ahead of buffered bytes, and include it in logical
 position reporting and every input-discard or seek path.
 Implement `fgetpos` and `fsetpos` through `ftell` and `fseek` so file-position
 tokens include unread buffering and pushback consistently.
+
+Host tests that need userspace headers must not put `userspace/include` before
+the host standard library headers when they include `<cstdio>`. Use a narrow
+include path or `-idirafter`, and explicitly test the userspace errno storage
+instead of the host process errno.
+ELF smoke checks should derive segment probes from loaded image metadata; do
+not encode a writable-section address from one link layout.

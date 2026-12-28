@@ -20,6 +20,7 @@ extern "C" unsigned long ooos_test_strtoul(const char* string, char** end,
 extern "C" int ooos_test_atoi(const char* string);
 extern "C" int ooos_test_abs(int value);
 extern "C" long ooos_test_labs(long value);
+extern "C" int* __ooos_errno_location(void);
 extern "C" void qsort(void* base, size_t count, size_t size,
                        int (*compare)(const void*, const void*));
 extern "C" void* bsearch(const void* key, const void* base, size_t count,
@@ -33,6 +34,8 @@ size_t g_heap_used = 0;
 bool g_heap_fails = false;
 jmp_buf g_exit_jump;
 uint32_t g_exit_status = 0;
+
+int& OoosErrno() { return *__ooos_errno_location(); }
 
 int CompareInts(const void* left, const void* right) {
   const int first = *static_cast<const int*>(left);
@@ -115,11 +118,11 @@ int ProcessExitStatus() {
 }
 
 int IntegerConversionAndErrno() {
-  errno = 0;
+  OoosErrno() = 0;
   char* end = nullptr;
   OOOS_CHECK(ooos_test_strtol("  -0x2a!", &end, 0) == -42);
   OOOS_CHECK(*end == '!');
-  OOOS_CHECK(errno == 0);
+  OOOS_CHECK(OoosErrno() == 0);
   OOOS_CHECK(ooos_test_strtol("077x", &end, 0) == 63 && *end == 'x');
   OOOS_CHECK(ooos_test_strtol("-9223372036854775808z", &end, 10) == LONG_MIN);
   OOOS_CHECK(*end == 'z');
@@ -129,15 +132,15 @@ int IntegerConversionAndErrno() {
   OOOS_CHECK(ooos_test_strtol(no_digits, &end, 10) == 0);
   OOOS_CHECK(end == no_digits);
   OOOS_CHECK(ooos_test_strtol("12", &end, 1) == 0);
-  OOOS_CHECK(end[0] == '1' && errno == EINVAL);
+  OOOS_CHECK(end[0] == '1' && OoosErrno() == EINVAL);
   OOOS_CHECK(ooos_test_strtol("999999999999999999999999999999", &end, 10) ==
              LONG_MAX);
-  OOOS_CHECK(*end == '\0' && errno == ERANGE);
+  OOOS_CHECK(*end == '\0' && OoosErrno() == ERANGE);
   OOOS_CHECK(ooos_test_atoi("-23") == -23);
   OOOS_CHECK(ooos_test_atoi("999999999999999999999") == INT_MAX);
   OOOS_CHECK(ooos_test_abs(-7) == 7);
-  OOOS_CHECK(ooos_test_abs(INT_MIN) == INT_MIN && errno == ERANGE);
-  OOOS_CHECK(ooos_test_labs(LONG_MIN) == LONG_MIN && errno == ERANGE);
+  OOOS_CHECK(ooos_test_abs(INT_MIN) == INT_MIN && OoosErrno() == ERANGE);
+  OOOS_CHECK(ooos_test_labs(LONG_MIN) == LONG_MIN && OoosErrno() == ERANGE);
   return 0;
 }
 

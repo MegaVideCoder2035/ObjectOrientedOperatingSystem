@@ -612,8 +612,10 @@ metadata remain in userspace.
    `snprintf`/`vsnprintf`. Standard output uses VTerm through discovery and
    checks reply sender ownership. `stdin` reads return `ENOSYS` until keyboard
    input exists. Existing-file modes `r`, `r+`, `w`, `w+`, `a`, and `a+` are
-   supported, including binary mode markers. Add standard-stream smoke coverage
-   and settle short-write behavior under injected I/O failures. Do not claim
+   supported, including binary mode markers. Host tests cover buffered input,
+   pushback, EOF, and logical position with an in-memory file backend. Add
+   standard-stream smoke coverage and settle short-write behavior under
+   injected I/O failures. Do not claim
    full ISO C conformance until the required surface is implemented and
    tested.
 6. [partial] Build and package a small userspace ELF application with the

@@ -2227,7 +2227,8 @@ bool RunErofsBootImageSmokeTest() {
   uint64_t code_flags = 0;
   uint64_t data_physical = 0;
   uint64_t data_flags = 0;
-  constexpr uint64_t kDiscoveryWritableAddress = 0x0000008000002000ULL;
+  const uint64_t discovery_writable_address =
+      discovery_loaded.maximum_address - 1;
   const bool discovery_mapped =
       discovery_status == ElfLoadStatus::kOk &&
       TranslatePageInAddressSpace(discovery_address_space,
@@ -2235,7 +2236,7 @@ bool RunErofsBootImageSmokeTest() {
                                   &code_physical, &code_flags) &&
       (code_flags & kPageUser) != 0 && (code_flags & kPageWritable) == 0 &&
       TranslatePageInAddressSpace(discovery_address_space,
-                                  kDiscoveryWritableAddress, &data_physical,
+                                  discovery_writable_address, &data_physical,
                                   &data_flags) &&
       (data_flags & kPageUser) != 0 && (data_flags & kPageWritable) != 0;
   const bool discovery_destroyed =

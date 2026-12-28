@@ -828,3 +828,15 @@ behavior was not exercised in QEMU during this review.
   buffered input, and is discarded by input synchronization and seek.
 - File-position review confirms `ftell` accounts for unread buffered data and
   pushback; `fgetpos`/`fsetpos` reuse that logical position path.
+- Finding 83 (fixed): libc host tests added `userspace/include` as a normal
+  include directory, causing the project `stdio.h` to shadow the system header
+  used by `<cstdio>`. Removing the path exposed that the test had been checking
+  host `errno`; it now checks `__ooos_errno_location()` directly. The startup
+  test uses `-idirafter` to find project startup headers without shadowing
+  system headers. `make test` passes with the focused stdio stream test.
+
+- Finding 84 (fixed): the EROFS ELF smoke test probed discovery's writable
+  page at a hard-coded virtual address. The linker placed `.bss` on a different
+  page, so a valid ELF load failed the boot check. The probe now derives an
+  address from `LoadedElf::maximum_address`. A rebuilt `make check` passes,
+  including the persistent-disk restart proof.

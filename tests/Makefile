@@ -347,18 +347,31 @@ $(BUILD)/protocol/boot_image_protocol_test: \
 $(BUILD)/userspace/libc_test: \
 	$(ROOT)/tests/unit/userspace/libc_test.cpp \
 	$(BUILD)/userspace/stdlib_test.o $(BUILD)/allocator.o \
-	$(ROOT)/tests/unit/test_harness.h \
-	$(ROOT)/userspace/include/errno.h | $(BUILD)
+	$(ROOT)/tests/unit/test_harness.h | $(BUILD)
 	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(HOST_CXXFLAGS) -I$(ROOT)/userspace/include $< \
+	$(HOST_CXX) $(HOST_CXXFLAGS) $< \
 		$(BUILD)/userspace/stdlib_test.o \
 		$(BUILD)/allocator.o -o $@
+
+$(BUILD)/userspace/stdio_test: \
+	$(ROOT)/tests/unit/userspace/stdio_test.cpp \
+	$(ROOT)/userspace/libc/file_stream.cpp \
+	$(ROOT)/userspace/libc/stdio.cpp \
+	$(ROOT)/userspace/include/stdio.h \
+	$(ROOT)/userspace/include/errno.h \
+	$(ROOT)/userspace/include/fcntl.h \
+	$(ROOT)/userspace/include/unistd.h \
+	$(ROOT)/userspace/include/string.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -I$(ROOT)/userspace/include \
+		$(ROOT)/tests/unit/userspace/stdio_test.cpp \
+		$(ROOT)/userspace/libc/file_stream.cpp \
+		$(ROOT)/userspace/libc/stdio.cpp -o $@
 
 $(BUILD)/userspace/startup_test: \
 	$(ROOT)/tests/unit/userspace/startup_test.cpp \
 	$(BUILD)/userspace/startup_test.o $(ROOT)/tests/unit/test_harness.h | $(BUILD)
 	@mkdir -p $(dir $@)
-	$(HOST_CXX) $(HOST_CXXFLAGS) -I$(ROOT)/userspace/include $< \
+	$(HOST_CXX) $(HOST_CXXFLAGS) -idirafter $(ROOT)/userspace/include $< \
 		$(BUILD)/userspace/startup_test.o -o $@
 
 $(BUILD)/userspace/startup_test.o: $(ROOT)/userspace/libc/startup.cpp \

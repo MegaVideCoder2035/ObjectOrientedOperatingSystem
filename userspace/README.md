@@ -16,7 +16,9 @@ which grows through syscall 18 (`HeapExpand`). Heap extents are mapped only
 into that process. The runtime places a `core::Allocator` over each extent and
 links the allocator pools in the process heap; C allocation metadata stays in
 userspace. Host tests exercise allocation and sort/search APIs with a
-test-only heap-growth provider; the production library still calls syscall 18.
+test-only heap-growth provider, plus buffered stdio reads and position
+handling through an in-memory file backend; the production library still
+calls syscall 18.
 
 The allocator requests new extents only when existing pools cannot satisfy an
 allocation. Each pool includes one metadata page followed by an arena whose
