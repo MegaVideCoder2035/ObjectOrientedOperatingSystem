@@ -529,6 +529,7 @@ demo: $(ISO) $(DEMO_DISK)
 		-drive if=none,id=blk0,file="$$demo_disk_path",format=raw,cache=writeback \
 		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
 		-cdrom "$(ISO)" -display curses \
+		-monitor stdio \
 		-serial "file:$(BUILD)/console-demo-serial.log" \
 		-no-reboot -no-shutdown
 
