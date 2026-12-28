@@ -437,3 +437,5 @@ cannot quietly diverge in spelling or byte length.
 VTerm updates its logical screen before issuing bounded device requests. On a
 device failure, restore the prior screen and cursor and mark the full screen
 dirty; this keeps libc retries from duplicating accepted characters.
+Bound startup discovery retries and yield between attempts; do not turn a
+missing service into an unbounded wait in synchronous libc output.

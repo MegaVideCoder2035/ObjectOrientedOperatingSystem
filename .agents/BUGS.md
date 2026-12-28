@@ -812,3 +812,7 @@ behavior was not exercised in QEMU during this review.
   apply those bytes twice. VTerm now snapshots the logical screen and cursor,
   restores them on display failure, and marks the complete screen dirty for
   the next render.
+- Finding 82 (fixed): libc performed only one `vterm` lookup, so an early
+  first write could fail if the already-launched VTerm had not yet run its
+  discovery registration step. The client now retries `NotFound` across a
+  bounded 16 yields and still returns if the service remains absent.

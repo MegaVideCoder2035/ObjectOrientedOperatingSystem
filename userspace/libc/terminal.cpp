@@ -13,7 +13,7 @@ namespace ooos::userspace {
 namespace {
 
 constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
-constexpr uint32_t kLookupRequestId = 0x4C494201u;
+constexpr uint32_t kMaximumLookupAttempts = 16;
 constexpr uint32_t kRequestIdBase = 0x4C494300u;
 
 uint32_t g_discovery_endpoint = 0;
@@ -76,49 +76,70 @@ bool ConnectTerminal() {
 
   DiscoveryRequestMessage request{};
   request.version = kDiscoveryProtocolVersion;
-  request.request_id = kLookupRequestId;
   request.request = DiscoveryRequest::kLookup;
   request.reply_endpoint = reply_endpoint;
   request.name_length = module::kVirtualTerminalServiceNameBytes;
   for (uint32_t index = 0; index < request.name_length; ++index)
     request.name[index] = module::kVirtualTerminalServiceName[index];
-  uint8_t request_wire[kMaximumDiscoveryMessageSize]{};
-  uint32_t request_length = 0;
-  const bool encoded =
-      EncodeDiscoveryRequest(request, request_wire, sizeof(request_wire),
-                             &request_length) ==
-      DiscoveryProtocolStatus::kOk;
-  const bool sent = encoded &&
-      NativeCall(module::NativeSyscall::kSend, discovery_send_handle,
-                 reinterpret_cast<uint64_t>(request_wire), request_length) ==
-          0;
+  uint32_t service_endpoint = 0;
+  bool found_service = false;
+  bool lookup_failed = false;
+  for (uint32_t attempt = 0; attempt < kMaximumLookupAttempts; ++attempt) {
+    request.request_id = NextRequestId();
+    uint8_t request_wire[kMaximumDiscoveryMessageSize]{};
+    uint32_t request_length = 0;
+    if (EncodeDiscoveryRequest(request, request_wire, sizeof(request_wire),
+                               &request_length) !=
+            DiscoveryProtocolStatus::kOk ||
+        NativeCall(module::NativeSyscall::kSend, discovery_send_handle,
+                   reinterpret_cast<uint64_t>(request_wire), request_length) !=
+            0) {
+      lookup_failed = true;
+      break;
+    }
 
-  uint8_t reply_wire[10]{};
-  uint32_t reply_length = 0;
-  uint64_t reply_sender = 0;
-  const bool received = sent &&
-      NativeCall(module::NativeSyscall::kReceiveWithSender, reply_receive_handle,
-                 reinterpret_cast<uint64_t>(reply_wire), sizeof(reply_wire),
-                 reinterpret_cast<uint64_t>(&reply_length),
-                 reinterpret_cast<uint64_t>(&reply_sender)) == 0 &&
-      reply_sender == discovery_owner;
-  DiscoveryReplyMessage reply{};
-  const bool decoded = received &&
-      DecodeDiscoveryReply(reply_wire, reply_length, &reply) ==
-          DiscoveryProtocolStatus::kOk &&
-      reply.request_id == request.request_id &&
-      reply.status == ServiceStatus::kOk;
+    uint8_t reply_wire[10]{};
+    uint32_t reply_length = 0;
+    uint64_t reply_sender = 0;
+    if (NativeCall(module::NativeSyscall::kReceiveWithSender,
+                   reply_receive_handle,
+                   reinterpret_cast<uint64_t>(reply_wire), sizeof(reply_wire),
+                   reinterpret_cast<uint64_t>(&reply_length),
+                   reinterpret_cast<uint64_t>(&reply_sender)) != 0 ||
+        reply_sender != discovery_owner) {
+      lookup_failed = true;
+      break;
+    }
+    DiscoveryReplyMessage reply{};
+    if (DecodeDiscoveryReply(reply_wire, reply_length, &reply) !=
+            DiscoveryProtocolStatus::kOk ||
+        reply.request_id != request.request_id) {
+      lookup_failed = true;
+      break;
+    }
+    if (reply.status == ServiceStatus::kOk) {
+      service_endpoint = reply.endpoint;
+      found_service = true;
+      break;
+    }
+    if (reply.status != ServiceStatus::kNotFound) {
+      lookup_failed = true;
+      break;
+    }
+    if (attempt + 1 < kMaximumLookupAttempts)
+      (void)NativeCall(module::NativeSyscall::kYield);
+  }
   (void)NativeCall(module::NativeSyscall::kClose, discovery_send_handle);
-  if (!decoded) {
+  if (!found_service) {
     (void)NativeCall(module::NativeSyscall::kClose, reply_receive_handle);
-    errno = received ? ENOENT : EIO;
+    errno = lookup_failed ? EIO : ENOENT;
     return false;
   }
 
   uint32_t terminal_send_handle = kInvalidHandle;
   uint64_t terminal_owner = 0;
   if (NativeCall(module::NativeSyscall::kOpenSendHandleWithOwner,
-                 reply.endpoint,
+                 service_endpoint,
                  reinterpret_cast<uint64_t>(&terminal_send_handle),
                  reinterpret_cast<uint64_t>(&terminal_owner)) != 0 ||
       terminal_owner == 0) {

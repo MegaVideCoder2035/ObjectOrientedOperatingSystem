@@ -7,7 +7,9 @@ basic write and clear operations; it is not a PTY, terminal emulator, or
 keyboard input service.
 
 The userspace libc resolves `vterm` through discovery on first output and
-keeps one send handle and one reply endpoint per process. It routes `stdout`,
+keeps one send handle and one reply endpoint per process. It retries a
+`NotFound` lookup for up to 16 scheduler yields to tolerate service startup
+ordering, then reports the service unavailable. It routes `stdout`,
 `stderr`, `printf`, `puts`, and writes to descriptors 1 and 2 through this
 protocol. `stdout` is line-buffered and `stderr` is unbuffered. `stdin` exists
 as a standard stream, but reads report `ENOSYS` until keyboard input is
