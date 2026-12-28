@@ -7,6 +7,7 @@ void operator delete(void*, void*) noexcept {}
 
 #include "core/allocator.h"
 #include "errno.h"
+#include "stdio.h"
 #include "ooos/user_syscall.h"
 
 extern "C" char** environ;
@@ -343,6 +344,9 @@ extern "C" long labs(long value) {
 }
 
 extern "C" [[noreturn]] void exit(int status) {
+#if !defined(OOOS_USERSPACE_HOST_TEST)
+  (void)fflush(nullptr);
+#endif
   TerminateProcess(status);
 }
 

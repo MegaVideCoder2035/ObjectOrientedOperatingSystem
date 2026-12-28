@@ -24,6 +24,7 @@ $(BUILD):
 
 $(BUILD)/stdlib.o: $(ROOT)/userspace/libc/stdlib.cpp \
 	$(ROOT)/userspace/include/stdlib.h \
+	$(ROOT)/userspace/include/stdio.h \
 	$(ROOT)/userspace/include/errno.h \
 	$(ROOT)/core/include/core/allocator.h \
 	$(ROOT)/module/include/ooos/native_syscall.h \
@@ -46,6 +47,8 @@ $(BUILD)/startup.o: $(ROOT)/userspace/libc/startup.cpp \
 $(BUILD)/crt_entry.o: $(ROOT)/userspace/libc/crt_entry.cpp \
 	$(ROOT)/userspace/include/ooos/user_startup.h \
 	$(ROOT)/userspace/include/ooos/file_descriptor.h \
+	$(ROOT)/userspace/include/ooos/stdio_runtime.h \
+	$(ROOT)/userspace/include/ooos/terminal.h \
 	$(ROOT)/userspace/include/stdlib.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
@@ -57,7 +60,8 @@ $(BUILD)/file_descriptor.o: $(ROOT)/userspace/libc/file_descriptor.cpp \
 	$(ROOT)/userspace/include/errno.h \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
 	$(ROOT)/module/include/ooos/vfs_object_protocol.h \
-	$(ROOT)/module/include/ooos/vfs_object_operations.h | $(BUILD)
+	$(ROOT)/module/include/ooos/vfs_object_operations.h \
+	$(ROOT)/userspace/include/ooos/terminal.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/directory.o: $(ROOT)/userspace/libc/directory.cpp \
@@ -75,10 +79,19 @@ $(BUILD)/stdio.o: $(ROOT)/userspace/libc/stdio.cpp \
 
 $(BUILD)/file_stream.o: $(ROOT)/userspace/libc/file_stream.cpp \
 	$(ROOT)/userspace/include/stdio.h \
+	$(ROOT)/userspace/include/ooos/stdio_runtime.h \
 	$(ROOT)/userspace/include/fcntl.h \
 	$(ROOT)/userspace/include/unistd.h \
 	$(ROOT)/userspace/include/errno.h \
 	$(ROOT)/userspace/include/string.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/terminal.o: $(ROOT)/userspace/libc/terminal.cpp \
+	$(ROOT)/userspace/include/ooos/terminal.h \
+	$(ROOT)/userspace/include/errno.h \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/module/include/ooos/virtual_terminal_protocol.h \
+	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/discovery_protocol.o: $(ROOT)/kernel/discovery_protocol.cpp \
@@ -98,6 +111,12 @@ $(BUILD)/vfs_object_operations.o: \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/virtual_terminal_protocol.o: \
+	$(ROOT)/module/protocols/virtual_terminal_protocol.cpp \
+	$(ROOT)/module/include/ooos/virtual_terminal_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/libc_smoke.o: $(ROOT)/userspace/examples/libc_smoke.cpp \
 	$(ROOT)/userspace/include/stdlib.h \
 	$(ROOT)/userspace/include/string.h | $(BUILD)
@@ -113,5 +132,6 @@ $(BUILD)/libooos_userspace.a: $(BUILD)/stdlib.o $(BUILD)/runtime.o \
 	$(BUILD)/file_descriptor.o $(BUILD)/directory.o \
 	$(BUILD)/discovery_protocol.o \
 	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o \
-	$(BUILD)/stdio.o $(BUILD)/file_stream.o
+	$(BUILD)/stdio.o $(BUILD)/file_stream.o $(BUILD)/terminal.o \
+	$(BUILD)/virtual_terminal_protocol.o
 	$(AR) rcs $@ $^

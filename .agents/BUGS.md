@@ -771,3 +771,30 @@ testing remains outstanding.
   iterator releases a known cursor. If its first page reply is lost, only
   process-exit cleanup can reclaim the server-side cursor under the current
   synchronous request protocol.
+
+## VGA, virtual terminal, and libc output review (2026-12-28)
+
+- Finding 73 (fixed): VGA and VTerm stored `ReceiveWithSender` output in a
+  `uint32_t`, while the syscall writes an eight-byte `ObjectId`. This could
+  overwrite adjacent stack data and truncate sender checks. All sender outputs
+  now use `uint64_t`.
+- Finding 74 (fixed): libc stored the VFS owner returned by
+  `OpenSendHandleWithOwner` in a `uint32_t`; the kernel writes an eight-byte
+  owner value. The owner is now full-width, and VFS replies are checked with
+  `ReceiveWithSender`.
+- Finding 75 (fixed): the discovery registry stored process owners as u32 and
+  rejected or narrowed full-width process IDs. Owner storage and APIs now use
+  `uint64_t`, matching kernel `ObjectId` and private process-exit events.
+- Finding 76 (fixed): libc accepted a VFS reply by payload and request ID
+  without checking the kernel-reported sender. It now requires the owner
+  captured when connecting to VFS.
+- Finding 77 (fixed): normal `exit` did not flush buffered stdio. It now calls
+  `fflush(nullptr)` before process termination; `_Exit` and `abort` retain
+  immediate termination behavior.
+- Finding 78 (fixed): standard streams and formatted output were still absent
+  after VTerm became available. libc now initializes stdin/stdout/stderr,
+  routes stdout/stderr to VTerm, and provides printf-family and basic string
+  output functions. stdin reports `ENOSYS` pending keyboard input.
+
+Module, userspace, and kernel builds pass. Runtime display and console-output
+behavior was not exercised in QEMU during this review.

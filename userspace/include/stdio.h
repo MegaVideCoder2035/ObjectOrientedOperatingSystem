@@ -10,6 +10,10 @@ extern "C" {
 
 typedef struct ooos_FILE FILE;
 
+extern FILE* stdin;
+extern FILE* stdout;
+extern FILE* stderr;
+
 #define EOF (-1)
 #ifndef SEEK_SET
 #define SEEK_SET 0
@@ -30,6 +34,12 @@ int ferror(FILE* stream);
 void clearerr(FILE* stream);
 int vfprintf(FILE* stream, const char* format, va_list arguments);
 int fprintf(FILE* stream, const char* format, ...);
+int vprintf(const char* format, va_list arguments);
+int printf(const char* format, ...);
+int fputc(int character, FILE* stream);
+int putchar(int character);
+int fputs(const char* text, FILE* stream);
+int puts(const char* text);
 int snprintf(char* buffer, size_t size, const char* format, ...);
 int vsnprintf(char* buffer, size_t size, const char* format, va_list arguments);
 

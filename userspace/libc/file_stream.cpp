@@ -18,6 +18,9 @@ struct ooos_FILE {
   uint8_t direction = 0;
   bool eof = false;
   bool error = false;
+  bool owns_buffer = false;
+  bool static_storage = false;
+  uint8_t buffering = 0;
   ooos_FILE* next = nullptr;
 };
 
@@ -29,8 +32,17 @@ constexpr uint8_t kReadDirection = 1;
 constexpr uint8_t kWriteDirection = 2;
 constexpr int kStreamReadable = 1;
 constexpr int kStreamWritable = 2;
+constexpr uint8_t kLineBuffering = 1;
+constexpr uint8_t kNoBuffering = 2;
 
 FILE* g_streams = nullptr;
+char g_stdin_buffer[kFileBufferBytes]{};
+char g_stdout_buffer[kFileBufferBytes]{};
+char g_stderr_buffer[kFileBufferBytes]{};
+FILE g_stdin_stream{};
+FILE g_stdout_stream{};
+FILE g_stderr_stream{};
+bool g_standard_streams_initialized = false;
 
 bool IsStream(FILE* candidate) {
   for (FILE* stream = g_streams; stream != nullptr; stream = stream->next)
@@ -144,6 +156,7 @@ extern "C" FILE* fopen(const char* path, const char* mode) {
     return nullptr;
   }
   stream->descriptor = descriptor;
+  stream->owns_buffer = true;
   stream->flags = (readable ? kStreamReadable : 0) |
                   (writable ? kStreamWritable : 0);
   stream->next = g_streams;
@@ -182,8 +195,8 @@ extern "C" int fclose(FILE* stream) {
     saved_errno = errno;
   }
   UnlinkStream(stream);
-  free(stream->buffer);
-  free(stream);
+  if (stream->owns_buffer) free(stream->buffer);
+  if (!stream->static_storage) free(stream);
   if (result == EOF) errno = saved_errno;
   return result;
 }
@@ -259,15 +272,39 @@ extern "C" size_t fwrite(const void* buffer, size_t size, size_t count,
   const size_t requested = size * count;
   size_t copied = 0;
   const auto* source = static_cast<const uint8_t*>(buffer);
+  if (stream->buffering == kNoBuffering) {
+    while (copied < requested) {
+      const ssize_t written = write(stream->descriptor, source + copied,
+                                    requested - copied);
+      if (written <= 0) {
+        stream->error = true;
+        if (written == 0) errno = EIO;
+        break;
+      }
+      copied += static_cast<size_t>(written);
+    }
+    return copied / size;
+  }
   while (copied < requested) {
     const size_t available = kFileBufferBytes - stream->buffer_length;
     if (available == 0 && FlushOutput(stream) != 0) break;
     const size_t space = kFileBufferBytes - stream->buffer_length;
-    const size_t amount =
+    size_t amount =
         requested - copied < space ? requested - copied : space;
+    bool flush_line = false;
+    if (stream->buffering == kLineBuffering) {
+      for (size_t index = 0; index < amount; ++index) {
+        if (source[copied + index] == '\n') {
+          amount = index + 1;
+          flush_line = true;
+          break;
+        }
+      }
+    }
     memcpy(stream->buffer + stream->buffer_length, source + copied, amount);
     stream->buffer_length += amount;
     copied += amount;
+    if (flush_line && FlushOutput(stream) != 0) break;
     if (stream->buffer_length == kFileBufferBytes && FlushOutput(stream) != 0)
       break;
   }
@@ -396,4 +433,81 @@ extern "C" int fprintf(FILE* stream, const char* format, ...) {
   const int result = vfprintf(stream, format, arguments);
   va_end(arguments);
   return result;
+}
+
+extern "C" {
+FILE* stdin = nullptr;
+FILE* stdout = nullptr;
+FILE* stderr = nullptr;
+}
+
+namespace ooos::userspace {
+
+void InitializeStandardStreams() {
+  if (g_standard_streams_initialized) return;
+  g_stdin_stream = FILE{};
+  g_stdin_stream.descriptor = 0;
+  g_stdin_stream.flags = kStreamReadable;
+  g_stdin_stream.buffer = g_stdin_buffer;
+  g_stdin_stream.static_storage = true;
+  g_stdin_stream.next = &g_stdout_stream;
+
+  g_stdout_stream = FILE{};
+  g_stdout_stream.descriptor = 1;
+  g_stdout_stream.flags = kStreamWritable;
+  g_stdout_stream.buffer = g_stdout_buffer;
+  g_stdout_stream.static_storage = true;
+  g_stdout_stream.buffering = kLineBuffering;
+  g_stdout_stream.next = &g_stderr_stream;
+
+  g_stderr_stream = FILE{};
+  g_stderr_stream.descriptor = 2;
+  g_stderr_stream.flags = kStreamWritable;
+  g_stderr_stream.buffer = g_stderr_buffer;
+  g_stderr_stream.static_storage = true;
+  g_stderr_stream.buffering = kNoBuffering;
+  g_stderr_stream.next = nullptr;
+
+  g_streams = &g_stdin_stream;
+  stdin = &g_stdin_stream;
+  stdout = &g_stdout_stream;
+  stderr = &g_stderr_stream;
+  g_standard_streams_initialized = true;
+}
+
+}  // namespace ooos::userspace
+
+extern "C" int vprintf(const char* format, va_list arguments) {
+  return vfprintf(stdout, format, arguments);
+}
+
+extern "C" int printf(const char* format, ...) {
+  va_list arguments;
+  va_start(arguments, format);
+  const int result = vprintf(format, arguments);
+  va_end(arguments);
+  return result;
+}
+
+extern "C" int fputc(int character, FILE* stream) {
+  const unsigned char byte = static_cast<unsigned char>(character);
+  return fwrite(&byte, 1, 1, stream) == 1 ? byte : EOF;
+}
+
+extern "C" int putchar(int character) { return fputc(character, stdout); }
+
+extern "C" int fputs(const char* text, FILE* stream) {
+  if (text == nullptr) {
+    errno = EINVAL;
+    return EOF;
+  }
+  size_t length = 0;
+  while (text[length] != '\0') ++length;
+  if (fwrite(text, 1, length, stream) != length) return EOF;
+  return 0;
+}
+
+extern "C" int puts(const char* text) {
+  if (fputs(text, stdout) == EOF || fputc('\n', stdout) == EOF) return EOF;
+  return 0;
 }

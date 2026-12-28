@@ -24,7 +24,7 @@ class DiscoveryRegistry {
       entries_[index] = Entry{};
   }
 
-  DiscoveryRegistryStatus Register(const char* name, uint32_t owner,
+  DiscoveryRegistryStatus Register(const char* name, uint64_t owner,
                                    uint32_t endpoint) {
     if (!ValidName(name) || owner == 0 || endpoint == 0)
       return DiscoveryRegistryStatus::kInvalidName;
@@ -45,7 +45,7 @@ class DiscoveryRegistry {
   }
 
   DiscoveryRegistryStatus Lookup(const char* name, uint32_t* endpoint,
-                                 uint32_t* owner = nullptr) const {
+                                 uint64_t* owner = nullptr) const {
     if (!ValidName(name) || endpoint == nullptr)
       return DiscoveryRegistryStatus::kInvalidName;
     for (uint32_t index = 0; index < kMaximumDiscoveryServices; ++index) {
@@ -58,7 +58,7 @@ class DiscoveryRegistry {
     return DiscoveryRegistryStatus::kNotFound;
   }
 
-  DiscoveryRegistryStatus Unregister(const char* name, uint32_t owner,
+  DiscoveryRegistryStatus Unregister(const char* name, uint64_t owner,
                                      uint32_t* endpoint = nullptr) {
     if (!ValidName(name) || owner == 0)
       return DiscoveryRegistryStatus::kInvalidName;
@@ -74,7 +74,7 @@ class DiscoveryRegistry {
     return DiscoveryRegistryStatus::kNotFound;
   }
 
-  uint32_t RemoveOwner(uint32_t owner) {
+  uint32_t RemoveOwner(uint64_t owner) {
     if (owner == 0) return 0;
     uint32_t removed = 0;
     for (uint32_t index = 0; index < kMaximumDiscoveryServices; ++index) {
@@ -89,7 +89,7 @@ class DiscoveryRegistry {
  private:
   struct Entry {
     bool occupied = false;
-    uint32_t owner = 0;
+    uint64_t owner = 0;
     uint32_t endpoint = 0;
     char name[kMaximumDiscoveryNameBytes + 1]{};
   };

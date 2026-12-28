@@ -32,6 +32,9 @@ struct VirtualTerminalReply {
   VirtualTerminalStatus status;
 };
 
+bool EncodeVirtualTerminalRequest(const VirtualTerminalRequest& request,
+                                  uint8_t* output, uint32_t capacity,
+                                  uint32_t* length);
 bool DecodeVirtualTerminalRequest(const uint8_t* input, uint32_t length,
                                   VirtualTerminalRequest* request);
 bool EncodeVirtualTerminalReply(const VirtualTerminalReply& reply,

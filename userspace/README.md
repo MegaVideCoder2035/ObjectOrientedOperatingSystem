@@ -47,9 +47,13 @@ unsigned integers, octal/hexadecimal output, pointers, width, precision, and
 alignment. Floating-point and `%n` conversions are unsupported. File streams
 provide dynamic buffering, `fopen`/`fclose`, `fflush`, `fread`/`fwrite`,
 `fseek`/`ftell`, EOF/error indicators, and `fprintf`. Modes `r`, `r+`, `w`,
-`w+`, `a`, and `a+` are supported, including `b` markers. `stdin`, `stdout`,
-`stderr`, `printf`, and `puts` remain deferred
-until text VGA and virtual terminal services exist. User ELFs currently use
+`w+`, `a`, and `a+` are supported, including `b` markers. Startup initializes
+`stdin`, `stdout`, and `stderr`; `stdout` is line-buffered, `stderr` is
+unbuffered, and `printf`, `vprintf`, `putchar`, `fputs`, and `puts` write
+through the discovered `vterm` service. `write(1, ...)` and `write(2, ...)` use
+the same message path. The terminal client verifies discovery and reply sender
+ownership. `stdin` is present but reads return `ENOSYS` until a keyboard input
+service is available. User ELFs currently use
 `-mcmodel=large` because their link address lies far outside the small model's
 RIP-relative range. Integer
 conversions set `EINVAL` for invalid bases and saturate with `ERANGE` on
@@ -57,7 +61,6 @@ overflow. `atoi`, `abs`, and `labs` also saturate and set `ERANGE` when their
 result type cannot represent the mathematical result. Exit status is passed
 to syscall 7
 and included in private process-exit events, though no parent-facing wait API
-exists yet. Console streams and console I/O are
-deferred until the text VGA driver and virtual terminal are available. Other
+exists yet. Terminal input is deferred until keyboard service support. Other
 kernel startup smoke processes still use hand-written machine code; migrating
 those is separate from the libc smoke application.

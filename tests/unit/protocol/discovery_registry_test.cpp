@@ -18,7 +18,7 @@ int OwnershipAndLookup() {
   OOOS_CHECK(registry.Register("echo", 5, 92) ==
              DiscoveryRegistryStatus::kAlreadyRegistered);
   uint32_t endpoint = 0;
-  uint32_t owner = 0;
+  uint64_t owner = 0;
   OOOS_CHECK(registry.Lookup("echo", &endpoint, &owner) ==
              DiscoveryRegistryStatus::kOk);
   OOOS_CHECK(endpoint == 91 && owner == 4);

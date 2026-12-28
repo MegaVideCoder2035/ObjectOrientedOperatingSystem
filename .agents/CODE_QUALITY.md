@@ -418,3 +418,14 @@ enumeration seeks by the parent-ID prefix and filters names after that prefix,
 instead of comparing a partial key as a complete directory key. The host test
 image covers lookup, a read from inside an extent, and the end of a directory
 page.
+
+## Display and standard streams
+
+The sender and endpoint-owner outputs of the native message ABI are 64-bit
+`ObjectId` values. Keep service and libc temporaries 64-bit as well; narrowing
+them can overwrite adjacent stack storage or truncate authority checks.
+Discovery now stores full-width process owners instead of converting them to
+u32 IDs. The terminal client verifies the discovery sender and the VTerm reply
+sender before accepting a response. Standard stdout is line-buffered, stderr is
+unbuffered, and normal `exit` flushes open streams; `_Exit` intentionally skips
+that work. Keyboard input and blocking-service timeout policy remain open.

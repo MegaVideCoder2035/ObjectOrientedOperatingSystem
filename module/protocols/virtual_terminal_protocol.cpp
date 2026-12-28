@@ -4,6 +4,32 @@
 
 namespace ooos::module {
 
+bool EncodeVirtualTerminalRequest(const VirtualTerminalRequest& request,
+                                  uint8_t* output, uint32_t capacity,
+                                  uint32_t* length) {
+  if (output == nullptr || length == nullptr || request.reply_endpoint == 0 ||
+      request.payload_length > kVirtualTerminalMaximumWriteBytes ||
+      (request.payload_length != 0 && request.payload == nullptr) ||
+      capacity < kVirtualTerminalRequestHeaderBytes + request.payload_length ||
+      (request.operation == VirtualTerminalOperation::kWrite &&
+       request.payload_length == 0) ||
+      (request.operation == VirtualTerminalOperation::kClear &&
+       request.payload_length != 0) ||
+      (request.operation != VirtualTerminalOperation::kWrite &&
+       request.operation != VirtualTerminalOperation::kClear)) {
+    return false;
+  }
+  output[0] = kVirtualTerminalProtocolVersion;
+  wire::Write32(output + 1, request.request_id);
+  output[5] = static_cast<uint8_t>(request.operation);
+  wire::Write32(output + 6, request.reply_endpoint);
+  wire::Write16(output + 10, request.payload_length);
+  for (uint32_t index = 0; index < request.payload_length; ++index)
+    output[kVirtualTerminalRequestHeaderBytes + index] = request.payload[index];
+  *length = kVirtualTerminalRequestHeaderBytes + request.payload_length;
+  return true;
+}
+
 bool DecodeVirtualTerminalRequest(const uint8_t* input, uint32_t length,
                                   VirtualTerminalRequest* request) {
   if (input == nullptr || request == nullptr ||

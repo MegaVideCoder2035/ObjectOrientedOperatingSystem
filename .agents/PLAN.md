@@ -33,9 +33,9 @@ bugs before adding dependent features.
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
 | Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent counts and split the extent B+ tree; grow bitmap indexes and groups on demand; implement transaction/receipt semantics and remove/move; validate interrupted writes through a device with suitable flush guarantees |
-| Drivers/windowing | First ring-3 hardware service is launched and discovered; QEMU smoke exercises virtio-blk geometry, eight-block write/readback, and flush or explicit unsupported status; VFS/OOFS use the same block path for the persistent-disk demonstration; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/virtio_blk.cpp`, `module/examples/abi_smoke.cpp`, `kernel/cpu.cpp`, `kernel/timer.cpp`, `docs/protocols/module_abi.md` | Add hardware error injection; display/input are later Milestone 8 work |
+| Drivers/windowing | Ring-3 VGA text and VTerm services launch from EROFS and register with discovery; VGA requests are kernel-mediated through a private endpoint; libc stdout/stderr use VTerm; virtio-blk and the persistent OOFS path remain active; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/vga_text.cpp`, `module/services/virtual_terminal.cpp`, `userspace/libc/terminal.cpp`, `kernel/kernel.cpp`, `docs/protocols/driver.md`, `docs/protocols/vga_text.md`, `docs/protocols/virtual_terminal.md` | Add keyboard input, display failure/recovery coverage, framebuffer support, and windowing |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
-| Userspace runtime | Static `libooos_userspace.a` has tested allocation/sort/search, v2-v4 startup decoding, `_start`→`main`, `environ`/`getenv`, status-aware exit, process-local `errno`, integer conversion, memory/string helpers, VFS v4 read/write/create/truncate/stat descriptors, POSIX paged directory iteration, bounded `snprintf`/`vsnprintf`, and buffered file-only stdio; the EROFS-loaded ELF smoke app validates argv, environment and libc behavior; heap extents are process-local | `userspace/Makefile`, `userspace/libc/`, `userspace/examples/libc_smoke.cpp`, `userspace/include/ooos/user_startup.h`, `core/runtime.cpp`, `core/allocator.cpp`, `docs/protocols/native_message_abi.md` | Add Windows enumeration adapters and smoke file streams; defer terminal streams until VGA and virtual terminal |
+| Userspace runtime | Static `libooos_userspace.a` has allocation/sort/search, v2-v4 startup decoding, `_start`→`main`, `environ`/`getenv`, status-aware exit, process-local `errno`, integer conversion, memory/string helpers, VFS v4 descriptors and paged directories, bounded formatting, buffered file streams, and stdout/stderr routed through the VTerm message protocol; stdin awaits keyboard input | `userspace/Makefile`, `userspace/libc/`, `userspace/examples/libc_smoke.cpp`, `userspace/include/ooos/user_startup.h`, `core/runtime.cpp`, `core/allocator.cpp`, `docs/protocols/native_message_abi.md` | Add Windows enumeration adapters, keyboard input, and standard-stream smoke coverage |
 
 Comprehensive test coverage, led by integration tests of real kernel behavior,
 is an essential long-term goal. Unit tests for pure logic are also important
@@ -515,16 +515,19 @@ the native filesystem.
 
 ### Implementation path
 
-1. Define module discovery, ownership, capabilities, initialization,
-   request/reply, timeout, and failure protocols under
-   `docs/protocols/driver.md`. The VGA service now uses a private kernel
-   endpoint through existing message syscalls; no text-specific syscall was
-   added.
-2. Implement ring-3 VGA text and virtual-terminal services under `module/`.
+1. Define module discovery, ownership, capability, and request/reply rules in
+   `docs/protocols/driver.md`. Text services use private kernel endpoints
+   through existing message syscalls; no text-specific syscall was added.
+   General timeout and recovery policy remains open for blocking device
+   services.
+2. [implemented] Ring-3 VGA text and virtual-terminal services under
+   `module/` provide the basic display path.
    Applications can send basic write and clear requests to VTerm, which owns
    the 80×25 buffer, scrolling, and cursor policy. The VGA service mediates
    bounded cell and cursor requests with the kernel. Retain COM1 for early
-   diagnostics. Framebuffer support waits for boot framebuffer discovery.
+   diagnostics. libc routes `stdout` and `stderr` through VTerm; `stdin` waits
+   for keyboard input. Framebuffer support waits for boot framebuffer
+   discovery.
 3. Add a keyboard module under `module/` with interrupt-backed key events and
    capability-controlled delivery.
 4. Implement a tiling window manager in `userspace/`. Support terminal-emulator
@@ -599,16 +602,18 @@ metadata remain in userspace.
    iteration uses paged VFS lists and explicitly closes unfinished cursors;
    Windows enumeration adapters and closed-route recovery remain. Preserve
    partial transfer behavior.
-5. [partial] Add file-only stdio on top of descriptors and the userspace
-   allocator. Implemented: opaque `FILE`, dynamic per-stream buffers,
-   `fopen`/`fclose`, `fflush`, `fread`/`fwrite`, `fseek`/`ftell`, EOF/error
-   indicators, `fprintf`, and bounded `snprintf`/`vsnprintf`. Existing-file
-   modes `r`, `r+`, `w`, `w+`, `a`, and `a+` are supported, including binary
-   mode markers. Add stream smoke coverage and settle short-write behavior
-   under injected I/O failures. Defer `stdin`, `stdout`, `stderr`, `printf`/
-   `puts`, terminal input, and all other console I/O until the text VGA driver
-   and virtual terminal exist. Do not claim full ISO C conformance until the
-   required surface is implemented and tested.
+5. [partial] Add stdio on top of descriptors and the userspace allocator.
+   Implemented: opaque `FILE`, dynamic file-stream buffers, `stdin`,
+   line-buffered `stdout`, unbuffered `stderr`, `fopen`/`fclose`, `fflush`,
+   `fread`/`fwrite`, `fseek`/`ftell`, EOF/error indicators, `fprintf`,
+   `printf`, `vprintf`, `fputc`, `putchar`, `fputs`, `puts`, and bounded
+   `snprintf`/`vsnprintf`. Standard output uses VTerm through discovery and
+   checks reply sender ownership. `stdin` reads return `ENOSYS` until keyboard
+   input exists. Existing-file modes `r`, `r+`, `w`, `w+`, `a`, and `a+` are
+   supported, including binary mode markers. Add standard-stream smoke coverage
+   and settle short-write behavior under injected I/O failures. Do not claim
+   full ISO C conformance until the required surface is implemented and
+   tested.
 6. [partial] Build and package a small userspace ELF application with the
    repository toolchain. The EROFS/QEMU smoke path verifies startup arguments,
    environment, allocation, reallocation, strings, sorting, and a zero process

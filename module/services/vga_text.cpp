@@ -131,7 +131,7 @@ ooos::module::VgaTextStatus SendKernelRequest(uint32_t request_id,
     return ooos::module::VgaTextStatus::kDeviceUnavailable;
   }
   uint32_t reply_length = 0;
-  uint32_t sender = 0;
+  uint64_t sender = 0;
   if (Call(kReceiveWithSender, g_kernel_reply_receive_handle,
            reinterpret_cast<uint64_t>(g_kernel_reply_wire),
            sizeof(g_kernel_reply_wire),
@@ -258,7 +258,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   uint8_t input[ooos::module::kVgaTextMaximumRequestBytes]{};
   for (;;) {
     uint32_t length = 0;
-    uint32_t sender = 0;
+    uint64_t sender = 0;
     if (Call(kReceiveWithSender, g_service_receive_handle,
              reinterpret_cast<uint64_t>(input), sizeof(input),
              reinterpret_cast<uint64_t>(&length),

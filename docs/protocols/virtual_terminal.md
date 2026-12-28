@@ -6,6 +6,13 @@ cursor requests using [VGA text protocol v1](vga_text.md). It currently offers
 basic write and clear operations; it is not a PTY, terminal emulator, or
 keyboard input service.
 
+The userspace libc resolves `vterm` through discovery on first output and
+keeps one send handle and one reply endpoint per process. It routes `stdout`,
+`stderr`, `printf`, `puts`, and writes to descriptors 1 and 2 through this
+protocol. `stdout` is line-buffered and `stderr` is unbuffered. `stdin` exists
+as a standard stream, but reads report `ENOSYS` until keyboard input is
+implemented.
+
 All integers are little-endian. The request header is version `u8` (1), request
 ID `u32`, operation `u8`, reply endpoint `u32`, and payload length `u16`,
 followed by exactly that many payload bytes. Write (operation 1) accepts 1–1024

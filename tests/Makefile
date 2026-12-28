@@ -368,6 +368,7 @@ $(BUILD)/userspace/startup_test.o: $(ROOT)/userspace/libc/startup.cpp \
 
 $(BUILD)/userspace/stdlib_test.o: $(ROOT)/userspace/libc/stdlib.cpp \
 	$(ROOT)/userspace/include/stdlib.h \
+	$(ROOT)/userspace/include/stdio.h \
 	$(ROOT)/userspace/include/errno.h \
 	$(ROOT)/core/include/core/allocator.h \
 	$(ROOT)/userspace/include/ooos/user_syscall.h | $(BUILD)

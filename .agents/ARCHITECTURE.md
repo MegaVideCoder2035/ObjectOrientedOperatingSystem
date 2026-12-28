@@ -461,8 +461,9 @@ entry contract and adds bounded `argc`/`argv` and environment vectors for C
 applications. Syscall 7 accepts a u32 exit status in `RDI`; the kernel includes
 it in private process-exit events. A parent-facing wait/reap API remains future
 work. `userspace/` owns libc and the C entry shim; reusable allocation, memory,
-and string primitives remain in `core/`. Console streams wait for the text VGA
-driver and virtual terminal. Modules terminate through the process exit
+and string primitives remain in `core/`. libc routes `stdout` and `stderr`
+through the VTerm service; `stdin` reads wait for a keyboard input service.
+Modules terminate through the process exit
 syscall; returning from the entry function is not a supported exit path. The
 smoke module exercises this syscall. Loaded
 modules request privileged operations through kernel syscalls or message
@@ -493,8 +494,10 @@ endpoint. It relays requests using the existing `Send` syscall and validates
 that replies came from the kernel. The kernel validates the VGA process,
 request bounds, and reply-endpoint ownership before writing text cells or
 programming the cursor. No text-specific syscall or direct ring-3 hardware
-access is added. COM1 remains the early diagnostic path. Graphics, keyboard
-input, and terminal streams in libc remain later work.
+access is added. COM1 remains the early diagnostic path. Graphics and keyboard
+input remain later work. libc exposes `stdout` and `stderr` on descriptors 1
+and 2 and sends their output through VTerm. `stdin` is defined, but reads
+report `ENOSYS` until a keyboard input service exists.
 
 ### Window system
 

@@ -8,6 +8,7 @@
 #include "fcntl.h"
 #include "ooos/discovery_protocol.h"
 #include "ooos/native_syscall.h"
+#include "ooos/terminal.h"
 #include "ooos/user_syscall.h"
 #include "ooos/vfs_object_operations.h"
 #include "ooos/vfs_object_protocol.h"
@@ -42,7 +43,9 @@ uint32_t g_discovery_endpoint = 0;
 uint32_t g_vfs_send_handle = kInvalidHandle;
 uint32_t g_reply_receive_handle = kInvalidHandle;
 uint32_t g_reply_endpoint = 0;
+uint64_t g_vfs_owner = 0;
 uint32_t g_next_request_id = 1;
+bool g_standard_descriptor_open[3] = {true, true, true};
 
 uint32_t NextRequestId() {
   uint32_t result = g_next_request_id++;
@@ -67,6 +70,7 @@ void DisconnectVfs() {
   g_vfs_send_handle = kInvalidHandle;
   g_reply_receive_handle = kInvalidHandle;
   g_reply_endpoint = 0;
+  g_vfs_owner = 0;
   ClearDescriptors();
 }
 
@@ -102,9 +106,14 @@ bool ConnectToVfs() {
   }
 
   uint32_t discovery_send = kInvalidHandle;
-  if (NativeCall(module::NativeSyscall::kOpenSendHandle,
+  uint64_t discovery_owner = 0;
+  if (NativeCall(module::NativeSyscall::kOpenSendHandleWithOwner,
                  g_discovery_endpoint,
-                 reinterpret_cast<uint64_t>(&discovery_send)) != 0) {
+                 reinterpret_cast<uint64_t>(&discovery_send),
+                 reinterpret_cast<uint64_t>(&discovery_owner)) != 0 ||
+      discovery_owner == 0) {
+    if (discovery_send != kInvalidHandle)
+      (void)NativeCall(module::NativeSyscall::kClose, discovery_send);
     errno = EIO;
     return false;
   }
@@ -142,10 +151,13 @@ bool ConnectToVfs() {
   }
   uint8_t reply_wire[10]{};
   uint32_t reply_length = 0;
+  uint64_t reply_sender = 0;
   const bool received = sent &&
-      NativeCall(module::NativeSyscall::kReceive, reply_receive,
+      NativeCall(module::NativeSyscall::kReceiveWithSender, reply_receive,
                  reinterpret_cast<uint64_t>(reply_wire), sizeof(reply_wire),
-                 reinterpret_cast<uint64_t>(&reply_length)) == 0;
+                 reinterpret_cast<uint64_t>(&reply_length),
+                 reinterpret_cast<uint64_t>(&reply_sender)) == 0 &&
+      reply_sender == discovery_owner;
   DiscoveryReplyMessage reply{};
   const bool decoded = received &&
       DecodeDiscoveryReply(reply_wire, reply_length, &reply) ==
@@ -160,7 +172,7 @@ bool ConnectToVfs() {
   }
 
   uint32_t vfs_send = kInvalidHandle;
-  uint32_t vfs_owner = 0;
+  uint64_t vfs_owner = 0;
   if (NativeCall(module::NativeSyscall::kOpenSendHandleWithOwner,
                  reply.endpoint, reinterpret_cast<uint64_t>(&vfs_send),
                  reinterpret_cast<uint64_t>(&vfs_owner)) != 0 ||
@@ -174,6 +186,7 @@ bool ConnectToVfs() {
   g_vfs_send_handle = vfs_send;
   g_reply_receive_handle = reply_receive;
   g_reply_endpoint = reply_endpoint;
+  g_vfs_owner = vfs_owner;
   return true;
 }
 
@@ -230,10 +243,14 @@ bool VfsCall(module::VfsObjectOperation operation, const uint8_t* payload,
   free(request_wire);
 
   uint32_t received_length = 0;
+  uint64_t response_sender = 0;
   const bool received =
-      NativeCall(module::NativeSyscall::kReceive, g_reply_receive_handle,
+      NativeCall(module::NativeSyscall::kReceiveWithSender,
+                 g_reply_receive_handle,
                  reinterpret_cast<uint64_t>(reply_wire), capacity,
-                 reinterpret_cast<uint64_t>(&received_length)) == 0;
+                 reinterpret_cast<uint64_t>(&received_length),
+                 reinterpret_cast<uint64_t>(&response_sender)) == 0 &&
+      response_sender == g_vfs_owner;
   module::VfsObjectReply reply{};
   const bool decoded = received &&
       module::DecodeVfsObjectReply(reply_wire, received_length, &reply) ==
@@ -688,6 +705,14 @@ extern "C" int open(const char* path, int flags, ...) {
 extern "C" int close(int descriptor) {
   using namespace ooos;
   using namespace ooos::userspace;
+  if (descriptor >= 0 && descriptor < 3) {
+    if (!g_standard_descriptor_open[descriptor]) {
+      errno = EBADF;
+      return -1;
+    }
+    g_standard_descriptor_open[descriptor] = false;
+    return 0;
+  }
   Descriptor* entry = FindDescriptor(descriptor);
   if (entry == nullptr) {
     errno = EBADF;
@@ -812,6 +837,13 @@ extern "C" ssize_t pwrite(int descriptor, const void* buffer, size_t count,
 extern "C" ssize_t write(int descriptor, const void* buffer, size_t count) {
   using namespace ooos;
   using namespace ooos::userspace;
+  if (descriptor == 1 || descriptor == 2) {
+    if (!g_standard_descriptor_open[descriptor]) {
+      errno = EBADF;
+      return -1;
+    }
+    return static_cast<ssize_t>(TerminalWrite(buffer, count));
+  }
   Descriptor* entry = FindDescriptor(descriptor);
   if (entry == nullptr) {
     errno = EBADF;
@@ -841,6 +873,23 @@ extern "C" ssize_t write(int descriptor, const void* buffer, size_t count) {
 extern "C" ssize_t read(int descriptor, void* buffer, size_t count) {
   using namespace ooos;
   using namespace ooos::userspace;
+  if (descriptor == 0) {
+    if (!g_standard_descriptor_open[0]) {
+      errno = EBADF;
+      return -1;
+    }
+    if (count == 0) return 0;
+    if (buffer == nullptr) {
+      errno = EINVAL;
+      return -1;
+    }
+    errno = ENOSYS;
+    return -1;
+  }
+  if (descriptor == 1 || descriptor == 2) {
+    errno = EBADF;
+    return -1;
+  }
   Descriptor* entry = FindDescriptor(descriptor);
   if (entry == nullptr) {
     errno = EBADF;

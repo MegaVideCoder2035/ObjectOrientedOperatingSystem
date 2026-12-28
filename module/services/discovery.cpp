@@ -15,7 +15,7 @@ constexpr uint32_t kStartupInfoVersion = 2;
 constexpr uint32_t kStartupHandlesOffset = 12;
 // Process ID 1 is the kernel root process. It may publish services whose
 // endpoints are owned by supervised kernel bootstrap processes.
-constexpr uint32_t kKernelRootProcessId = 1;
+constexpr uint64_t kKernelRootProcessId = 1;
 
 ooos::module::DiscoveryRegistry g_registry;
 
@@ -113,7 +113,7 @@ void HandleRequest(const uint8_t* wire, uint32_t length, uint64_t sender) {
   ooos::ServiceStatus status = ooos::ServiceStatus::kNotFound;
   uint32_t endpoint = 0;
   if (request.request == ooos::DiscoveryRequest::kLookup) {
-    uint32_t owner = 0;
+    uint64_t owner = 0;
     status = ToServiceStatus(g_registry.Lookup(request.name, &endpoint, &owner));
     if (status == ooos::ServiceStatus::kOk) {
       uint32_t send_handle = kInvalidHandle;
@@ -133,23 +133,19 @@ void HandleRequest(const uint8_t* wire, uint32_t length, uint64_t sender) {
     uint64_t endpoint_owner = 0;
     if (!OpenPublicEndpoint(request.service_endpoint, &send_handle,
                             &endpoint_owner) ||
-        endpoint_owner > 0xFFFFFFFFu ||
         (endpoint_owner != sender && sender != kKernelRootProcessId)) {
       if (send_handle != kInvalidHandle) (void)Call(kClose, send_handle);
       status = ooos::ServiceStatus::kPermissionDenied;
     } else {
       (void)Call(kClose, send_handle);
       status = ToServiceStatus(g_registry.Register(
-          request.name, static_cast<uint32_t>(endpoint_owner),
-          request.service_endpoint));
+          request.name, endpoint_owner, request.service_endpoint));
       if (status == ooos::ServiceStatus::kOk)
         endpoint = request.service_endpoint;
     }
   } else if (request.request == ooos::DiscoveryRequest::kUnregister) {
-    status = sender > 0xFFFFFFFFu
-                 ? ooos::ServiceStatus::kPermissionDenied
-                 : ToServiceStatus(g_registry.Unregister(
-                       request.name, static_cast<uint32_t>(sender), &endpoint));
+    status = ToServiceStatus(
+        g_registry.Unregister(request.name, sender, &endpoint));
   }
   Reply(sender, request, status, endpoint);
 }
