@@ -103,10 +103,9 @@ bool LookupVgaText(uint32_t discovery_endpoint, uint32_t* send_handle,
   request.request_id = kDiscoveryLookupRequestId;
   request.request = ooos::DiscoveryRequest::kLookup;
   request.reply_endpoint = reply_endpoint;
-  request.name_length = 8;
-  const char name[] = "vga-text";
+  request.name_length = ooos::module::kVgaTextServiceNameBytes;
   for (uint32_t index = 0; index < request.name_length; ++index)
-    request.name[index] = name[index];
+    request.name[index] = ooos::module::kVgaTextServiceName[index];
   uint8_t request_wire[ooos::kMaximumDiscoveryMessageSize]{};
   uint32_t request_length = 0;
   const bool sent =
@@ -153,11 +152,10 @@ bool RegisterService() {
   request.request = ooos::DiscoveryRequest::kRegister;
   request.reply_endpoint = reply_endpoint;
   request.service_endpoint = g_service_endpoint;
-  request.name_length = 4;
-  request.name[0] = 'v';
-  request.name[1] = 't';
-  request.name[2] = 'e';
-  request.name[3] = 'r';
+  request.name_length = ooos::module::kVirtualTerminalServiceNameBytes;
+  for (uint32_t index = 0; index < request.name_length; ++index)
+    request.name[index] =
+        ooos::module::kVirtualTerminalServiceName[index];
   uint8_t request_wire[ooos::kMaximumDiscoveryMessageSize]{};
   uint32_t request_length = 0;
   const bool sent =

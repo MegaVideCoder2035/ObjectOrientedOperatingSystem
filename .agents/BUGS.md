@@ -804,3 +804,6 @@ behavior was not exercised in QEMU during this review.
   `oofs`, `erofs`, `ram-block`, and `virtio-blk`). The last registration would
   fail and terminate its service. The bounded registry now holds 16 names, and
   the protocol document records the limit.
+- Finding 80 (fixed): VTerm registered the truncated name `vter`, while libc
+  looked up `vterm`. The client could never resolve the service. Registration
+  now uses all five bytes and matches the protocol documentation.

@@ -79,12 +79,9 @@ bool ConnectTerminal() {
   request.request_id = kLookupRequestId;
   request.request = DiscoveryRequest::kLookup;
   request.reply_endpoint = reply_endpoint;
-  request.name_length = 5;
-  request.name[0] = 'v';
-  request.name[1] = 't';
-  request.name[2] = 'e';
-  request.name[3] = 'r';
-  request.name[4] = 'm';
+  request.name_length = module::kVirtualTerminalServiceNameBytes;
+  for (uint32_t index = 0; index < request.name_length; ++index)
+    request.name[index] = module::kVirtualTerminalServiceName[index];
   uint8_t request_wire[kMaximumDiscoveryMessageSize]{};
   uint32_t request_length = 0;
   const bool encoded =

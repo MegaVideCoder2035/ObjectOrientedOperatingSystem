@@ -5,6 +5,8 @@
 
 namespace ooos::module {
 
+constexpr char kVgaTextServiceName[] = "vga-text";
+constexpr uint32_t kVgaTextServiceNameBytes = sizeof(kVgaTextServiceName) - 1;
 constexpr uint8_t kVgaTextProtocolVersion = 1;
 constexpr uint32_t kVgaTextRequestHeaderBytes = 10;
 constexpr uint32_t kVgaTextCommandHeaderBytes = 14;

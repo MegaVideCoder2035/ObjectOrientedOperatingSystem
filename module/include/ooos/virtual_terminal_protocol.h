@@ -5,6 +5,9 @@
 
 namespace ooos::module {
 
+constexpr char kVirtualTerminalServiceName[] = "vterm";
+constexpr uint32_t kVirtualTerminalServiceNameBytes =
+    sizeof(kVirtualTerminalServiceName) - 1;
 constexpr uint8_t kVirtualTerminalProtocolVersion = 1;
 constexpr uint32_t kVirtualTerminalRequestHeaderBytes = 12;
 constexpr uint32_t kVirtualTerminalReplyBytes = 6;

@@ -432,3 +432,5 @@ that work. Keyboard input and blocking-service timeout policy remain open.
 The fixed discovery registry must accommodate all boot services and a modest
 number of optional services; keep its limit in sync with the documented
 registration set instead of growing it silently in one layer.
+Keep discovery names in shared protocol constants so registration and lookup
+cannot quietly diverge in spelling or byte length.

@@ -243,7 +243,9 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       Call(kCreateEndpoint, 1,
            reinterpret_cast<uint64_t>(&g_service_receive_handle),
            reinterpret_cast<uint64_t>(&g_service_endpoint)) != 0 ||
-      !RegisterService("vga-text", 8, g_service_endpoint, 0x56474101u)) {
+      !RegisterService(ooos::module::kVgaTextServiceName,
+                       ooos::module::kVgaTextServiceNameBytes,
+                       g_service_endpoint, 0x56474101u)) {
     Fail();
   }
   uint8_t blank_row[ooos::module::kVgaTextColumns * sizeof(uint16_t)]{};
