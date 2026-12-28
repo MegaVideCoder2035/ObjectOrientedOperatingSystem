@@ -11,6 +11,7 @@ BUILD := $(ROOT)/build/kernel
 ISO_ROOT := $(BUILD)/iso-root
 KERNEL := $(BUILD)/kernel.elf
 ISO := $(BUILD)/kernel.iso
+GRUB_EARLY_CONFIG := $(BUILD)/grub-early.cfg
 VIRTIO_TEST_IMAGE := $(BUILD)/virtio-test.img
 OOFS_TOOL := $(ROOT)/build/tools/oofs
 OOFS_IMAGE_TEST := $(ROOT)/build/tests/integration/oofs_image_test
@@ -31,6 +32,9 @@ all: $(KERNEL)
 
 $(BUILD):
 	mkdir -p $@
+
+$(GRUB_EARLY_CONFIG): $(ROOT)/kernel/Makefile | $(BUILD)
+	printf 'configfile /boot/grub/grub.cfg\n' > $@
 
 $(VIRTIO_TEST_IMAGE): FORCE | $(BUILD)
 	truncate -s 64K $@
@@ -401,7 +405,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 		$(BUILD)/kernel_allocator.o -o $@
 	$(OBJCOPY) --only-keep-debug $@ $(BUILD)/kernel.debug
 
-$(ISO): $(KERNEL) $(ROOT)/kernel/grub.cfg
+$(ISO): $(KERNEL) $(ROOT)/kernel/grub.cfg $(GRUB_EARLY_CONFIG)
 	rm -rf $(ISO_ROOT)
 	mkdir -p $(ISO_ROOT)/boot/grub
 	cp $(KERNEL) $(ISO_ROOT)/boot/kernel.elf
@@ -410,7 +414,7 @@ $(ISO): $(KERNEL) $(ROOT)/kernel/grub.cfg
 		grub-mkrescue -o $@ $(ISO_ROOT); \
 	else \
 		grub-mkimage -O i386-pc-eltorito -d /usr/lib/grub/i386-pc \
-			-p /boot/grub -c $(ISO_ROOT)/boot/grub/grub.cfg \
+			-p /boot/grub -c $(GRUB_EARLY_CONFIG) \
 			-o $(ISO_ROOT)/boot/grub/eltorito.img \
 			biosdisk iso9660 multiboot normal configfile; \
 		genisoimage -quiet -R -J -b boot/grub/eltorito.img \
@@ -429,6 +433,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	rm -f "$$serial_log"; \
 	timeout 15s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
+		-boot order=d \
 		-drive if=none,id=blk0,file="$(VIRTIO_TEST_IMAGE)",format=raw,cache=writeback \
 		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
 		-cdrom "$(ISO)" -display none \
@@ -503,6 +508,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	rm -f "$$restart_log"; \
 	timeout 15s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
+		-boot order=d \
 		-drive if=none,id=blk0,file="$(VIRTIO_TEST_IMAGE)",format=raw,cache=writeback \
 		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
 		-cdrom "$(ISO)" -display none \
@@ -516,6 +522,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 demo: $(ISO) $(DEMO_DISK)
 	qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
+		-boot order=d \
 		-drive if=none,id=blk0,file="$(DEMO_DISK)",format=raw,cache=writeback \
 		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
 		-cdrom "$(ISO)" -display curses \
@@ -527,6 +534,7 @@ demo-check: $(ISO) $(DEMO_DISK)
 	rm -f "$$serial_log"; \
 	timeout 20s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
+		-boot order=d \
 		-drive if=none,id=blk0,file="$(DEMO_DISK)",format=raw,cache=writeback \
 		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
 		-cdrom "$(ISO)" -display none \
