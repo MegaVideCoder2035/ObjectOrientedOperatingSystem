@@ -816,3 +816,13 @@ behavior was not exercised in QEMU during this review.
   first write could fail if the already-launched VTerm had not yet run its
   discovery registration step. The client now retries `NotFound` across a
   bounded 16 yields and still returns if the service remains absent.
+
+## Buffered stdio input review (2026-12-28)
+
+- Reviewed new `fgetc`, `getc`, `getchar`, and `fgets` paths against stream
+  readability, EOF/error propagation, buffer termination, and size boundaries.
+- No additional correctness finding was confirmed. `stdin` remains unavailable
+  until a keyboard service exists; regular file streams use the existing
+  descriptor-backed buffer.
+- `ungetc` now provides one byte of pushback; it clears EOF, is consumed before
+  buffered input, and is discarded by input synchronization and seek.

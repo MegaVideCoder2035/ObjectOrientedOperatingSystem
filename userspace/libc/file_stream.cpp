@@ -15,9 +15,11 @@ struct ooos_FILE {
   char* buffer = nullptr;
   size_t buffer_length = 0;
   size_t buffer_offset = 0;
+  unsigned char pushback_character = 0;
   uint8_t direction = 0;
   bool eof = false;
   bool error = false;
+  bool has_pushback = false;
   bool owns_buffer = false;
   bool static_storage = false;
   uint8_t buffering = 0;
@@ -84,6 +86,7 @@ int DiscardInput(FILE* stream) {
   }
   stream->buffer_length = 0;
   stream->buffer_offset = 0;
+  stream->has_pushback = false;
   stream->direction = kNoDirection;
   return 0;
 }
@@ -223,6 +226,10 @@ extern "C" size_t fread(void* buffer, size_t size, size_t count,
   const size_t requested = size * count;
   size_t copied = 0;
   auto* destination = static_cast<uint8_t*>(buffer);
+  if (stream->has_pushback) {
+    destination[copied++] = stream->pushback_character;
+    stream->has_pushback = false;
+  }
   while (copied < requested) {
     if (stream->buffer_offset == stream->buffer_length) {
       const ssize_t received =
@@ -322,6 +329,7 @@ extern "C" int fseek(FILE* stream, long offset, int whence) {
     return -1;
   }
   stream->eof = false;
+  stream->has_pushback = false;
   stream->direction = kNoDirection;
   return 0;
 }
@@ -338,12 +346,14 @@ extern "C" long ftell(FILE* stream) {
   }
   if (stream->direction == kReadDirection) {
     const size_t unread = stream->buffer_length - stream->buffer_offset;
-    if (current < static_cast<off_t>(unread)) {
+    const off_t pending = static_cast<off_t>(unread) +
+                          (stream->has_pushback ? 1 : 0);
+    if (current < pending) {
       errno = EIO;
       stream->error = true;
       return -1;
     }
-    return current - static_cast<off_t>(unread);
+    return current - pending;
   }
   if (stream->direction == kWriteDirection) {
     const size_t buffered = stream->buffer_length;
@@ -495,6 +505,67 @@ extern "C" int fputc(int character, FILE* stream) {
 }
 
 extern "C" int putchar(int character) { return fputc(character, stdout); }
+
+extern "C" int fgetc(FILE* stream) {
+  unsigned char character = 0;
+  return fread(&character, 1, 1, stream) == 1 ? character : EOF;
+}
+
+extern "C" int getc(FILE* stream) { return fgetc(stream); }
+
+extern "C" int getchar(void) { return fgetc(stdin); }
+
+extern "C" int ungetc(int character, FILE* stream) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return EOF;
+  }
+  if (character == EOF) return EOF;
+  if ((stream->flags & kStreamReadable) == 0) {
+    errno = EBADF;
+    stream->error = true;
+    return EOF;
+  }
+  if (stream->has_pushback) return EOF;
+  if (stream->direction == kWriteDirection && fflush(stream) != 0) return EOF;
+  stream->pushback_character = static_cast<unsigned char>(character);
+  stream->has_pushback = true;
+  stream->direction = kReadDirection;
+  stream->eof = false;
+  return stream->pushback_character;
+}
+
+extern "C" char* fgets(char* buffer, int size, FILE* stream) {
+  if (!IsStream(stream)) {
+    errno = EBADF;
+    return nullptr;
+  }
+  if ((stream->flags & kStreamReadable) == 0) {
+    errno = EBADF;
+    stream->error = true;
+    return nullptr;
+  }
+  if (buffer == nullptr || size <= 0) {
+    errno = EINVAL;
+    return nullptr;
+  }
+  if (size == 1) {
+    buffer[0] = '\0';
+    return buffer;
+  }
+  int length = 0;
+  while (length + 1 < size) {
+    const int character = fgetc(stream);
+    if (character == EOF) {
+      if (length == 0) return nullptr;
+      break;
+    }
+    buffer[length++] = static_cast<char>(character);
+    if (character == '\n') break;
+  }
+  buffer[length] = '\0';
+  return buffer;
+}
 
 extern "C" int fputs(const char* text, FILE* stream) {
   if (text == nullptr) {

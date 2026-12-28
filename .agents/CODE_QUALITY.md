@@ -439,3 +439,9 @@ device failure, restore the prior screen and cursor and mark the full screen
 dirty; this keeps libc retries from duplicating accepted characters.
 Bound startup discovery retries and yield between attempts; do not turn a
 missing service into an unbounded wait in synchronous libc output.
+
+Keep character and line input layered on `fread` so all regular file reads
+share the stream's buffering, EOF, and error state. Validate `fgets`'s buffer
+and bound before writing, and always terminate successful line results. Keep
+the one-byte `ungetc` slot ahead of buffered bytes, and include it in logical
+position reporting and every input-discard or seek path.

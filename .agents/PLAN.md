@@ -606,7 +606,8 @@ metadata remain in userspace.
    Implemented: opaque `FILE`, dynamic file-stream buffers, `stdin`,
    line-buffered `stdout`, unbuffered `stderr`, `fopen`/`fclose`, `fflush`,
    `fread`/`fwrite`, `fseek`/`ftell`, EOF/error indicators, `fprintf`,
-   `printf`, `vprintf`, `fputc`, `putchar`, `fputs`, `puts`, and bounded
+   `printf`, `vprintf`, `fputc`, `putchar`, `fputs`, `puts`, `fgetc`, `getc`,
+   `getchar`, `ungetc`, `fgets`, and bounded
    `snprintf`/`vsnprintf`. Standard output uses VTerm through discovery and
    checks reply sender ownership. `stdin` reads return `ENOSYS` until keyboard
    input exists. Existing-file modes `r`, `r+`, `w`, `w+`, `a`, and `a+` are
