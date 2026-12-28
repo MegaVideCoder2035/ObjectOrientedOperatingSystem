@@ -520,10 +520,13 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	echo "QEMU boot check passed: $$serial_log"
 
 demo: $(ISO) $(DEMO_DISK)
+	@set -e; demo_disk_path="$$(mktemp "$(BUILD)/console-demo-run.XXXXXX.img")"; \
+	cp "$(DEMO_DISK)" "$$demo_disk_path"; \
+	trap 'rm -f "$$demo_disk_path"' EXIT HUP INT TERM; \
 	qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
 		-boot order=d \
-		-drive if=none,id=blk0,file="$(DEMO_DISK)",format=raw,cache=writeback \
+		-drive if=none,id=blk0,file="$$demo_disk_path",format=raw,cache=writeback \
 		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
 		-cdrom "$(ISO)" -display curses \
 		-serial "file:$(BUILD)/console-demo-serial.log" \
@@ -531,11 +534,14 @@ demo: $(ISO) $(DEMO_DISK)
 
 demo-check: $(ISO) $(DEMO_DISK)
 	@set -e; serial_log="$(BUILD)/console-demo-check.log"; \
+	demo_disk_path="$$(mktemp "$(BUILD)/console-demo-check.XXXXXX.img")"; \
+	cp "$(DEMO_DISK)" "$$demo_disk_path"; \
+	trap 'rm -f "$$demo_disk_path"' EXIT HUP INT TERM; \
 	rm -f "$$serial_log"; \
 	timeout 20s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
 		-boot order=d \
-		-drive if=none,id=blk0,file="$(DEMO_DISK)",format=raw,cache=writeback \
+		-drive if=none,id=blk0,file="$$demo_disk_path",format=raw,cache=writeback \
 		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
 		-cdrom "$(ISO)" -display none \
 		-serial "file:$$serial_log" -no-reboot -no-shutdown >/dev/null 2>&1 || true; \
