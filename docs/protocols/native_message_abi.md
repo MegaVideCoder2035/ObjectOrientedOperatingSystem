@@ -2,8 +2,8 @@
 
 Status: version 1 is implemented for endpoint creation, send handles, send,
 receive, receive-with-sender, poll, wait, close, blocking send, blocking
-receive, process teardown, ring-3 child creation, and device capability
-syscalls. QEMU PCI config reads, bounded virtio MMIO, queue DMA validation,
+receive, process teardown, ring-3 child creation, process sleep, and device
+capability syscalls. QEMU PCI config reads, bounded virtio MMIO, queue DMA validation,
 and gated bus-master requests are connected to the ring-3 ABI smoke process.
 
 ## Syscall entry
@@ -44,6 +44,7 @@ memory. The kernel validates every user pointer and length before it writes.
 | 19 | `RegisterFilesystemService` | `rdi` = filesystem service endpoint ID; protocol version comes from kernel launch authorization |
 | 20 | `RegisterBlockService` | `rdi` = block service endpoint ID, `rsi` = kernel-issued device handle received at launch |
 | 21 | `ProcessCreate` | `rdi` = 40-byte versioned request address, `rsi` = output child process ID address (u64) |
+| 22 | `SleepMilliseconds` | `rdi` = duration in milliseconds (u64; 0–86,400,000) |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -113,6 +114,12 @@ The child inherits the caller's kernel-recorded discovery endpoint, but no
 other handles or capabilities. Ring-3 callers cannot request ring-0 privilege.
 Applications obtain image bytes through VFS; the kernel does not read OOFS or
 other filesystems for this operation. There is no wait or join API yet.
+
+`SleepMilliseconds` blocks the calling process until the monotonic kernel timer
+has advanced by at least the requested duration. The PIT timer has 10 ms
+resolution, so the actual delay rounds up to the next timer tick. Zero returns
+immediately; durations over one day return `kInvalidMessage`. A sleeping
+process resumes with `kOk` in `rax`.
 
 `RegisterFilesystemService` is available only to a module that the kernel
 launched with trusted filesystem protocol metadata. The module supplies one
@@ -402,9 +409,9 @@ Implemented:
   `OpenSendHandle`, `Send`, `Receive`, `Poll`, `Wait`, `CloseHandle`, and
   `DestroyProcess` (`kernel/native_messages.cpp`,
   `tests/unit/kernel/native_messages_test.cpp`).
-- Syscalls 1-21 in `kernel/syscall_handler.cpp`, including handle-based
+- Syscalls 1-22 in `kernel/kernel.cpp` and `kernel/syscall_handler.cpp`, including handle-based
   messaging, bounded device operations, heap growth, trusted service binding,
-  and ring-3 `ProcessCreate`, with uniform status returns and
+  ring-3 `ProcessCreate`, and timer-based process sleep, with uniform status returns and
   `kInvalidSyscallNumber`.
 - Blocking `Send` with a sender waitlist, round-robin promotion, and
   `kEndpointClosed` delivery to waiting senders.

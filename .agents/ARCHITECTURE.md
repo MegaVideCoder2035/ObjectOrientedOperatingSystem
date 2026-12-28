@@ -228,13 +228,15 @@ from any particular in-memory C++ class layout.
 ## Native message API
 
 The native process interface has four message operations: send, receive, poll,
-and wait. Yield, close, and exit are also native syscalls. Sending and
-receiving are the only operations that transfer message bytes. Poll reports
-whether events are available without sleeping. Wait blocks the caller until a
-relevant event is available. Message receipt and successful message delivery
-each produce an event. The kernel schedules a waiting process when its event
-becomes available. Add new message protocols instead of new syscalls; add a
-syscall only to send or manage messages.
+and wait. Yield, close, exit, process creation, and timer-based sleep are also
+native syscalls. Sending and receiving are the only operations that transfer
+message bytes. Poll reports whether events are available without sleeping.
+Wait blocks the caller until a relevant message event is available.
+`SleepMilliseconds` blocks until the monotonic timer reaches its deadline.
+Message receipt and successful message delivery each produce an event. The
+kernel schedules a waiting process when its event becomes available. Add new
+message protocols instead of service-specific syscalls; generic process,
+memory, and timer mechanisms can use syscalls.
 
 Messages are byte sequences. The kernel transports and bounds them; it does not
 interpret application payloads. Protocols define their own encoding and
@@ -266,7 +268,7 @@ serialization format. Sender identity is not part of the wire layout;
 `ReceiveWithSender` returns it separately as kernel metadata when a service
 needs to authorize a request.
 
-The kernel now implements handle-based endpoints and syscalls 1-21, including
+The kernel now implements handle-based endpoints and syscalls 1-22, including
 `CreateEndpoint` and `OpenSendHandle`, per-sender 64 KiB channels, dynamic
 message storage, endpoint teardown, blocking `Send` with a sender waitlist,
 and blocking `Receive` with copy into the receiver address space. The
@@ -282,7 +284,8 @@ kernel-only boot launch contract is implemented: the launcher installs initial
 handles in the child table, writes a startup info block, and starts the child
 with only `rdi` set to that block address. Syscall 21 adds ring-3 child
 creation from a caller-provided ELF image and startup vectors; it cannot
-request ring-0 privilege. The caller obtains image bytes through VFS, keeping
+request ring-0 privilege. `SleepMilliseconds` provides a blocking timer wait
+with 10 ms resolution and a one-day maximum. The caller obtains image bytes through VFS, keeping
 filesystem access on the userspace side of that boundary.
 
 ## Privilege and object hierarchy

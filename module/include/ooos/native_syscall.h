@@ -5,6 +5,8 @@
 
 namespace ooos::module {
 
+constexpr uint64_t kMaximumSleepMilliseconds = 24ull * 60 * 60 * 1000;
+
 // Values shared with kernel/include/ooos/syscall.h. Keep syscall arguments
 // and error behavior documented in docs/protocols/native_message_abi.md.
 enum class NativeSyscall : uint64_t {
@@ -28,6 +30,7 @@ enum class NativeSyscall : uint64_t {
   kHeapExpand = 18,
   kRegisterBlockService = 20,
   kProcessCreate = 21,
+  kSleepMilliseconds = 22,
 };
 
 }  // namespace ooos::module

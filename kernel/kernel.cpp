@@ -28,6 +28,7 @@
 #include "ooos/service.h"
 #include "ooos/service_manager.h"
 #include "ooos/serial.h"
+#include "ooos/sleep_queue.h"
 #include "ooos/syscall.h"
 #include "ooos/syscall_handler.h"
 #include "ooos/timer.h"
@@ -45,6 +46,7 @@ Scheduler g_scheduler;
 NativeMessages g_messages;
 ProcessLauncher g_launcher;
 SyscallHandler g_syscalls;
+ProcessSleepQueue g_sleep_queue;
 ProcessId g_current_process = 0;
 ServiceProcessManager g_boot_lifecycle;
 BootServiceManager g_boot_services;
@@ -3381,6 +3383,7 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
 
   g_processes.Initialize();
   g_scheduler.Initialize(&g_processes);
+  g_sleep_queue.Initialize();
   g_launcher.Initialize(&g_processes, &g_scheduler, &g_messages.Handles());
   g_boot_lifecycle.Initialize(ServiceClock{nullptr, ReadServiceClock});
   g_boot_services.Initialize();
@@ -4407,6 +4410,15 @@ void ApplyMessageWakes(const WakeList& wakes) {
   WriteSerialLine("OOOS: native message waiter awakened");
 }
 
+void WakeExpiredSleepers() {
+  ProcessId process = 0;
+  while (g_sleep_queue.PopExpired(TimerMilliseconds(), &process)) {
+    SetUserResult(process, MessageStatusValue(MessageStatus::kOk));
+    if (g_scheduler.Wake(process) != ProcessStatus::kOk)
+      Panic("unable to wake sleeping user process");
+  }
+}
+
 void SwitchUserProcess(uint64_t* registers, uint64_t* frame,
                        ProcessId previous_process) {
   SaveUserContext(registers, frame, previous_process);
@@ -4427,7 +4439,7 @@ void BlockAndSwitchUserProcess(uint64_t* registers, uint64_t* frame,
     Panic("unable to block waiting user process");
   const ProcessId next_process = g_scheduler.ScheduleNext();
   InstallUserContext(registers, frame, next_process);
-  WriteSerialLine("OOOS: user process blocked in message wait");
+  WriteSerialLine("OOOS: user process blocked waiting");
 }
 
 void ReportLibcSmokeExit(ProcessId process_id, uint32_t exit_status) {
@@ -4439,6 +4451,7 @@ void ReportLibcSmokeExit(ProcessId process_id, uint32_t exit_status) {
 
 void ExitUserProcess(uint64_t* registers, uint64_t* frame,
                      ProcessId process_id) {
+  (void)g_sleep_queue.Remove(process_id);
   const uint32_t exit_status = static_cast<uint32_t>(registers[8]);
   if (g_processes.SetExitStatus(process_id, exit_status) != ProcessStatus::kOk)
     Panic("unable to store user process exit status");
@@ -4471,7 +4484,8 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
     if (process_id == g_disk_demo_child_process) {
       if (exit_status != 0)
         Panic("disk console demo child returned failure");
-      WriteSerialLine("OOOS: disk ELF console demo exited after VTerm write");
+      WriteSerialLine(
+          "OOOS: disk ELF console demo exited after VTerm write and sleep");
       g_disk_demo_child_process = 0;
     }
     if (process_id == g_module_smoke_process) {
@@ -4560,6 +4574,33 @@ extern "C" void SyscallDispatch(uint64_t* registers, uint64_t* frame) {
     ExitUserProcess(registers, frame, caller);
     return;
   }
+  if (call == NativeSyscall::kSleepMilliseconds) {
+    const uint64_t milliseconds = registers[8];
+    const uint64_t now = TimerMilliseconds();
+    MessageStatus status = MessageStatus::kOk;
+    if (milliseconds > kMaximumSleepMilliseconds ||
+        milliseconds > UINT64_MAX - now) {
+      status = MessageStatus::kInvalidMessage;
+    } else if (milliseconds != 0) {
+      const SleepQueueStatus queued =
+          g_sleep_queue.Add(caller, now + milliseconds);
+      if (queued == SleepQueueStatus::kFull)
+        status = MessageStatus::kQueueFull;
+      else if (queued != SleepQueueStatus::kOk)
+        status = MessageStatus::kInvalidMessage;
+    }
+    if (status != MessageStatus::kOk) {
+      registers[14] = MessageStatusValue(status);
+      WriteRejectionMarker(status);
+      return;
+    }
+    if (milliseconds == 0) {
+      registers[14] = MessageStatusValue(MessageStatus::kOk);
+      return;
+    }
+    BlockAndSwitchUserProcess(registers, frame, caller);
+    return;
+  }
   if (call == NativeSyscall::kRegisterFilesystemService) {
     const EndpointId endpoint = static_cast<EndpointId>(registers[8]);
     const MessageStatus status = RegisterFilesystemService(caller, endpoint);
@@ -4604,6 +4645,7 @@ extern "C" void TimerInterrupt(uint64_t* frame) {
   __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(0x20)),
                    "Nd"(static_cast<uint16_t>(0x20)));
   TimerTick();
+  WakeExpiredSleepers();
   FreePendingKernelStacks();
   if (frame == nullptr) return;
   if ((frame[1] & 3) != 3) {

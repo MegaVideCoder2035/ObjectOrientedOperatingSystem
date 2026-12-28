@@ -5,6 +5,8 @@
 
 namespace ooos {
 
+constexpr uint64_t kMaximumSleepMilliseconds = 24ull * 60 * 60 * 1000;
+
 // Native syscall ABI: rax selects the operation. Arguments follow in rdi,
 // rsi, rdx, r10, r8, r9. The result status is in rax. Limits and error values
 // are documented in docs/protocols/native_message_abi.md.
@@ -39,6 +41,8 @@ enum class NativeSyscall : uint64_t {
   kRegisterBlockService = 20,
   // Create a ring-3 child from caller-supplied ELF bytes and startup vectors.
   kProcessCreate = 21,
+  // Block the caller for the requested number of milliseconds (rdi).
+  kSleepMilliseconds = 22,
 };
 
 }  // namespace ooos

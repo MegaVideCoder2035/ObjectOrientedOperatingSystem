@@ -102,6 +102,12 @@ $(BUILD)/process.o: $(ROOT)/userspace/libc/process.cpp \
 	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/sleep.o: $(ROOT)/userspace/libc/sleep.cpp \
+	$(ROOT)/userspace/include/ooos/sleep.h \
+	$(ROOT)/userspace/include/ooos/user_syscall.h \
+	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/discovery_protocol.o: $(ROOT)/kernel/discovery_protocol.cpp \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
@@ -136,7 +142,8 @@ $(BUILD)/libc_smoke.elf: $(BUILD)/libc_smoke.o \
 		$(BUILD)/libc_smoke.o $(BUILD)/libooos_userspace.a -o $@
 
 $(BUILD)/console_demo.o: $(ROOT)/userspace/examples/console_demo.cpp \
-	$(ROOT)/userspace/include/stdio.h | $(BUILD)
+	$(ROOT)/userspace/include/stdio.h \
+	$(ROOT)/userspace/include/ooos/sleep.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/console_demo.elf: $(BUILD)/console_demo.o \
@@ -151,7 +158,7 @@ $(BUILD)/libooos_userspace.a: $(BUILD)/stdlib.o $(BUILD)/runtime.o \
 	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o \
 	$(BUILD)/stdio.o $(BUILD)/file_stream.o $(BUILD)/terminal.o \
 	$(BUILD)/virtual_terminal_protocol.o $(BUILD)/process.o \
-	$(BUILD)/process_create_protocol.o
+	$(BUILD)/process_create_protocol.o $(BUILD)/sleep.o
 	$(AR) rcs $@ $^
 
 $(BUILD)/process_create_protocol.o: \

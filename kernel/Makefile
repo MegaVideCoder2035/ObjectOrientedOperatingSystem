@@ -81,6 +81,7 @@ $(BUILD)/virtio_queue.o: $(ROOT)/kernel/virtio_queue.cpp \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_info.h \
+	$(ROOT)/kernel/include/ooos/sleep_queue.h \
 	$(ROOT)/module/include/ooos/boot_image_protocol.h \
 	$(ROOT)/kernel/include/ooos/elf_loader.h \
 	$(ROOT)/kernel/include/ooos/module_memory_target.h \
@@ -136,6 +137,11 @@ $(BUILD)/object.o: $(ROOT)/core/object.cpp $(ROOT)/core/include/ooos/object.h | 
 
 $(BUILD)/process.o: $(ROOT)/kernel/process.cpp $(ROOT)/kernel/include/ooos/process.h \
 	$(ROOT)/core/include/ooos/object.h $(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/sleep_queue.o: $(ROOT)/kernel/sleep_queue.cpp \
+	$(ROOT)/kernel/include/ooos/sleep_queue.h \
+	$(ROOT)/kernel/include/ooos/process.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/process_launch.o: $(ROOT)/kernel/process_launch.cpp \
@@ -382,7 +388,7 @@ $(BUILD)/file_service.o: $(ROOT)/kernel/file_service.cpp \
 
 $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o $(BUILD)/virtio_queue.o $(BUILD)/kernel.o $(BUILD)/serial.o $(BUILD)/cpu.o \
 	$(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o $(BUILD)/process_launch.o \
-	$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o \
+	$(BUILD)/timer.o $(BUILD)/sleep_queue.o $(BUILD)/message.o $(BUILD)/handle.o \
 	$(BUILD)/native_messages.o $(BUILD)/syscall_handler.o \
 	$(BUILD)/process_create_protocol.o \
 	$(BUILD)/serialization.o $(BUILD)/service.o $(BUILD)/service_process.o \
@@ -400,7 +406,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 	$(LD) $(LDFLAGS) $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o $(BUILD)/virtio_queue.o $(BUILD)/kernel.o $(BUILD)/serial.o \
 		$(BUILD)/cpu.o $(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o \
 		$(BUILD)/process_launch.o \
-		$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o $(BUILD)/native_messages.o \
+		$(BUILD)/timer.o $(BUILD)/sleep_queue.o $(BUILD)/message.o $(BUILD)/handle.o $(BUILD)/native_messages.o \
 		$(BUILD)/syscall_handler.o \
 		$(BUILD)/process_create_protocol.o \
 		$(BUILD)/serialization.o \
@@ -505,7 +511,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	grep -F "OOOS: native message send completed" "$$serial_log"; \
 	grep -F "OOOS: native message receive completed" "$$serial_log"; \
 	grep -F "OOOS: native message waiter awakened" "$$serial_log"; \
-	grep -F "OOOS: user process blocked in message wait" "$$serial_log"; \
+	grep -F "OOOS: user process blocked waiting" "$$serial_log"; \
 	grep -F "OOOS: user process exited" "$$serial_log"; \
 	grep -F "OOOS: user syscall dispatched" "$$serial_log"; \
 	grep -F "OOOS: user syscall returned to process" "$$serial_log"; \
@@ -561,7 +567,7 @@ demo-check: $(ISO) $(DEMO_DISK)
 		-cdrom "$(ISO)" -display none \
 		-serial "file:$$serial_log" -no-reboot -no-shutdown >/dev/null 2>&1 || true; \
 	grep -F "OOOS: userspace libc startup smoke passed" "$$serial_log"; \
-	grep -F "OOOS: disk ELF console demo exited after VTerm write" "$$serial_log"; \
+	grep -F "OOOS: disk ELF console demo exited after VTerm write and sleep" "$$serial_log"; \
 	echo "QEMU virtio-blk console demo check passed: $$serial_log"
 
 run: $(ISO)

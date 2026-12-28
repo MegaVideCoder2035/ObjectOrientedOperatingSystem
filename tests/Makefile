@@ -11,6 +11,7 @@ SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/discovery_service.o $(BUILD)/object.o $(BUILD)/message.o \
 	$(BUILD)/handle.o $(BUILD)/native_messages.o $(BUILD)/process.o \
 	$(BUILD)/process_launch.o $(BUILD)/syscall_handler.o \
+	$(BUILD)/sleep_queue.o \
 	$(BUILD)/process_create_protocol.o \
 	$(BUILD)/service_process.o $(BUILD)/service.o $(BUILD)/vfs_namespace.o \
 	$(BUILD)/mount_table.o $(BUILD)/filesystem.o $(BUILD)/erofs_image.o \
@@ -215,6 +216,11 @@ $(BUILD)/process.o: $(ROOT)/kernel/process.cpp \
 	$(ROOT)/kernel/include/ooos/process.h \
 	$(ROOT)/core/include/ooos/object.h \
 	$(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/sleep_queue.o: $(ROOT)/kernel/sleep_queue.cpp \
+	$(ROOT)/kernel/include/ooos/sleep_queue.h \
+	$(ROOT)/kernel/include/ooos/process.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/process_launch.o: $(ROOT)/kernel/process_launch.cpp \
