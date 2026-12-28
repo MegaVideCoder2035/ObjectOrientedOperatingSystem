@@ -16,7 +16,7 @@
 4. Receiving a message or having your message received constitute an event. Processes can poll for events without locking,
    or wait on them and sleep until something happens.
 
-5. Number of distinct systemcalls is minimized. The message systemcalls are sending, receiving, polling, and waiting. Yield, close, exit, and similar primitive operations are also allowed as separate systemcalls. Prefer a new message protocol over a new systemcall. Add a systemcall only to send or manage messages. `ReceiveWithSender` is a receive variant that exposes trusted kernel sender metadata to services that enforce ownership; sender identity stays outside message bytes. `OpenSendHandleWithOwner` returns owner metadata for a public endpoint after the usual access check.
+5. Number of distinct systemcalls is minimized. The message systemcalls are sending, receiving, polling, and waiting. Yield, close, exit, and similar primitive operations are also allowed as separate systemcalls. Prefer a new message protocol over a new systemcall. Add a systemcall only to send or manage messages or process objects. `ReceiveWithSender` is a receive variant that exposes trusted kernel sender metadata to services that enforce ownership; sender identity stays outside message bytes. `OpenSendHandleWithOwner` returns owner metadata for a public endpoint after the usual access check. `ProcessCreate` accepts caller-provided ELF bytes, creates only a ring-3 child, and leaves file lookup and reading to userspace services.
 
 Example: to create a file inside folder process sends special message to the folder,
 first indicating the ID of request kind, then length of the folder name, then the name.
@@ -161,7 +161,9 @@ Example: file contents and size are mutable fields, driver's type - an immutable
 28. Loaded modules call kernel mechanisms only through syscalls and
     kernel-mediated requests. They do not link against kernel symbols or
     receive kernel function pointers. Registering a module as a service uses a
-    syscall that manages its listening endpoint.
+    syscall that manages its listening endpoint. A ring-3 process may create a
+    ring-3 child from ELF bytes it obtained through VFS; the kernel validates
+    and maps the image but does not access a filesystem for ordinary launches.
 
 29. Version 1 modules use static little-endian x86-64 ELF64 `ET_EXEC` images.
     Their entry point receives startup-info version 2 in `RDI`, or version 3

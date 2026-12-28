@@ -370,7 +370,7 @@ both regions; device DMA virtual addresses must stay within their reserved
 window and out of the stack.
 
 Boot module staging uses the kernel allocator at the exact validated EROFS
-file size. `LaunchErofsImageProcess` copies the image into owned address-space
+file size. `LaunchUserImageProcess` copies the image into owned address-space
 pages before returning, so the temporary staging allocation is freed on both
 success and launch failure. Avoid persistent per-module scratch arrays and
 arbitrary image-size ceilings; retain the format's u32 read bound and allocator
@@ -454,3 +454,13 @@ include path or `-idirafter`, and explicitly test the userspace errno storage
 instead of the host process errno.
 ELF smoke checks should derive segment probes from loaded image metadata; do
 not encode a writable-section address from one link layout.
+
+## 2026-12-29 ProcessCreate review
+
+Native syscall 21 uses a fixed 40-byte little-endian request. Keep image and
+vector bounds in the shared codec, validate every caller range in the syscall
+handler, then copy image bytes and startup strings before invoking the ELF
+launcher. The launcher owns mapping, startup-info creation, discovery-endpoint
+inheritance, and scheduling. Keep the userspace disk read in libc/VFS and keep
+the kernel unaware of OOFS paths. The console demo's one-shot lookup runs only
+after the storage smoke has mounted OOFS, avoiding retries in ordinary boots.

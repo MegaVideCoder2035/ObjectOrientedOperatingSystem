@@ -28,7 +28,14 @@ all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/oofs_volume.o \
 	$(BUILD)/vga_text_protocol.o \
 	$(BUILD)/virtual_terminal_protocol.o \
+	$(BUILD)/process_create_protocol.o \
 	$(BUILD)/block_protocol.o
+
+$(BUILD)/process_create_protocol.o: \
+	$(ROOT)/module/protocols/process_create_protocol.cpp \
+	$(ROOT)/module/include/ooos/process_create_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/vga_text_protocol.o: $(ROOT)/module/protocols/vga_text_protocol.cpp \
 	$(ROOT)/module/include/ooos/vga_text_protocol.h \

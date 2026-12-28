@@ -37,6 +37,8 @@ enum class NativeSyscall : uint64_t {
   // Register a block endpoint against the caller's kernel-issued device
   // capability. rdi is the endpoint and rsi is the device handle.
   kRegisterBlockService = 20,
+  // Create a ring-3 child from caller-supplied ELF bytes and startup vectors.
+  kProcessCreate = 21,
 };
 
 }  // namespace ooos

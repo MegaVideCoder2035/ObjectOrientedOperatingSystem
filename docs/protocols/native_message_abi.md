@@ -2,7 +2,7 @@
 
 Status: version 1 is implemented for endpoint creation, send handles, send,
 receive, receive-with-sender, poll, wait, close, blocking send, blocking
-receive, process teardown, kernel-only process launch, and device capability
+receive, process teardown, ring-3 child creation, and device capability
 syscalls. QEMU PCI config reads, bounded virtio MMIO, queue DMA validation,
 and gated bus-master requests are connected to the ring-3 ABI smoke process.
 
@@ -43,6 +43,7 @@ memory. The kernel validates every user pointer and length before it writes.
 | 18 | `HeapExpand` | `rdi` = requested byte count, `rsi` = output base address (u64) |
 | 19 | `RegisterFilesystemService` | `rdi` = filesystem service endpoint ID; protocol version comes from kernel launch authorization |
 | 20 | `RegisterBlockService` | `rdi` = block service endpoint ID, `rsi` = kernel-issued device handle received at launch |
+| 21 | `ProcessCreate` | `rdi` = 40-byte versioned request address, `rsi` = output child process ID address (u64) |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -99,6 +100,19 @@ available only to launched user processes with an initialized heap; kernel
 processes and hand-built smoke processes without a heap receive an error. The
 kernel maps pages only into the caller's address space and advances the heap
 break after the full extent is mapped.
+
+`ProcessCreate` accepts a fixed 40-byte little-endian request: version u16,
+reserved u16, image byte count u32, image address u64, argument count u32,
+environment count u32, argument pointer-array address u64, and environment
+pointer-array address u64. Version is 1; reserved must be zero. The image is a
+static ELF64 executable no larger than 4 MiB. Each vector has at most 32
+entries, and combined copied strings have the startup ABI's 2048-byte limit.
+The kernel validates every range, copies the image and strings, creates a
+ring-3 child parented to the caller, and returns its full-width process ID.
+The child inherits the caller's kernel-recorded discovery endpoint, but no
+other handles or capabilities. Ring-3 callers cannot request ring-0 privilege.
+Applications obtain image bytes through VFS; the kernel does not read OOFS or
+other filesystems for this operation. There is no wait or join API yet.
 
 `RegisterFilesystemService` is available only to a module that the kernel
 launched with trusted filesystem protocol metadata. The module supplies one
@@ -276,8 +290,11 @@ The result value is a stable numeric status value:
 
 ## Process launch contract
 
-Version 1 has no user process-launch syscall. Only kernel code launches a
-process. The kernel launcher follows this contract:
+Kernel boot code launches trusted services and applications from EROFS. In
+addition, syscall 21 lets a ring-3 process create a ring-3 child from copied
+ELF bytes. Both paths use the kernel process launcher and startup-info ABI.
+Only kernel code can create ring-0 processes. The kernel launcher follows this
+contract:
 
 1. The launcher creates the process record and maps the child image, stack,
    and data pages in the child address space.
@@ -385,9 +402,10 @@ Implemented:
   `OpenSendHandle`, `Send`, `Receive`, `Poll`, `Wait`, `CloseHandle`, and
   `DestroyProcess` (`kernel/native_messages.cpp`,
   `tests/unit/kernel/native_messages_test.cpp`).
-- Handle-based syscalls 1-11 in `kernel/syscall_handler.cpp`, including the new
-  `CreateEndpoint` and `OpenSendHandle` syscalls, uniform status returns,
-  explicit receive capacity, and `kInvalidSyscallNumber`.
+- Syscalls 1-21 in `kernel/syscall_handler.cpp`, including handle-based
+  messaging, bounded device operations, heap growth, trusted service binding,
+  and ring-3 `ProcessCreate`, with uniform status returns and
+  `kInvalidSyscallNumber`.
 - Blocking `Send` with a sender waitlist, round-robin promotion, and
   `kEndpointClosed` delivery to waiting senders.
 - Blocking `Receive` with kernel copy into the receiver address space.

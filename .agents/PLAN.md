@@ -27,15 +27,15 @@ bugs before adding dependent features.
 | Boot/build | Prototype complete; shared `core/` runtime and allocator compiled into the kernel | `kernel/boot.S`, `kernel/Makefile`, `core/`, QEMU check | Validate more boot failure modes |
 | CPU/interrupts | Basic setup only | `kernel/cpu.cpp`, `kernel/timer.cpp` | Real exception and IRQ dispatch |
 | Memory | Physical allocator/mapping with ownership and teardown; kernel uses the core allocator over its fixed arena; ELF-launched user processes get independent contiguous heaps, an eight-page stack, and a guarded seven-page device-DMA window | `kernel/memory.cpp`, `kernel/kernel.cpp`, `kernel/process.cpp`, `kernel/include/ooos/module_abi.h`, `core/allocator.cpp`, `userspace/libc/stdlib.cpp`, `docs/protocols/native_message_abi.md` | Replace fixed kernel BSS arena, add allocator synchronization, and broaden process memory coverage; long-term EFER.NXE and per-page execute permissions |
-| Processes | Ring-3 discovery, VFS namespace, and ABI smoke modules launch from embedded EROFS in separate address spaces; exited processes are destroyed; ring-0 creation is kernel-only; legacy folder/file services remain transitional kernel processes | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/service_process.cpp`, `kernel/service_manager.cpp`, `module/services/`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Complete service lifecycle/supervision; process/thread creation by processes and user identity authorization |
+| Processes | Ring-3 services launch from EROFS; syscall 21 lets ring-3 callers start ring-3 children from bounded ELF bytes; child receives copied startup vectors and inherited discovery endpoint; ring-0 remains kernel-only; exited processes are destroyed | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/syscall_handler.cpp`, `module/protocols/process_create_protocol.cpp`, `tests/unit/kernel/` | Parent-facing wait/join, process resource policy, service lifecycle/supervision, threads, and user identity authorization |
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
-| Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-20; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO operations, process-local heap growth, kernel-verified filesystem and block-service endpoint registration, and startup v3's optional kernel-bound trusted peer PID | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | General service lifecycle and endpoint connection model |
+| Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-21; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO operations, process-local heap growth, trusted service bindings, and ring-3 child creation | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | General service lifecycle and endpoint connection model |
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
 | Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent counts and split the extent B+ tree; grow bitmap indexes and groups on demand; implement transaction/receipt semantics and remove/move; validate interrupted writes through a device with suitable flush guarantees |
 | Drivers/windowing | Ring-3 VGA text and VTerm services launch from EROFS and register with discovery; VGA requests are kernel-mediated through a private endpoint; libc stdout/stderr use VTerm; virtio-blk and the persistent OOFS path remain active; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/vga_text.cpp`, `module/services/virtual_terminal.cpp`, `userspace/libc/terminal.cpp`, `kernel/kernel.cpp`, `docs/protocols/driver.md`, `docs/protocols/vga_text.md`, `docs/protocols/virtual_terminal.md` | Add keyboard input, display failure/recovery coverage, framebuffer support, and windowing |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
-| Userspace runtime | Static `libooos_userspace.a` has allocation/sort/search, v2-v4 startup decoding, `_start`→`main`, `environ`/`getenv`, status-aware exit, process-local `errno`, integer conversion, memory/string helpers, VFS v4 descriptors and paged directories, bounded formatting, buffered file streams, and stdout/stderr routed through the VTerm message protocol; stdin awaits keyboard input | `userspace/Makefile`, `userspace/libc/`, `userspace/examples/libc_smoke.cpp`, `userspace/include/ooos/user_startup.h`, `core/runtime.cpp`, `core/allocator.cpp`, `docs/protocols/native_message_abi.md` | Add Windows enumeration adapters, keyboard input, and standard-stream smoke coverage |
+| Userspace runtime | Static `libooos_userspace.a` adds `CreateProcess`; the disk demo reads a repository-built ELF through VFS/OOFS/virtio-blk, starts it as a ring-3 child, and writes via VTerm to VGA text mode | `userspace/libc/process.cpp`, `userspace/examples/`, `kernel/Makefile`, `README.md`, QEMU `make demo-check` | Parent wait/join, broader libc conformance, Windows enumeration adapters, keyboard input, and standard-stream smoke coverage |
 
 Comprehensive test coverage, led by integration tests of real kernel behavior,
 is an essential long-term goal. Unit tests for pure logic are also important
@@ -231,8 +231,9 @@ process system.
    handles in the child table, writes the startup info block, sets the first
    user context with only `rdi` set to the block address, and enqueues the
    process. The kernel creates initial handles for the child before launch.
-   Version 1 has no user launch syscall. The initial boot-service discovery
-   contract is decided in `docs/protocols/service_discovery.md`. The registry
+   Native syscall 21 now creates ring-3 children from bounded, caller-provided
+   ELF bytes; ring-0 creation remains kernel-only. The initial boot-service
+   discovery contract is decided in `docs/protocols/service_discovery.md`. The registry
    query, discovery protocol codec, discovery service handler, client handoff,
    and QEMU discovery/folder routing are implemented with host and boot tests.
 
@@ -557,10 +558,11 @@ kernel.
 2. Add kernel load targets and an ELF loader service that create an address
    space, map validated segments, create a stack, and start a process using the
    documented module startup ABI.
-3. [partial] A libc application ELF is now built by the repository toolchain,
-   packaged in EROFS, and run through the normal process path. Replace the
-   remaining hand-written byte-array smoke processes in
-   `RunUserModeSmokeTest()` with repository-built test ELFs.
+3. [partial] A libc application ELF is built by the repository toolchain,
+   packaged in EROFS, and run through the normal process path. Native syscall
+   21 now creates a ring-3 child from caller-provided ELF bytes that the caller
+   read through VFS. Replace the remaining hand-written byte-array smoke
+   processes in `RunUserModeSmokeTest()` with repository-built test ELFs.
 
 ### 9B. Native C runtime and libc
 
@@ -618,13 +620,14 @@ metadata remain in userspace.
    injected I/O failures. Do not claim
    full ISO C conformance until the required surface is implemented and
    tested.
-6. [partial] Build and package a small userspace ELF application with the
-   repository toolchain. The EROFS/QEMU smoke path verifies startup arguments,
-   environment, allocation, reallocation, strings, sorting, and a zero process
-   exit status without console I/O. Add VFS-backed descriptor and stream smoke
-   coverage. Add file create/write/close/reopen/read after VFS file creation is
-   available, and verify mutation errors through process results or file
-   contents. Keep compatibility wrappers separate from native libc.
+6. [partial] Build and package small userspace ELF applications with the
+   repository toolchain. The libc smoke ELF validates startup, allocation,
+   VFS lookup, and the optional disk launch. `make demo` seeds
+   `console_demo.elf` as `/storage/console.elf` in OOFS; the smoke application
+   reads it through VFS and invokes `ProcessCreate`; the child writes through
+   VTerm and exits successfully. `make demo-check` verifies the QEMU path.
+   Continue adding VFS-backed descriptor and stream tests, and keep
+   compatibility wrappers separate from native libc.
 7. Later, add thread-local storage and thread-safe allocator/stdio behavior
    once userspace thread creation and synchronization exist. Keep `pthread`
    and process-control APIs gated on those kernel/service contracts.
@@ -643,8 +646,9 @@ metadata remain in userspace.
 ### Completion condition
 
 Validated ELF applications launch through the process/service path and use a
-tested native libc subset for allocation, startup, and VFS file I/O. Console
-streams remain a later gate tied to the VGA and virtual-terminal services.
+tested native libc subset for allocation, startup, VFS file I/O, and VTerm
+console output. The disk-backed console demonstration is implemented; broader
+POSIX/Windows compatibility and process lifecycle APIs remain separate work.
 The POSIX subset is documented and tested; PE and WinAPI work have explicit
 boundaries and do not leak compatibility policy into the kernel.
 

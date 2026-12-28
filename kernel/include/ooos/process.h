@@ -66,6 +66,7 @@ struct ProcessInfo {
   uint32_t trusted_filesystem_endpoint = 0;
   uint64_t trusted_filesystem_binding_id = 0;
   uint32_t exit_status = 0;
+  uint32_t discovery_endpoint = 0;
 };
 
 class ProcessTable {
@@ -92,6 +93,8 @@ class ProcessTable {
   ProcessStatus SetTrustedFilesystemBinding(ProcessId process_id,
                                              uint32_t endpoint,
                                              uint64_t binding_id);
+  ProcessStatus SetDiscoveryEndpoint(ProcessId process_id,
+                                     uint32_t endpoint);
   bool GetUserContext(ProcessId process_id,
                       ProcessInfo::UserContext* context) const;
   // Stores a message wake result in the saved user frame. Kernel processes

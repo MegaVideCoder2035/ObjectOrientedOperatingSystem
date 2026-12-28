@@ -82,6 +82,10 @@ ProcessStatus ProcessLauncher::Launch(ProcessId process, uint64_t entry_point,
   if (info.state != ProcessState::kRunnable || info.user_context.valid) {
     return ProcessStatus::kInvalidState;
   }
+  if (processes_->SetDiscoveryEndpoint(process, discovery_endpoint) !=
+      ProcessStatus::kOk) {
+    return ProcessStatus::kInvalidProcess;
+  }
 
   // Initial handles are the child's open handles, numbered from 0 in order.
   uint32_t handle_count = 0;

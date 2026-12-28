@@ -103,6 +103,17 @@ ProcessStatus ProcessTable::SetExitStatus(ProcessId process_id,
   return ProcessStatus::kInvalidProcess;
 }
 
+ProcessStatus ProcessTable::SetDiscoveryEndpoint(ProcessId process_id,
+                                                  uint32_t endpoint) {
+  for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
+    if (!slots_[index].occupied || slots_[index].info.id != process_id)
+      continue;
+    slots_[index].info.discovery_endpoint = endpoint;
+    return ProcessStatus::kOk;
+  }
+  return ProcessStatus::kInvalidProcess;
+}
+
 ProcessStatus ProcessTable::Destroy(ProcessId process_id) {
   if (process_id == root_process_id_) return ProcessStatus::kPrivilegeViolation;
   for (uint32_t index = 0; index < kMaximumProcesses; ++index) {

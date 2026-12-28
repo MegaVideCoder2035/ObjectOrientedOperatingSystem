@@ -52,6 +52,7 @@ KernelEventDispatcher g_kernel_events;
 ModuleMemoryTarget g_module_memory_target;
 ProcessId g_module_smoke_process = 0;
 ProcessId g_libc_smoke_process = 0;
+ProcessId g_disk_demo_child_process = 0;
 ProcessId g_module_echo_client = 0;
 ProcessId g_vfs_process = 0;
 EndpointId g_vfs_lifecycle_endpoint = 0;
@@ -2697,7 +2698,7 @@ bool EnsureKernelServiceThread(ProcessId process, void (*entry)(void*),
   return status == ProcessStatus::kOk;
 }
 
-bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
+bool LaunchUserImageProcess(const uint8_t* image, uint32_t image_size,
                              uint32_t discovery_endpoint,
                              ProcessId* out_process,
                              ProcessId existing_process = 0,
@@ -2708,12 +2709,17 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
                              ProcessId trusted_peer_process = 0,
                              const ProcessLaunchArguments* startup_arguments =
                                  nullptr,
-                             EndpointId private_kernel_endpoint = 0) {
+                             EndpointId private_kernel_endpoint = 0,
+                             ProcessId parent_process = 0,
+                             bool* out_invalid_image = nullptr) {
+  if (out_invalid_image != nullptr) *out_invalid_image = false;
   if (image == nullptr || image_size == 0 || out_process == nullptr)
     return false;
   ProcessId process = existing_process;
   if (process == 0) {
-    if (g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
+    if (g_processes.Create(parent_process == 0 ? g_processes.RootProcess()
+                                               : parent_process,
+                           Privilege::kUser,
                            &process) != ProcessStatus::kOk) {
       return false;
     }
@@ -2758,9 +2764,12 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
             return reinterpret_cast<uint8_t*>(physical_address);
           }});
   LoadedElf loaded{};
-  if (LoadElf64Module(image, image_size, g_module_memory_target.Target(),
-                      &loaded) !=
-      ElfLoadStatus::kOk) {
+  const ElfLoadStatus load_status =
+      LoadElf64Module(image, image_size, g_module_memory_target.Target(),
+                      &loaded);
+  if (load_status != ElfLoadStatus::kOk) {
+    if (out_invalid_image != nullptr)
+      *out_invalid_image = load_status != ElfLoadStatus::kTargetFailure;
     (void)g_scheduler.Exit(process);
     (void)g_processes.Destroy(process);
     return false;
@@ -2896,6 +2905,89 @@ bool LaunchErofsImageProcess(const uint8_t* image, uint32_t image_size,
   return true;
 }
 
+MessageStatus CreateUserProcessFromSyscall(
+    void*, ObjectId caller, const ooos::module::ProcessCreateRequest& request,
+    ObjectId* out_process) {
+  if (out_process == nullptr) return MessageStatus::kInvalidMessage;
+  ProcessInfo parent{};
+  if (!g_processes.Get(caller, &parent) ||
+      parent.privilege != Privilege::kUser ||
+      parent.state == ProcessState::kExited) {
+    return MessageStatus::kPermissionDenied;
+  }
+
+  char copied_strings[ooos::StartupInfoLayout::kMaximumArgumentBytes]{};
+  const char* arguments[ooos::StartupInfoLayout::kMaximumArguments]{};
+  const char* environment[ooos::StartupInfoLayout::kMaximumArguments]{};
+  uint32_t string_bytes = 0;
+  auto copy_vector = [&](uint64_t vector_address, uint32_t count,
+                         const char** destination) {
+    for (uint32_t index = 0; index < count; ++index) {
+      const uint64_t pointer_address =
+          vector_address + static_cast<uint64_t>(index) * sizeof(uint64_t);
+      if (pointer_address < vector_address ||
+          !KernelUserRangeMapped(nullptr, caller, pointer_address,
+                                 sizeof(uint64_t))) {
+        return false;
+      }
+      const uint64_t string_address =
+          ooos::wire::Read64(reinterpret_cast<const uint8_t*>(pointer_address));
+      if (string_address == 0 ||
+          string_bytes >= ooos::StartupInfoLayout::kMaximumArgumentBytes) {
+        return false;
+      }
+      const uint32_t string_offset = string_bytes;
+      destination[index] = copied_strings + string_offset;
+      bool terminated = false;
+      while (string_bytes < ooos::StartupInfoLayout::kMaximumArgumentBytes) {
+        const uint64_t character_address =
+            string_address + (string_bytes - string_offset);
+        if (character_address < string_address ||
+            !KernelUserRangeMapped(nullptr, caller, character_address, 1)) {
+          return false;
+        }
+        const char character =
+            *reinterpret_cast<const char*>(character_address);
+        copied_strings[string_bytes++] = character;
+        if (character == '\0') {
+          terminated = true;
+          break;
+        }
+      }
+      if (!terminated) return false;
+    }
+    return true;
+  };
+  if (!copy_vector(request.arguments_address, request.argument_count,
+                   arguments) ||
+      !copy_vector(request.environment_address, request.environment_count,
+                   environment)) {
+    return MessageStatus::kInvalidMessage;
+  }
+
+  auto* image = static_cast<uint8_t*>(KernelAllocate(request.image_bytes));
+  if (image == nullptr) return MessageStatus::kOutOfMemory;
+  const auto* user_image =
+      reinterpret_cast<const uint8_t*>(request.image_address);
+  for (uint32_t index = 0; index < request.image_bytes; ++index)
+    image[index] = user_image[index];
+  ProcessId child = 0;
+  const ProcessLaunchArguments launch_arguments{
+      request.argument_count, arguments, request.environment_count,
+      environment};
+  bool invalid_image = false;
+  const bool launched = LaunchUserImageProcess(
+      image, request.image_bytes, parent.discovery_endpoint, &child, 0, 0, 0,
+      nullptr, 0, 0, &launch_arguments, 0, caller, &invalid_image);
+  (void)KernelFree(image, request.image_bytes);
+  if (!launched)
+    return invalid_image ? MessageStatus::kInvalidMessage
+                         : MessageStatus::kOutOfMemory;
+  if (caller == g_libc_smoke_process) g_disk_demo_child_process = child;
+  *out_process = child;
+  return MessageStatus::kOk;
+}
+
 bool LaunchBootErofsProcess(const char* path, uint32_t discovery_endpoint,
                             ProcessId* out_process,
                             ProcessId existing_process = 0,
@@ -2910,13 +3002,28 @@ bool LaunchBootErofsProcess(const char* path, uint32_t discovery_endpoint,
   uint8_t* image = nullptr;
   uint32_t image_size = 0;
   if (!LoadBootErofsFile(path, &image, &image_size)) return false;
-  const bool launched = LaunchErofsImageProcess(
+  const bool launched = LaunchUserImageProcess(
       image, image_size, discovery_endpoint, out_process, existing_process,
       boot_image_endpoint, device_capability_id, out_lifecycle_endpoint,
       trusted_filesystem_protocol, trusted_peer_process, startup_arguments,
       private_kernel_endpoint);
   FreeBootErofsFile(image, image_size);
   return launched;
+}
+
+void LaunchLibcSmokeApplication() {
+  if (g_libc_smoke_process != 0)
+    Panic("userspace libc application was already launched");
+  const char* arguments[] = {"libc-smoke", "accepted"};
+  const char* environment[] = {"OOOS_TEST=ready"};
+  const ProcessLaunchArguments launch_arguments{2, arguments, 1, environment};
+  if (!LaunchBootErofsProcess("boot/libc_smoke.elf",
+                              g_boot_services.DiscoveryEndpoint(),
+                              &g_libc_smoke_process, 0, 0, 0, nullptr, 0, 0,
+                              &launch_arguments)) {
+    Panic("unable to launch userspace libc smoke application");
+  }
+  WriteSerialLine("OOOS: userspace libc ELF launched");
 }
 
 bool SendBootServiceRegistration(EndpointId discovery_endpoint,
@@ -3339,18 +3446,6 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
                               g_boot_image_endpoint)) {
     Panic("unable to launch EROFS module smoke process");
   }
-  const char* libc_argv[] = {"libc-smoke", "accepted"};
-  const char* libc_environment[] = {"OOOS_TEST=ready"};
-  const ProcessLaunchArguments libc_arguments{
-      2, libc_argv, 1, libc_environment};
-  if (!LaunchBootErofsProcess("boot/libc_smoke.elf",
-                              g_boot_services.DiscoveryEndpoint(),
-                              &g_libc_smoke_process, 0, 0, 0, nullptr, 0, 0,
-                              &libc_arguments)) {
-    Panic("unable to launch userspace libc smoke application");
-  }
-  WriteSerialLine("OOOS: userspace libc ELF launched");
-
   ProcessId first_user = 0;
   ProcessId second_user = 0;
   ProcessId third_user = 0;
@@ -3894,7 +3989,8 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
       DevicePciOperations{nullptr, ReadVirtioPciConfig,
                           SetVirtioBusMaster},
       DeviceMmioOperations{nullptr, ReadVirtioMmio, WriteVirtioMmio},
-      UserHeapOperations{nullptr, KernelExpandUserHeap});
+      UserHeapOperations{nullptr, KernelExpandUserHeap},
+      UserProcessCreateOperations{nullptr, CreateUserProcessFromSyscall});
   for (uint32_t process_index = 0; process_index < 3; ++process_index) {
     ProcessInfo info{};
     if (!g_processes.Get(processes[process_index], &info))
@@ -4299,12 +4395,19 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
     }
     ReleaseProcessDmaPages(process_id);
     ReportLibcSmokeExit(process_id, exit_status);
+    if (process_id == g_disk_demo_child_process) {
+      if (exit_status != 0)
+        Panic("disk console demo child returned failure");
+      WriteSerialLine("OOOS: disk ELF console demo exited after VTerm write");
+      g_disk_demo_child_process = 0;
+    }
     if (process_id == g_module_smoke_process) {
       if (service_count != 0)
         Panic("unexpected kernel service registration on module exit");
       WriteSerialLine("OOOS: process exit notification sent to discovery");
       WriteSerialLine("OOOS: module ABI smoke process exited");
       g_module_smoke_process = 0;
+      LaunchLibcSmokeApplication();
     } else {
       if (process_id == g_module_echo_client) {
         WriteSerialLine("OOOS: ring-3 module echo passed");
@@ -4331,6 +4434,7 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
     WriteSerialLine("OOOS: process exit notification sent to discovery");
     WriteSerialLine("OOOS: module ABI smoke process exited");
     g_module_smoke_process = 0;
+    LaunchLibcSmokeApplication();
   } else {
     if (process_id == g_module_echo_client) {
       WriteSerialLine("OOOS: ring-3 module echo passed");

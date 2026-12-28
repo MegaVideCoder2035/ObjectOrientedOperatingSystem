@@ -1,4 +1,4 @@
-.PHONY: all kernel modules tools iso check test run clean
+.PHONY: all kernel modules tools iso check demo demo-check test run clean
 
 all: iso
 
@@ -16,6 +16,12 @@ iso:
 
 check:
 	$(MAKE) -C kernel check
+
+demo:
+	$(MAKE) -C kernel demo
+
+demo-check:
+	$(MAKE) -C kernel demo-check
 
 test:
 	$(MAKE) -C tests test

@@ -2,6 +2,7 @@
 #include <cstdlib>
 
 #include "ooos/syscall_handler.h"
+#include "ooos/process_create_protocol.h"
 #include "test_harness.h"
 
 namespace {
@@ -25,6 +26,8 @@ using ooos::UserRangeCheck;
 using ooos::DeviceDmaOperations;
 using ooos::DevicePciOperations;
 using ooos::DeviceMmioOperations;
+using ooos::UserHeapOperations;
+using ooos::UserProcessCreateOperations;
 using ooos::WakeList;
 
 struct TestAllocator {
@@ -107,6 +110,23 @@ struct TestDeviceMmio {
   uint32_t reads;
   uint32_t writes;
 };
+
+struct TestProcessCreate {
+  ObjectId caller;
+  ooos::module::ProcessCreateRequest request;
+  uint32_t calls;
+};
+
+MessageStatus CreateUserChild(
+    void* context, ObjectId caller,
+    const ooos::module::ProcessCreateRequest& request, ObjectId* out_process) {
+  auto* create = static_cast<TestProcessCreate*>(context);
+  create->caller = caller;
+  create->request = request;
+  ++create->calls;
+  *out_process = 91;
+  return MessageStatus::kOk;
+}
 
 MessageStatus ReadDeviceConfig(void* context, uint32_t capability_id,
                                uint16_t offset, uint8_t width,
@@ -212,6 +232,7 @@ struct Fixture {
   TestDeviceDma dma;
   TestDevicePci pci;
   TestDeviceMmio mmio;
+  TestProcessCreate create;
   ProcessId owner;
   ProcessId sender;
 };
@@ -232,7 +253,9 @@ int Initialize(Fixture* fixture) {
       DevicePciOperations{&fixture->pci, ReadDeviceConfig,
                           SetDeviceBusMaster},
       DeviceMmioOperations{&fixture->mmio, ReadDeviceMmio,
-                           WriteDeviceMmio});
+                           WriteDeviceMmio},
+      UserHeapOperations{nullptr, nullptr},
+      UserProcessCreateOperations{&fixture->create, CreateUserChild});
   if (fixture->processes.Create(fixture->processes.RootProcess(),
                                 Privilege::kUser, &fixture->owner) !=
       ProcessStatus::kOk) {
@@ -284,6 +307,45 @@ int UnknownSyscallNumber() {
   const SyscallOutcome null_outcome =
       fixture.handler.Dispatch(fixture.owner, nullptr);
   OOOS_CHECK(null_outcome.status == MessageStatus::kInvalidMessage);
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
+int ProcessCreateValidatesAndDispatches() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  const uint8_t image[4] = {0x7f, 'E', 'L', 'F'};
+  const char* argv[] = {"child"};
+  ooos::module::ProcessCreateRequest request{
+      sizeof(image), reinterpret_cast<uint64_t>(image), 1, 0,
+      reinterpret_cast<uint64_t>(argv), 0};
+  uint8_t encoded[ooos::module::kProcessCreateRequestBytes]{};
+  OOOS_CHECK(ooos::module::EncodeProcessCreateRequest(request, encoded));
+  ObjectId child = 0;
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.owner, NativeSyscall::kProcessCreate,
+      reinterpret_cast<uint64_t>(encoded), reinterpret_cast<uint64_t>(&child));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(child == 91 && fixture.create.calls == 1);
+  OOOS_CHECK(fixture.create.caller == fixture.owner);
+  OOOS_CHECK(fixture.create.request.image_bytes == sizeof(image));
+
+  request.image_address = kBadAddress;
+  OOOS_CHECK(ooos::module::EncodeProcessCreateRequest(request, encoded));
+  child = 0;
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kProcessCreate,
+                   reinterpret_cast<uint64_t>(encoded),
+                   reinterpret_cast<uint64_t>(&child));
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  OOOS_CHECK(fixture.create.calls == 1 && child == 0);
+
+  encoded[2] = 1;
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kProcessCreate,
+                   reinterpret_cast<uint64_t>(encoded),
+                   reinterpret_cast<uint64_t>(&child));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  OOOS_CHECK(fixture.create.calls == 1);
   Shutdown(&fixture);
   OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
   return 0;
@@ -839,6 +901,8 @@ int DeviceBusMasterDispatchRequiresDeviceAndBoolean() {
 
 int main() {
   const TestCase tests[] = {
+      {"syscall_handler.process_create_validates_and_dispatches",
+       ProcessCreateValidatesAndDispatches},
       {"syscall_handler.unknown_syscall_number", UnknownSyscallNumber},
       {"syscall_handler.malformed_buffers", MalformedBuffers},
       {"syscall_handler.stale_handles", StaleHandles},

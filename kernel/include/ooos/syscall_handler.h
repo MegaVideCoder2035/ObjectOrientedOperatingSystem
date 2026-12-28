@@ -8,6 +8,7 @@
 #include "ooos/native_messages.h"
 #include "ooos/object.h"
 #include "ooos/process.h"
+#include "ooos/process_create_protocol.h"
 #include "ooos/syscall.h"
 
 namespace ooos {
@@ -63,6 +64,13 @@ struct UserHeapOperations {
                  uint64_t* out_base);
 };
 
+struct UserProcessCreateOperations {
+  void* context;
+  MessageStatus (*create)(void* context, ObjectId caller,
+                          const module::ProcessCreateRequest& request,
+                          ObjectId* out_process);
+};
+
 // Result of one native message syscall. The kernel applies the wakes, then
 // blocks the caller when `blocked` is true. `status` is the value for rax.
 struct SyscallOutcome {
@@ -87,7 +95,9 @@ class SyscallHandler {
                   const DeviceMmioOperations& device_mmio =
                       DeviceMmioOperations{nullptr, nullptr, nullptr},
                   const UserHeapOperations& user_heap =
-                      UserHeapOperations{nullptr, nullptr});
+                      UserHeapOperations{nullptr, nullptr},
+                  const UserProcessCreateOperations& process_create =
+                      UserProcessCreateOperations{nullptr, nullptr});
 
   // `registers` is the saved user frame in stub order: rax at index 14, rdi
   // at index 8, rsi at index 9, rdx at index 12, r10 at index 5.
@@ -104,6 +114,7 @@ class SyscallHandler {
   DevicePciOperations device_pci_{nullptr, nullptr, nullptr};
   DeviceMmioOperations device_mmio_{nullptr, nullptr, nullptr};
   UserHeapOperations user_heap_{nullptr, nullptr};
+  UserProcessCreateOperations process_create_{nullptr, nullptr};
 };
 
 }  // namespace ooos

@@ -14,6 +14,8 @@ ISO := $(BUILD)/kernel.iso
 VIRTIO_TEST_IMAGE := $(BUILD)/virtio-test.img
 OOFS_TOOL := $(ROOT)/build/tools/oofs
 OOFS_IMAGE_TEST := $(ROOT)/build/tests/integration/oofs_image_test
+CONSOLE_DEMO := $(ROOT)/build/userspace/console_demo.elf
+DEMO_DISK := $(BUILD)/console-demo.img
 
 CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding -fno-builtin \
 	-fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-mmx \
@@ -23,7 +25,7 @@ CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding -fno-built
 ASFLAGS := -target x86_64-unknown-none-elf -ffreestanding -c -g
 LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/kernel/linker.ld
 
-.PHONY: all iso check run clean FORCE
+.PHONY: all iso check demo demo-check run clean FORCE
 
 all: $(KERNEL)
 
@@ -40,6 +42,17 @@ $(OOFS_TOOL):
 
 $(OOFS_IMAGE_TEST):
 	$(MAKE) -C $(ROOT)/tests $(OOFS_IMAGE_TEST)
+
+$(CONSOLE_DEMO): $(ROOT)/userspace/Makefile \
+	$(ROOT)/userspace/examples/console_demo.cpp \
+	$(wildcard $(ROOT)/userspace/include/*.h \
+		$(ROOT)/userspace/include/ooos/*.h) \
+	$(wildcard $(ROOT)/userspace/libc/*.cpp)
+	$(MAKE) -C $(ROOT)/userspace console_demo
+
+$(DEMO_DISK): $(CONSOLE_DEMO) $(OOFS_TOOL) $(OOFS_IMAGE_TEST) | $(BUILD)
+	$(OOFS_TOOL) format $@ 128 00000000000000000000000000000021
+	$(OOFS_IMAGE_TEST) seed-console $@ $(CONSOLE_DEMO)
 
 $(BUILD)/boot.o: $(ROOT)/kernel/boot.S | $(BUILD)
 	$(CC) $(ASFLAGS) $< -o $@
@@ -83,6 +96,7 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/core/include/ooos/serialization.h $(ROOT)/kernel/include/ooos/service.h \
 	$(ROOT)/kernel/include/ooos/syscall.h \
 	$(ROOT)/kernel/include/ooos/syscall_handler.h \
+	$(ROOT)/module/include/ooos/process_create_protocol.h \
 	$(ROOT)/kernel/include/ooos/vfs.h \
 	$(ROOT)/module/include/ooos/vga_text_protocol.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -128,9 +142,16 @@ $(BUILD)/process_launch.o: $(ROOT)/kernel/process_launch.cpp \
 
 $(BUILD)/syscall_handler.o: $(ROOT)/kernel/syscall_handler.cpp \
 	$(ROOT)/kernel/include/ooos/syscall_handler.h \
+	$(ROOT)/module/include/ooos/process_create_protocol.h \
 	$(ROOT)/kernel/include/ooos/native_messages.h \
 	$(ROOT)/kernel/include/ooos/handle.h $(ROOT)/kernel/include/ooos/message.h \
 	$(ROOT)/kernel/include/ooos/process.h $(ROOT)/kernel/include/ooos/syscall.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/process_create_protocol.o: \
+	$(ROOT)/module/protocols/process_create_protocol.cpp \
+	$(ROOT)/module/include/ooos/process_create_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/timer.o: $(ROOT)/kernel/timer.cpp $(ROOT)/kernel/include/ooos/timer.h \
@@ -345,6 +366,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 	$(BUILD)/memory.o $(BUILD)/object.o $(BUILD)/process.o $(BUILD)/process_launch.o \
 	$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o \
 	$(BUILD)/native_messages.o $(BUILD)/syscall_handler.o \
+	$(BUILD)/process_create_protocol.o \
 	$(BUILD)/serialization.o $(BUILD)/service.o $(BUILD)/service_process.o \
 	$(BUILD)/discovery_protocol.o \
 	$(BUILD)/erofs_image.o $(BUILD)/erofs_file_system.o $(BUILD)/boot_image.o \
@@ -362,6 +384,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 		$(BUILD)/process_launch.o \
 		$(BUILD)/timer.o $(BUILD)/message.o $(BUILD)/handle.o $(BUILD)/native_messages.o \
 		$(BUILD)/syscall_handler.o \
+		$(BUILD)/process_create_protocol.o \
 		$(BUILD)/serialization.o \
 		$(BUILD)/service.o $(BUILD)/service_process.o \
 		$(BUILD)/discovery_protocol.o \
@@ -489,6 +512,28 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	$(OOFS_IMAGE_TEST) verify-persistent "$(VIRTIO_TEST_IMAGE)"; \
 	$(OOFS_TOOL) check "$(VIRTIO_TEST_IMAGE)"; \
 	echo "QEMU boot check passed: $$serial_log"
+
+demo: $(ISO) $(DEMO_DISK)
+	qemu-system-x86_64 -machine q35,accel=tcg \
+		-device intel-iommu,intremap=off -m 128M \
+		-drive if=none,id=blk0,file="$(DEMO_DISK)",format=raw,cache=writeback \
+		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
+		-cdrom "$(ISO)" -display curses \
+		-serial "file:$(BUILD)/console-demo-serial.log" \
+		-no-reboot -no-shutdown
+
+demo-check: $(ISO) $(DEMO_DISK)
+	@set -e; serial_log="$(BUILD)/console-demo-check.log"; \
+	rm -f "$$serial_log"; \
+	timeout 20s qemu-system-x86_64 -machine q35,accel=tcg \
+		-device intel-iommu,intremap=off -m 128M \
+		-drive if=none,id=blk0,file="$(DEMO_DISK)",format=raw,cache=writeback \
+		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
+		-cdrom "$(ISO)" -display none \
+		-serial "file:$$serial_log" -no-reboot -no-shutdown >/dev/null 2>&1 || true; \
+	grep -F "OOOS: userspace libc startup smoke passed" "$$serial_log"; \
+	grep -F "OOOS: disk ELF console demo exited after VTerm write" "$$serial_log"; \
+	echo "QEMU virtio-blk console demo check passed: $$serial_log"
 
 run: $(ISO)
 	qemu-system-x86_64 -cdrom $< -serial stdio -no-reboot -no-shutdown

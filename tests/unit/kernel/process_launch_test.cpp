@@ -191,6 +191,9 @@ int LaunchWithInitialHandles() {
   OOOS_CHECK(ooos::wire::Read32(
                  &writer.bytes[StartupInfoLayout::kDiscoveryEndpointOffset]) ==
              kDiscoveryEndpoint);
+  ProcessInfo launched_info{};
+  OOOS_CHECK(fixture.processes.Get(child, &launched_info));
+  OOOS_CHECK(launched_info.discovery_endpoint == kDiscoveryEndpoint);
   OOOS_CHECK(ooos::wire::Read32(&writer.bytes[StartupInfoLayout::kHandlesOffset]) ==
              0);
   OOOS_CHECK(

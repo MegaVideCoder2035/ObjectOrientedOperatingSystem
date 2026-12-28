@@ -13,11 +13,13 @@ CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding \
 	-I$(ROOT)/userspace/include -I$(ROOT)/core/include \
 	-I$(ROOT)/module/include -I$(ROOT)/kernel/include
 
-.PHONY: all libc_smoke
+.PHONY: all libc_smoke console_demo
 
 all: $(BUILD)/libooos_userspace.a
 
 libc_smoke: $(BUILD)/libc_smoke.elf
+
+console_demo: $(BUILD)/console_demo.elf
 
 $(BUILD):
 	mkdir -p $@
@@ -94,6 +96,12 @@ $(BUILD)/terminal.o: $(ROOT)/userspace/libc/terminal.cpp \
 	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/process.o: $(ROOT)/userspace/libc/process.cpp \
+	$(ROOT)/userspace/include/ooos/process.h \
+	$(ROOT)/module/include/ooos/process_create_protocol.h \
+	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/discovery_protocol.o: $(ROOT)/kernel/discovery_protocol.cpp \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
@@ -127,11 +135,27 @@ $(BUILD)/libc_smoke.elf: $(BUILD)/libc_smoke.o \
 	$(LD) -m elf_x86_64 -nostdlib -T $(ROOT)/userspace/application.ld \
 		$(BUILD)/libc_smoke.o $(BUILD)/libooos_userspace.a -o $@
 
+$(BUILD)/console_demo.o: $(ROOT)/userspace/examples/console_demo.cpp \
+	$(ROOT)/userspace/include/stdio.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/console_demo.elf: $(BUILD)/console_demo.o \
+	$(BUILD)/libooos_userspace.a $(ROOT)/userspace/application.ld
+	$(LD) -m elf_x86_64 -nostdlib -T $(ROOT)/userspace/application.ld \
+		$(BUILD)/console_demo.o $(BUILD)/libooos_userspace.a -o $@
+
 $(BUILD)/libooos_userspace.a: $(BUILD)/stdlib.o $(BUILD)/runtime.o \
 	$(BUILD)/allocator.o $(BUILD)/startup.o $(BUILD)/crt_entry.o \
 	$(BUILD)/file_descriptor.o $(BUILD)/directory.o \
 	$(BUILD)/discovery_protocol.o \
 	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o \
 	$(BUILD)/stdio.o $(BUILD)/file_stream.o $(BUILD)/terminal.o \
-	$(BUILD)/virtual_terminal_protocol.o
+	$(BUILD)/virtual_terminal_protocol.o $(BUILD)/process.o \
+	$(BUILD)/process_create_protocol.o
 	$(AR) rcs $@ $^
+
+$(BUILD)/process_create_protocol.o: \
+	$(ROOT)/module/protocols/process_create_protocol.cpp \
+	$(ROOT)/module/include/ooos/process_create_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@

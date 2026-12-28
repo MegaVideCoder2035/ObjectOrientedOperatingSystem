@@ -32,7 +32,14 @@ with `tools/mkerois.cpp` from files under `boot/` and embeds it in the kernel.
 validates the Multiboot image and boots it briefly in QEMU, checking the COM1
 messages emitted by the kernel. `make kernel` needs a host C++20 compiler to
 build the EROFS tool. `make run` starts QEMU and displays a boot
-message in the VGA text buffer. The bootstrap currently establishes identity-mapped 2 MiB
+message in the VGA text buffer. `make demo` builds a small static console ELF,
+formats a dedicated OOFS disk image, stores the ELF as `/storage/console.elf`,
+and boots QEMU with the virtual terminal shown in a curses display. The EROFS
+libc smoke application reads that file through VFS and starts it with the
+ring-3 `ProcessCreate` syscall; the child writes through VTerm to VGA text
+mode. Run `make demo-check` for a headless boot that verifies the child exits
+successfully after the VTerm write. The demo disk and logs are under
+`build/kernel/`. The bootstrap currently establishes identity-mapped 2 MiB
 pages and enters long mode before calling `kmain`; this is deliberately a
 small foundation for adding interrupts, memory management, and drivers.
 
@@ -46,5 +53,5 @@ build/tools/oofs check build/example.oofs
 
 The checker validates object, directory, and extent B+ tree graphs, physical
 extent bounds and overlap, and structurally committed journal overlays. The
-formatter still creates only an empty-root image; the ring-3 block-backed OOFS
-driver and writable recovery path are not implemented.
+demo formatter creates an empty-root image and seeds its ELF using the host
+OOFS integration tool before boot.

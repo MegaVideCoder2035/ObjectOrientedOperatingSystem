@@ -27,6 +27,7 @@ enum class NativeSyscall : uint64_t {
   kDevicePciSetBusMaster = 17,
   kHeapExpand = 18,
   kRegisterBlockService = 20,
+  kProcessCreate = 21,
 };
 
 }  // namespace ooos::module

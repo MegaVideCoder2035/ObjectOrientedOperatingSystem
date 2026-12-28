@@ -169,6 +169,7 @@ The kernel is a small mechanism layer. Its responsibilities are:
 - Physical and virtual memory allocation and address-space isolation.
 - Process creation, process identity, parent relationships, and privilege
   enforcement.
+- `ProcessCreate` validation and mapping for caller-supplied user ELF images.
 - Message endpoint ownership, buffered message transport, event notification,
   polling, waiting, and message delivery.
 - Object metadata and field access checks, including immutable fields.
@@ -194,6 +195,14 @@ modules. The reusable EROFS parser lives in `core/`; the kernel uses it only to
 load essential boot modules and a ring-3 EROFS service exposes the embedded
 image through the filesystem protocol. A transitional kernel EROFS adapter
 remains for old boot smoke coverage and is scheduled for removal.
+
+Userspace process creation uses syscall 21. A caller reads an executable
+through VFS, supplies bounded image bytes and startup vectors, and receives
+the child process ID. The kernel validates and maps the ELF image into a new
+ring-3 address space, parents the child to the caller, and schedules it. The
+kernel does not open files or load ordinary applications from OOFS. Ring-0
+creation remains kernel-only; process quotas and user authorization remain
+future policy work.
 
 ### Processes and objects
 
@@ -257,7 +266,7 @@ serialization format. Sender identity is not part of the wire layout;
 `ReceiveWithSender` returns it separately as kernel metadata when a service
 needs to authorize a request.
 
-The kernel now implements handle-based endpoints and syscalls 1-11, including
+The kernel now implements handle-based endpoints and syscalls 1-21, including
 `CreateEndpoint` and `OpenSendHandle`, per-sender 64 KiB channels, dynamic
 message storage, endpoint teardown, blocking `Send` with a sender waitlist,
 and blocking `Receive` with copy into the receiver address space. The
@@ -269,10 +278,12 @@ dispatch live in `kernel/syscall_handler.cpp`, with host tests. The
 `OpenSendHandleWithOwner` returns the endpoint owner's process ID after the
 public-endpoint or kernel-privilege check, allowing discovery to verify
 registrations without a service-specific syscall. The
-kernel-only process launch contract is decided and implemented: the launcher
-installs initial handles in the child table, writes a startup info block, and
-starts the child with only `rdi` set to that block address. Version 1 has no
-process creation syscall; current launches are performed by the kernel.
+kernel-only boot launch contract is implemented: the launcher installs initial
+handles in the child table, writes a startup info block, and starts the child
+with only `rdi` set to that block address. Syscall 21 adds ring-3 child
+creation from a caller-provided ELF image and startup vectors; it cannot
+request ring-0 privilege. The caller obtains image bytes through VFS, keeping
+filesystem access on the userspace side of that boundary.
 
 ## Privilege and object hierarchy
 
@@ -287,7 +298,8 @@ launches using the object model and retain the identity of the user who
 launched a driver. The root kernel thread is the root of the object tree.
 Children do not automatically inherit mutable access to unrelated objects.
 Eventually every process may create processes and threads, subject to those
-authorization rules; current process creation remains a kernel API.
+authorization rules. User processes can now create ring-3 child processes;
+thread creation and user/permission authorization remain future work.
 
 Handles are capabilities scoped by the kernel. Possessing a handle grants only
 the operations and visibility represented by that handle; object field rules

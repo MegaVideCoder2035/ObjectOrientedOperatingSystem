@@ -3,6 +3,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <vector>
 
 #include "ooos/oofs_volume.h"
 
@@ -107,8 +108,11 @@ uint8_t PayloadByte(uint32_t file_index, uint32_t byte_index) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3) {
-    std::cerr << "usage: oofs_image_test <write|verify> <formatted-image>\n";
+  if ((argc != 3 && argc != 4) ||
+      (argc == 4 && std::string(argv[1]) != "seed-console") ||
+      (argc == 3 && std::string(argv[1]) == "seed-console")) {
+    std::cerr << "usage: oofs_image_test <write|verify> <formatted-image>\n"
+                 "       oofs_image_test seed-console <formatted-image> <elf>\n";
     return 2;
   }
   FileDevice device{};
@@ -134,6 +138,45 @@ int main(int argc, char** argv) {
   if (!Check(mount_status == ooos::module::OofsVolumeStatus::kOk,
              "mount failed")) {
     return 1;
+  }
+
+  if (mode == "seed-console") {
+    std::ifstream executable(argv[3], std::ios::binary | std::ios::ate);
+    if (!Check(executable.is_open(), "could not open console demo ELF"))
+      return 1;
+    const std::streamoff size = executable.tellg();
+    if (!Check(size > 0 &&
+                   static_cast<uint64_t>(size) <=
+                       std::numeric_limits<uint32_t>::max(),
+               "console demo ELF has invalid size")) {
+      return 1;
+    }
+    std::vector<uint8_t> bytes(static_cast<size_t>(size));
+    executable.seekg(0);
+    executable.read(reinterpret_cast<char*>(bytes.data()), size);
+    if (!Check(executable.good(), "could not read console demo ELF"))
+      return 1;
+    constexpr uint8_t kName[] = {'c', 'o', 'n', 's', 'o', 'l', 'e', '.',
+                                 'e', 'l', 'f'};
+    uint64_t object_id = 0;
+    uint64_t revision = 0;
+    uint64_t new_revision = 0;
+    uint64_t new_size = 0;
+    if (!Check(volume.CreateFile(1, kName, sizeof(kName), &object_id,
+                                 &revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "could not create console ELF record") ||
+        !Check(volume.WriteRange(object_id, 0, bytes.data(),
+                                 static_cast<uint32_t>(bytes.size()), revision,
+                                 &new_revision, &new_size) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "could not persist console ELF") ||
+        !Check(new_size == bytes.size(),
+               "persisted console ELF size differs")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.console_elf_seeded bytes=" << new_size << '\n';
+    return 0;
   }
 
   if (mode == "verify-persistent") {

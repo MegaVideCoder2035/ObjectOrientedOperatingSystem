@@ -840,3 +840,18 @@ behavior was not exercised in QEMU during this review.
   page, so a valid ELF load failed the boot check. The probe now derives an
   address from `LoadedElf::maximum_address`. A rebuilt `make check` passes,
   including the persistent-disk restart proof.
+
+## ProcessCreate and disk console demo review (2026-12-29)
+
+- Finding 85 (fixed): the optional disk-app probe retried a missing file many
+  times while the storage smoke was still mounting OOFS. On the standard empty
+  test disk, this kept libc smoke alive past the QEMU check window. Kernel boot
+  now starts libc smoke after the storage smoke exits, so the application makes
+  one VFS lookup and either launches the seeded ELF or skips the absent file.
+- Reviewed syscall 21's fixed-width request decode, reserved field, image and
+  vector limits, mapped input ranges, writable PID output, caller privilege,
+  copied startup strings, and kernel-only ring-3 launch path. Host tests cover
+  valid dispatch, an unmapped image range, and a nonzero reserved field; the
+  QEMU disk demo covers real VFS image bytes through successful child exit.
+- `make test`, `make check`, and `make demo-check` pass after the launch-order
+  correction.

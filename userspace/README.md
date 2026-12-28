@@ -68,3 +68,12 @@ and included in private process-exit events, though no parent-facing wait API
 exists yet. Terminal input is deferred until keyboard service support. Other
 kernel startup smoke processes still use hand-written machine code; migrating
 those is separate from the libc smoke application.
+
+The application runtime exposes `ooos::userspace::CreateProcess`, backed by
+native syscall 21. The caller first reads an ELF through VFS, then passes the
+image and bounded argument/environment vectors. The kernel copies those inputs,
+validates and maps a static ELF64 image, and starts a ring-3 child parented to
+the caller. The child inherits the kernel-recorded discovery endpoint and no
+additional capabilities. The syscall cannot create ring-0 processes. The
+root `make demo` target seeds `console_demo.elf` onto OOFS and the boot-time
+libc smoke application launches it from `/storage/console.elf`.

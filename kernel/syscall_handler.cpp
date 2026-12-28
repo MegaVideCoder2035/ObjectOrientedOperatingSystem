@@ -20,7 +20,9 @@ void SyscallHandler::Initialize(ProcessTable* processes,
                                 const DeviceDmaOperations& device_dma,
                                 const DevicePciOperations& device_pci,
                                 const DeviceMmioOperations& device_mmio,
-                                const UserHeapOperations& user_heap) {
+                                const UserHeapOperations& user_heap,
+                                const UserProcessCreateOperations&
+                                    process_create) {
   processes_ = processes;
   messages_ = messages;
   range_check_ = range_check;
@@ -28,6 +30,7 @@ void SyscallHandler::Initialize(ProcessTable* processes,
   device_pci_ = device_pci;
   device_mmio_ = device_mmio;
   user_heap_ = user_heap;
+  process_create_ = process_create;
 }
 
 bool SyscallHandler::Mapped(ObjectId process, uint64_t address,
@@ -344,6 +347,43 @@ SyscallOutcome SyscallHandler::Dispatch(ObjectId caller,
           outcome.status = MessageStatus::kOk;
         }
       }
+      return outcome;
+    }
+    case NativeSyscall::kProcessCreate: {
+      const uint64_t request_address = registers[kRdiIndex];
+      const uint64_t output_process = registers[kRsiIndex];
+      MessageStatus status = MessageStatus::kOk;
+      if (!Mapped(caller, request_address,
+                  module::kProcessCreateRequestBytes) ||
+          !Writable(caller, output_process, sizeof(ObjectId))) {
+        status = MessageStatus::kPermissionDenied;
+      } else {
+        module::ProcessCreateRequest request{};
+        const auto* bytes = reinterpret_cast<const uint8_t*>(request_address);
+        if (!module::DecodeProcessCreateRequest(bytes, &request)) {
+          status = MessageStatus::kInvalidMessage;
+        } else if (!Mapped(caller, request.image_address,
+                           request.image_bytes) ||
+                   (request.argument_count != 0 &&
+                    !Mapped(caller, request.arguments_address,
+                            static_cast<uint64_t>(request.argument_count) *
+                                sizeof(uint64_t))) ||
+                   (request.environment_count != 0 &&
+                    !Mapped(caller, request.environment_address,
+                            static_cast<uint64_t>(request.environment_count) *
+                                sizeof(uint64_t)))) {
+          status = MessageStatus::kPermissionDenied;
+        } else if (process_create_.create == nullptr) {
+          status = MessageStatus::kPermissionDenied;
+        } else {
+          ObjectId child = 0;
+          status = process_create_.create(process_create_.context, caller,
+                                          request, &child);
+          if (status == MessageStatus::kOk)
+            *reinterpret_cast<ObjectId*>(output_process) = child;
+        }
+      }
+      outcome.status = status;
       return outcome;
     }
     case NativeSyscall::kClose: {

@@ -11,6 +11,7 @@ SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/discovery_service.o $(BUILD)/object.o $(BUILD)/message.o \
 	$(BUILD)/handle.o $(BUILD)/native_messages.o $(BUILD)/process.o \
 	$(BUILD)/process_launch.o $(BUILD)/syscall_handler.o \
+	$(BUILD)/process_create_protocol.o \
 	$(BUILD)/service_process.o $(BUILD)/service.o $(BUILD)/vfs_namespace.o \
 	$(BUILD)/mount_table.o $(BUILD)/filesystem.o $(BUILD)/erofs_image.o \
 	$(BUILD)/erofs_file_system.o \
@@ -224,9 +225,16 @@ $(BUILD)/process_launch.o: $(ROOT)/kernel/process_launch.cpp \
 
 $(BUILD)/syscall_handler.o: $(ROOT)/kernel/syscall_handler.cpp \
 	$(ROOT)/kernel/include/ooos/syscall_handler.h \
+	$(ROOT)/module/include/ooos/process_create_protocol.h \
 	$(ROOT)/kernel/include/ooos/native_messages.h \
 	$(ROOT)/kernel/include/ooos/handle.h $(ROOT)/kernel/include/ooos/message.h \
 	$(ROOT)/kernel/include/ooos/process.h $(ROOT)/kernel/include/ooos/syscall.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/process_create_protocol.o: \
+	$(ROOT)/module/protocols/process_create_protocol.cpp \
+	$(ROOT)/module/include/ooos/process_create_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/process_stubs.o: $(ROOT)/tests/unit/support/process_stubs.cpp \
