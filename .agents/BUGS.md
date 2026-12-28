@@ -798,3 +798,9 @@ testing remains outstanding.
 
 Module, userspace, and kernel builds pass. Runtime display and console-output
 behavior was not exercised in QEMU during this review.
+
+- Finding 79 (fixed): the discovery registry held eight names, but boot now
+  registers nine public services (`folder`, `file`, `vga-text`, `vterm`, `vfs`,
+  `oofs`, `erofs`, `ram-block`, and `virtio-blk`). The last registration would
+  fail and terminate its service. The bounded registry now holds 16 names, and
+  the protocol document records the limit.

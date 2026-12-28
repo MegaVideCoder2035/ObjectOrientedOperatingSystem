@@ -5,7 +5,7 @@
 
 namespace ooos::module {
 
-constexpr uint32_t kMaximumDiscoveryServices = 8;
+constexpr uint32_t kMaximumDiscoveryServices = 16;
 constexpr uint32_t kMaximumDiscoveryNameBytes = 31;
 
 enum class DiscoveryRegistryStatus : uint8_t {

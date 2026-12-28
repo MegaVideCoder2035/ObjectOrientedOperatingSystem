@@ -40,6 +40,8 @@ handles and connection objects remain open work.
 
 - Maximum encoded message size: `kMaximumDiscoveryMessageSize` = 64 bytes.
 - Maximum service name length: `kMaximumServiceName` = 31 bytes.
+- Maximum registered services in the current ring-3 registry:
+  `kMaximumDiscoveryServices` = 16.
 - Protocol version: `kDiscoveryProtocolVersion` = 1.
 - Lookup and unregister request header size: 11 bytes.
 - Register request header size: 15 bytes.
@@ -151,14 +153,8 @@ endpoint ID and receives the discovery reply on the reply handle.
 
 ## Service process execution
 
-Currently, the discovery service, folder service, and file service run as
-separate transitional ring-0 bootstrap processes. Each has its own address
-space and a kernel stack shared through the kernel identity mapping. The
-service loop is compiled into the kernel and yields cooperatively to the
-scheduler between loop iterations. The intended service model is ring 3;
-loaded services request hardware access through the kernel. In the current
-bootstrap implementation, `BootServiceManager::RunServiceThread`
-steps its lifecycle entry, and the timer interrupt calls
-`ServiceProcessManager::Poll` to restart failed `ensure_alive` services.
-The service thread blocks itself after a failure and restarts from the
-lifecycle start callback when its backoff expires.
+The discovery service is a ring-3 module loaded from EROFS. The folder and file
+services remain transitional ring-0 bootstrap processes. Their source and
+implementation are still in the kernel and are not the long-term service
+model. General service supervision, process restart, and lifecycle policy
+remain open.
