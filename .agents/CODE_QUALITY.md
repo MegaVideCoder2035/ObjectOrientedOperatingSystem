@@ -465,6 +465,10 @@ kernel API first.
 The shared effective-permission helper requires both the attached user's and
 the process's token sets to satisfy a grant independently. Callers must source
 both sets from trusted state; a successful process check alone is insufficient.
+Object READ, WRITE, and EXECUTE grants are bounded token lists. An empty list
+denies access; unknown or oversized entries fail validation. Keep policy data
+out of the on-disk C++ layout and define a versioned serialized representation
+before persisting it.
 
 ## 2026-12-29 ProcessCreate review
 

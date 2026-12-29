@@ -968,3 +968,14 @@ behavior was not exercised in QEMU during this review.
   `make test`, focused permission tests, `make check`, and `git diff --check`
   pass. No correctness bug was found; trusted user-token storage and call-site
   integration remain future work.
+
+## Object permission policy review (2026-12-29)
+
+- Added per-object READ, WRITE, and EXECUTE token grants to the core record
+  shape. Empty lists deny access; unknown and oversized grant lists fail
+  validation. Access checks require both trusted user and process sets.
+- Reviewed invalid operation values, missing grants, incomparable tokens,
+  empty credentials, and policy bounds. Legacy field visibility helpers remain
+  separate and no object/VFS call site consumes these new grants yet. No
+  correctness bug was found. `make test`, focused object-policy tests,
+  `make check`, and `git diff --check` pass.

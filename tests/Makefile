@@ -213,7 +213,8 @@ $(BUILD)/file_protocol.o: $(ROOT)/kernel/file_protocol.cpp \
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/object.o: $(ROOT)/core/object.cpp \
-	$(ROOT)/core/include/ooos/object.h | $(BUILD)
+	$(ROOT)/core/include/ooos/object.h \
+	$(ROOT)/core/include/ooos/permissions.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/permissions.o: $(ROOT)/core/permissions.cpp \

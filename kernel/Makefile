@@ -145,7 +145,9 @@ $(BUILD)/memory.o: $(ROOT)/kernel/memory.cpp $(ROOT)/kernel/include/ooos/memory.
 	$(ROOT)/kernel/include/ooos/boot_info.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/object.o: $(ROOT)/core/object.cpp $(ROOT)/core/include/ooos/object.h | $(BUILD)
+$(BUILD)/object.o: $(ROOT)/core/object.cpp \
+	$(ROOT)/core/include/ooos/object.h \
+	$(ROOT)/core/include/ooos/permissions.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/process.o: $(ROOT)/kernel/process.cpp $(ROOT)/kernel/include/ooos/process.h \

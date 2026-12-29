@@ -71,3 +71,18 @@ token sets, object/VFS authorization, and resource quotas are not yet wired.
 `HasEffectivePermission` supplies the shared rule for checking a resource
 grant against both a user's and a process's token sets; callers must obtain
 both sets from trusted kernel state.
+
+## In-memory object grants
+
+`ObjectRecord` carries three bounded `PermissionTokenSet` grants: `read`,
+`write`, and `execute`. The lists are alternatives; satisfying any listed
+token through dominance grants that operation to a subject. Access requires
+both the acting user and process to satisfy the same operation's list. An
+empty list denies access. `ValidateObjectPermissionPolicy` rejects unknown
+tokens and counts above 128, and `CanAccessObject` fails closed for invalid
+operations or credentials.
+
+This is currently an in-memory core policy shape with host tests. It is not
+serialized by OOFS, attached to VFS records, or enforced by a service. Define
+the versioned media encoding and migration/default rules before persisting or
+enabling it on EROFS and foreign filesystems.

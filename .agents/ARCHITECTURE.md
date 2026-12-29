@@ -306,8 +306,11 @@ validates monotone resource-share tables, and computes the lesser of user and
 process shares. `HasEffectivePermission` requires both user and process token
 sets to satisfy a resource grant independently. The order is a caller-owned
 row-major byte matrix with a 128-token implementation limit. These helpers
-have host coverage. The build
-embeds the serialized `/erofs/configuration/permissions.oov` policy described
+have host coverage. `ObjectRecord` carries READ, WRITE, and EXECUTE grant
+lists; the core validator checks their bounds and known tokens, and the access
+helper fails closed on an empty grant. Object policy is not yet serialized in
+OOFS or consulted by VFS. The build embeds the serialized
+`/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before
 launching the first ring-3 process. `ProcessTable` initializes the kernel root
 with the configured strongest token and stores bounded normalized token sets
