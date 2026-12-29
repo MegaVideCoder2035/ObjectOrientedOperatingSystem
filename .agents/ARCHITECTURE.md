@@ -300,6 +300,14 @@ identity. There is not yet an account table, identity switch, user-token set,
 or authorization enforcement; this bootstrap inheritance is identity tracking,
 not a completed user security model.
 
+`core/permissions.cpp` now validates configured token dominance relations,
+evaluates token-based permission grants, removes weaker tokens from held sets,
+validates monotone resource-share tables, and computes the lesser of user and
+process shares. The order is a caller-owned row-major byte matrix with a
+128-token implementation limit. These helpers have host coverage but are not
+loaded from boot configuration or connected to process records, VFS, or
+resource accounting. No resource quota is currently enforced.
+
 Services, modules, and drivers run at ring 3 with separate address spaces.
 They request hardware operations from the kernel through per-device capability
 handles, which limit access to the assigned device and allowed operations. The

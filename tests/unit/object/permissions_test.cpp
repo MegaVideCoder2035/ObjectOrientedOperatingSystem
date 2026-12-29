@@ -10,16 +10,16 @@ constexpr ooos::PermissionTokenId kAdmin = 4;
 constexpr ooos::PermissionTokenId kExtra = 5;
 
 const ooos::PermissionTokenId kTokens[] = {kWeak, kRead, kWrite, kAdmin};
-const ooos::TokenDominance kOrder[] = {
-    {kWeak, kWeak},   {kRead, kRead},   {kWrite, kWrite},
-    {kAdmin, kAdmin}, {kRead, kWeak},   {kWrite, kWeak},
-    {kAdmin, kWeak},  {kAdmin, kRead},  {kAdmin, kWrite},
+const uint8_t kOrder[] = {
+    1, 0, 0, 0,  // weakest
+    1, 1, 0, 0,  // read
+    1, 0, 1, 0,  // write (incomparable with read)
+    1, 1, 1, 1,  // admin
 };
 
 bool Initialize(ooos::PermissionTokenOrder* order) {
   return order->Initialize(kTokens, sizeof(kTokens) / sizeof(kTokens[0]),
-                           kOrder, sizeof(kOrder) / sizeof(kOrder[0]), kWeak,
-                           kAdmin);
+                           kOrder, sizeof(kOrder), kWeak, kAdmin);
 }
 
 int ValidOrderAndPermission() {
@@ -62,16 +62,30 @@ int PreserveIncomparableTokens() {
 
 int RejectInvalidOrder() {
   ooos::PermissionTokenOrder order;
-  const ooos::TokenDominance cyclic[] = {
-      {kWeak, kWeak},   {kRead, kRead}, {kWrite, kWrite},
-      {kAdmin, kAdmin}, {kRead, kWeak}, {kWrite, kWeak},
-      {kAdmin, kWeak},  {kAdmin, kRead}, {kRead, kAdmin},
-      {kAdmin, kWrite},
+  const uint8_t cyclic[] = {
+      1, 0, 0, 0,
+      1, 1, 0, 1,
+      1, 0, 1, 0,
+      1, 1, 1, 1,
   };
-  OOOS_CHECK(!order.Initialize(kTokens, 4, cyclic,
-                               sizeof(cyclic) / sizeof(cyclic[0]), kWeak,
+  OOOS_CHECK(!order.Initialize(kTokens, 4, cyclic, sizeof(cyclic), kWeak,
                                kAdmin));
   OOOS_CHECK(!ooos::HasPermission(order, kTokens, 1, kTokens, 1));
+  return 0;
+}
+
+int RejectMalformedMatrixAndOversizedOrder() {
+  ooos::PermissionTokenOrder order;
+  uint8_t malformed[sizeof(kOrder)];
+  for (uint32_t index = 0; index < sizeof(kOrder); ++index)
+    malformed[index] = kOrder[index];
+  malformed[3] = 2;
+  OOOS_CHECK(!order.Initialize(kTokens, 4, malformed, sizeof(malformed),
+                               kWeak, kAdmin));
+  OOOS_CHECK(!order.Initialize(kTokens, 4, kOrder, sizeof(kOrder) - 1, kWeak,
+                               kAdmin));
+  OOOS_CHECK(!order.Initialize(kTokens, 129, kOrder, sizeof(kOrder), kWeak,
+                               kAdmin));
   return 0;
 }
 
@@ -79,17 +93,15 @@ int RejectNonTransitiveOrder() {
   ooos::PermissionTokenOrder order;
   const ooos::PermissionTokenId tokens[] = {kWeak, kRead, kWrite, kAdmin,
                                             kExtra};
-  const ooos::TokenDominance non_transitive[] = {
-      {kWeak, kWeak},     {kRead, kRead},    {kWrite, kWrite},
-      {kAdmin, kAdmin},   {kExtra, kExtra},  {kRead, kWeak},
-      {kWrite, kWeak},    {kAdmin, kWeak},   {kExtra, kWeak},
-      {kAdmin, kRead},    {kAdmin, kWrite},  {kAdmin, kExtra},
-      {kExtra, kWrite},   {kRead, kExtra},
+  const uint8_t non_transitive[] = {
+      1, 0, 0, 0, 0,  // weakest
+      1, 1, 0, 0, 1,  // read >= extra
+      1, 0, 1, 0, 0,  // write
+      1, 1, 1, 1, 1,  // admin
+      1, 0, 1, 0, 1,  // extra >= write, but read !>= write
   };
   OOOS_CHECK(!order.Initialize(tokens, 5, non_transitive,
-                               sizeof(non_transitive) /
-                                   sizeof(non_transitive[0]),
-                               kWeak, kAdmin));
+                               sizeof(non_transitive), kWeak, kAdmin));
   return 0;
 }
 
@@ -108,6 +120,34 @@ int RejectUnknownAndEmptySets() {
   return 0;
 }
 
+int ResourceSharesAreMonotoneAndConstrainedByBothSubjects() {
+  ooos::PermissionTokenOrder order;
+  OOOS_CHECK(Initialize(&order));
+  const ooos::ResourceShareEntry shares[] = {
+      {kWeak, 1}, {kRead, 4}, {kWrite, 6}, {kAdmin, 10}};
+  OOOS_CHECK(ooos::ValidateResourceShareTable(order, shares, 4));
+  const ooos::PermissionTokenId user_tokens[] = {kRead};
+  const ooos::PermissionTokenId process_tokens[] = {kWrite};
+  uint64_t effective = 0;
+  OOOS_CHECK(ooos::EffectiveResourceShare(
+      order, user_tokens, 1, shares, 4, process_tokens, 1, shares, 4,
+      &effective));
+  OOOS_CHECK(effective == 4);
+  return 0;
+}
+
+int RejectNonMonotoneOrIncompleteResourceShares() {
+  ooos::PermissionTokenOrder order;
+  OOOS_CHECK(Initialize(&order));
+  const ooos::ResourceShareEntry non_monotone[] = {
+      {kWeak, 1}, {kRead, 11}, {kWrite, 6}, {kAdmin, 10}};
+  OOOS_CHECK(!ooos::ValidateResourceShareTable(order, non_monotone, 4));
+  const ooos::ResourceShareEntry incomplete[] = {
+      {kWeak, 1}, {kRead, 4}, {kWrite, 6}};
+  OOOS_CHECK(!ooos::ValidateResourceShareTable(order, incomplete, 3));
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -116,8 +156,14 @@ int main() {
       {"permissions.normalize_held_tokens", NormalizeHeldTokens},
       {"permissions.preserve_incomparable_tokens", PreserveIncomparableTokens},
       {"permissions.reject_invalid_order", RejectInvalidOrder},
+      {"permissions.reject_malformed_matrix_and_oversized_order",
+       RejectMalformedMatrixAndOversizedOrder},
       {"permissions.reject_non_transitive_order", RejectNonTransitiveOrder},
       {"permissions.reject_unknown_and_empty_sets", RejectUnknownAndEmptySets},
+      {"permissions.resource_shares_are_monotone_and_constrained_by_both_subjects",
+       ResourceSharesAreMonotoneAndConstrainedByBothSubjects},
+      {"permissions.reject_non_monotone_or_incomplete_resource_shares",
+       RejectNonMonotoneOrIncompleteResourceShares},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

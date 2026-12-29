@@ -9,37 +9,42 @@ using PermissionTokenId = uint32_t;
 
 enum class PermissionKind : uint8_t { kRead, kWrite, kExecute };
 
-struct TokenDominance {
-  PermissionTokenId stronger;
-  PermissionTokenId weaker;
+struct ResourceShareEntry {
+  PermissionTokenId token;
+  uint64_t share;
 };
 
-// The configuration supplies the complete reflexive dominance relation. A
-// stronger token automatically includes every weaker token in the relation.
+// The configuration supplies a row-major byte matrix. Row i dominates column
+// j when that byte is one. A stronger token automatically includes every
+// weaker token in the relation. At most 128 configured tokens are supported.
+// The token and matrix storage must stay alive and unchanged after Initialize.
 class PermissionTokenOrder {
  public:
+  static constexpr uint32_t kMaximumTokens = 128;
+
   bool Initialize(const PermissionTokenId* tokens, uint32_t token_count,
-                  const TokenDominance* dominance,
-                  uint32_t dominance_count, PermissionTokenId weakest,
+                  const uint8_t* dominance_matrix,
+                  uint64_t dominance_matrix_bytes, PermissionTokenId weakest,
                   PermissionTokenId strongest);
 
   bool IsAtLeastAsStrong(PermissionTokenId stronger,
                          PermissionTokenId weaker) const;
   bool Contains(PermissionTokenId token) const;
+  uint32_t TokenCount() const { return token_count_; }
   PermissionTokenId Weakest() const { return weakest_; }
   PermissionTokenId Strongest() const { return strongest_; }
 
  private:
   const PermissionTokenId* tokens_ = nullptr;
   uint32_t token_count_ = 0;
-  const TokenDominance* dominance_ = nullptr;
-  uint32_t dominance_count_ = 0;
+  const uint8_t* dominance_matrix_ = nullptr;
   PermissionTokenId weakest_ = 0;
   PermissionTokenId strongest_ = 0;
 };
 
 // A subject has a listed permission when one held token is at least as strong
-// as one token that grants the permission. Token lists must be non-empty.
+// as one token that grants the permission. Lists are non-empty and bounded by
+// the configured token count.
 bool HasPermission(const PermissionTokenOrder& order,
                    const PermissionTokenId* held_tokens,
                    uint32_t held_count,
@@ -51,6 +56,22 @@ bool HasPermission(const PermissionTokenOrder& order,
 bool NormalizePermissionTokens(const PermissionTokenOrder& order,
                                PermissionTokenId* tokens, uint32_t count,
                                uint32_t* normalized_count);
+
+// A resource-share table has exactly one entry per configured token. Stronger
+// tokens must receive a share greater than or equal to weaker tokens.
+bool ValidateResourceShareTable(const PermissionTokenOrder& order,
+                                const ResourceShareEntry* entries,
+                                uint32_t count);
+
+// Returns min(user share, process share), where each subject's share is the
+// largest value assigned to any token it holds.
+bool EffectiveResourceShare(
+    const PermissionTokenOrder& order,
+    const PermissionTokenId* user_tokens, uint32_t user_token_count,
+    const ResourceShareEntry* user_shares, uint32_t user_share_count,
+    const PermissionTokenId* process_tokens, uint32_t process_token_count,
+    const ResourceShareEntry* process_shares, uint32_t process_share_count,
+    uint64_t* effective_share);
 
 }  // namespace ooos
 

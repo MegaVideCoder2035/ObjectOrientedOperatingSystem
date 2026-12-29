@@ -915,3 +915,24 @@ behavior was not exercised in QEMU during this review.
   `k` arrived before the disk child was waiting. The monitor test now waits for
   the boot services and disk child startup window before injection. It now
   exercises Shift+K and Backspace and verifies exact `Keys\n` delivery.
+
+## Users and permission policy review (2026-12-29)
+
+- Finding 91 (fixed): token-order validation used a linear scan of the
+  dominance-pair list inside three nested token loops. Its worst-case work
+  grew as O(N^5), with no token-count limit, so a large or malformed future
+  configuration could stall boot. The core model now uses a validated
+  row-major relation matrix, caps the token universe at 128, rejects malformed
+  matrix bytes and overlong token lists, and performs transitivity checks with
+  direct matrix lookups. Boundary tests cover malformed and oversized input.
+- Reviewed permission matching, token reduction, and resource shares. Held
+  token sets use the strongest applicable share, user/process limits combine
+  with `min`, and tables reject missing, duplicate, unknown, or non-monotone
+  entries. No other correctness bug was confirmed.
+- Process identity review confirms child creation inherits the parent user ID
+  from kernel state and exposes no request/startup field to spoof it. Identity
+  1 remains a bootstrap superuser for every process; this is tracking only,
+  not an authorization boundary.
+- Verification: `make test`, `make check`, and focused permission tests pass.
+  Boot configuration parsing, process token storage, and VFS enforcement do
+  not yet exist, so no live permission behavior is claimed.

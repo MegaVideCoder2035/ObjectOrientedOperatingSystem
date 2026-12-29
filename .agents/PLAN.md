@@ -713,11 +713,12 @@ never a PID, user ID, or token list supplied in a message.
 
 1. [done] Add allocator-free core helpers that validate the configured finite
    token order, test dominance, evaluate a permission grant, and remove weaker
-   tokens from a held set. The configuration provides the complete reflexive
-   dominance relation and identifies its weakest and strongest tokens.
-2. Add tests for multiple incomparable tokens, uniqueness of extrema,
-   malformed/non-transitive orders, empty and unknown token sets, and
-   monotone resource-share lookup.
+   tokens from a held set. The caller supplies a complete reflexive row-major
+   dominance matrix; the current implementation accepts at most 128 tokens
+   and identifies the weakest and strongest tokens.
+2. [done] Test incomparable tokens, order extrema, malformed/cyclic and
+   non-transitive relations, empty and unknown token sets, monotone resource
+   tables, and the minimum of user/process shares.
 3. Document the configuration encoding under `/configuration` and define how
    boot rejects malformed policy before starting services.
 
