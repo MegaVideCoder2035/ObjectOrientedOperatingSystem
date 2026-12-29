@@ -312,7 +312,14 @@ helper fails closed on an empty grant. Object policy is not yet serialized in
 OOFS or consulted by VFS. The build embeds the serialized
 `/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before
-launching the first ring-3 process. `ProcessTable` initializes the kernel root
+launching the first ring-3 process. VFS independently reads the same
+`configuration/permissions.oov` file through the mounted EROFS filesystem
+protocol and retains the decoded document; file and v4 object requests fail
+closed if that load fails. Credentialed namespace setup remains available so
+the EROFS mount can be established. All user and permission configuration is
+public under `/configuration`, and account records may store password hashes only. The
+hashing and account-record formats remain to be specified. `ProcessTable`
+initializes the kernel root
 with the configured strongest token and stores bounded normalized token sets
 in each process record. Each private process-table slot also holds a
 kernel-owned snapshot of its attached user's token set; ordinary process

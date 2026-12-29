@@ -35,7 +35,7 @@ bugs before adding dependent features.
 | Memory | Physical allocator/mapping with ownership and teardown; kernel uses the core allocator over its fixed arena; ELF-launched user processes get independent contiguous heaps, an eight-page stack, and a guarded seven-page device-DMA window | `kernel/memory.cpp`, `kernel/kernel.cpp`, `kernel/process.cpp`, `kernel/include/ooos/module_abi.h`, `core/allocator.cpp`, `userspace/libc/stdlib.cpp`, `docs/protocols/native_message_abi.md` | Replace fixed kernel BSS arena, add allocator synchronization, and broaden process memory coverage; long-term EFER.NXE and per-page execute permissions |
 | Processes | Ring-3 services launch from EROFS; syscall 21 starts ring-3 children from bounded ELF bytes; syscall 22 provides millisecond sleep; kernel process records now attach a user ID and children inherit it; ring-0 remains kernel-only; exited processes are destroyed | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/sleep_queue.cpp`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Distinct account/session identities, process token sets and delegated authority, VFS enforcement, parent-facing wait/join, resource policy, and threads |
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
-| Users and permissions | Core validates token orders and object grants. Kernel slots carry bootstrap user ID 1, inherited user-token snapshots, and delegated process-token sets. VFS receives private kernel-issued snapshots at subscription and process launch, removes them on process exit, and rejects requests without a trusted sender snapshot; object grant enforcement is pending | `core/permissions.cpp`, `core/object.cpp`, `core/include/ooos/kernel_event_protocol.h`, `kernel/process.cpp`, `kernel/kernel_event_dispatcher.cpp`, `module/services/vfs.cpp`, `module/include/ooos/vfs_credentials.h`, `tests/unit/protocol/kernel_event_protocol_test.cpp`, `tests/unit/protocol/vfs_credentials_test.cpp` | Add persisted user records and trusted session assignment, enforce object/VFS policy, then account bootstrap and resource quotas |
+| Users and permissions | Core validates token orders and object grants. Kernel slots carry bootstrap user ID 1, inherited user-token snapshots, and delegated process-token sets. VFS receives private kernel-issued snapshots at subscription and process launch, removes them on process exit, rejects requests without a trusted sender snapshot, and reads the shared public policy from EROFS `/configuration/permissions.oov` via the filesystem protocol | `core/permissions.cpp`, `core/object.cpp`, `core/include/ooos/kernel_event_protocol.h`, `kernel/process.cpp`, `kernel/kernel_event_dispatcher.cpp`, `module/services/vfs.cpp`, `module/include/ooos/vfs_credentials.h`, `tests/unit/protocol/kernel_event_protocol_test.cpp`, `tests/unit/protocol/vfs_credentials_test.cpp` | Persist public account records under `/configuration` with password hashes only, add trusted session assignment, enforce object/VFS policy, then account bootstrap and resource quotas |
 | Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-24; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO and legacy port operations, process-local heap growth, trusted service bindings, ring-3 child creation, timer sleep, and deferred private IRQ event delivery | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `kernel/kernel_event_dispatcher.cpp`, `tests/unit/kernel/`, `docs/protocols/process_events.md` | Generalize device-interrupt subscriptions and support more IRQ-backed modules |
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
@@ -699,7 +699,7 @@ boundaries and do not leak compatibility policy into the kernel.
 
 ## Milestone 10: Users, permissions, and resource policy
 
-The governing model is in `PHILOSOPHY.md` items 34–45. A user and a process
+The governing model is in `PHILOSOPHY.md` items 34–50. A user and a process
 each hold a non-empty set of permission tokens from a configured partial
 order. Holding a stronger token implies holding weaker tokens. A resource
 grants READ, WRITE, or EXECUTE to a token list; an operation is allowed only
@@ -724,6 +724,8 @@ never a PID, user ID, or token list supplied in a message.
    `configuration/permissions.oov` in embedded EROFS; the kernel decodes and
    validates it before any ring-3 process starts and fails boot on malformed
    or unsupported policy. It currently defines only the bootstrap token order.
+   User and permission configuration is public under `/configuration`; account
+   records may store password hashes only.
 4. [done] Add a shared evaluator that requires both the user's and the
    process's token sets to satisfy a resource grant. Cover cases where either
    subject independently denies access. User-token storage and call-site
@@ -763,14 +765,18 @@ never a PID, user ID, or token list supplied in a message.
    bound to sender process IDs. Use the snapshots at the object access
    boundary. Preserve immutable field and containment invariants; an empty
    grant denies access.
-2. Add READ/WRITE/EXECUTE checks to VFS operations: enumerate/read, mutate,
+2. [done] Load and retain the same public policy from
+   `/configuration/permissions.oov` through VFS's EROFS filesystem-protocol
+   path, using bounded reads and the core allocator-backed codec. Fail closed
+   if policy loading fails. This does not yet enforce object grants.
+3. Add READ/WRITE/EXECUTE checks to VFS operations: enumerate/read, mutate,
    and traverse respectively. VFS now rejects senders without a trusted live
    process snapshot. Check both token sets against each object grant, then
    define root and mount-point traversal behavior from those same rules.
-3. Enforce permission checks before filesystem-driver requests. Direct calls
+4. Enforce permission checks before filesystem-driver requests. Direct calls
    to OOFS or other drivers must not bypass VFS policy. Add allow/deny tests
    for each operation and verify denials do not mutate persistent state.
-4. Persist VFS permission metadata through OOFS transactions and define safe
+5. Persist VFS permission metadata through OOFS transactions and define safe
    defaults for EROFS and foreign filesystems before enabling enforcement on
    those mounts.
 
@@ -793,9 +799,10 @@ never a PID, user ID, or token list supplied in a message.
    the installer or boot image, not through ordinary user creation.
 2. Add a ring-3 authentication/session service that establishes trusted user
    identity for process creation. Keep password verification outside the
-   kernel. Decide and document credential storage, hashing, reset, and recovery
-   before implementing password-bearing records; `PHILOSOPHY.md` does not yet
-   specify those security details.
+   kernel. Store account and permission configuration publicly under
+   `/configuration`; persist password hashes only, never plaintext. Specify
+   the hash algorithm, salts, reset, and recovery behavior before implementing
+   password-bearing records.
 3. Launch the configured shell inside VTerm with standard stream endpoints
    once session identity and child inheritance are enforced. Keep POSIX and
    Windows compatibility identity mappings explicit and tested.

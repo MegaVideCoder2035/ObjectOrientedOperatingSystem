@@ -272,11 +272,11 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     Service permission semantics of tokens is initially given by the configuration, but while system is running, is stored in service processes' metadata.
     File and directory permissions are held in the VFS node's metadata (stored on disk in this or that way depending on the concrete filesystem).
 
-45. All configuration is put inside /configuration directory.
+46. All configuration is put inside /configuration directory.
     This is unless it's configuration of programs that are a part of Linux or Windows compatibility layer, that are ported from other OSes,
     because they can have their configuration in places dictated by the standards usual for those OSes.
 
-46. Although Linux `sh` and Windows `CMD.EXE` availability is desired as a part of corresponding compatibility layers,
+47. Although Linux `sh` and Windows `CMD.EXE` availability is desired as a part of corresponding compatibility layers,
     neither of them is the main shell. Rather, main shell is simply the interactive (REPL) mode of OOPSL -- Object Oriented Programming Script Language.
     OOPSL is to be dynamically and strictly typed, support OOOS object format as key feature of its design.
     It is to be compiled into a stack-register mixed type virtual machine code. Native values of the VM are not bytes or words,
@@ -284,7 +284,13 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     They language is to have simple syntax reminiscent of C and Python. It is to be used-friendly and simple to used even if somewhat slow.
     It is have standard library that support natively all features of OOOS.
 
-47. Whenever a virtual terminal or a terminal emulator is run under a user, the shell of this user is executed inside it,
+48. Whenever a virtual terminal or a terminal emulator is run under a user, the shell of this user is executed inside it,
     while endpoints that correspond to STDIN, STDOUT and STDERR are passed to the shell.
 
-48. Static linking of libraries is prefered over dynamic whenever possible. This allows to avoid "dll hell". Larger sizes of executables are okay for modern computers.
+49. Static linking of libraries is prefered over dynamic whenever possible. This allows to avoid "dll hell". Larger sizes of executables are okay for modern computers.
+
+50. User and permission configuration is public and stored under `/configuration`,
+    using the same filesystem source as other system configuration. Account
+    records may store password hashes only; plaintext passwords are never
+    persisted. Hash selection and account record details must be specified
+    before authentication is implemented.

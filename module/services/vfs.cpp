@@ -6,6 +6,8 @@
 #include "ooos/folder_protocol.h"
 #include "ooos/mount_table.h"
 #include "ooos/kernel_event_protocol.h"
+#include "ooos/permissions.h"
+#include "ooos/serialization.h"
 #include "ooos/vfs_file_protocol.h"
 #include "ooos/vfs_object_dispatcher.h"
 #include "ooos/vfs_object_operations.h"
@@ -23,6 +25,7 @@ constexpr uint64_t kCreateEndpoint = 8;
 constexpr uint64_t kOpenSendHandle = 9;
 constexpr uint64_t kReceiveWithSender = 10;
 constexpr uint64_t kOpenSendHandleWithOwner = 11;
+constexpr uint64_t kHeapExpand = 18;
 constexpr uint64_t kYield = 1;
 constexpr uint64_t kPoll = 4;
 constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
@@ -33,6 +36,7 @@ constexpr uint32_t kMaximumFilesystemBindings = 16;
 constexpr uint32_t kMaximumBlockServiceBindings = 16;
 constexpr uint32_t kMaximumFileIdentities = 256;
 constexpr uint32_t kMaximumV2FolderIdentities = 512;
+constexpr uint32_t kMaximumPermissionPolicyBytes = 64 * 1024;
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
               uint64_t third = 0, uint64_t fourth = 0, uint64_t fifth = 0) {
@@ -147,6 +151,10 @@ uint32_t g_filesystem_reply_endpoint = 0;
 uint64_t g_next_list_token = 1;
 uint64_t g_next_open_token = 1;
 uint64_t g_next_file_identity = 1;
+uint32_t g_next_internal_request_id = 0x80000000u;
+ooos::PermissionPolicy g_permission_policy{};
+ooos::ValueDocument g_permission_document{};
+bool g_permission_policy_loaded = false;
 uint8_t g_request_buffer[ooos::module::kVfsObjectMaximumMessageBytes];
 uint8_t g_reply_buffer[ooos::module::kVfsObjectMaximumMessageBytes];
 uint8_t g_object_reply_payload[
@@ -410,6 +418,8 @@ void FillRoute(ooos::FolderId folder, ooos::FolderReplyMessage* reply) {
 bool FilesystemCall(ooos::ServiceId service_endpoint,
                     const ooos::module::FilesystemRequest& request,
                     ooos::module::FilesystemReply* reply);
+bool LoadPermissionPolicyFromMount(ooos::ServiceId service_endpoint,
+                                   uint32_t mount_instance);
 bool PopulateDirectory(ooos::ServiceId service, uint32_t mount_instance,
                        ooos::FolderTree* folders, ooos::FolderId folder,
                        const char* path,
@@ -510,7 +520,14 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
   reply.version = ooos::kFolderProtocolVersion;
   reply.request_id = request.request_id;
   reply.status = ooos::ServiceStatus::kInvalidMount;
-  if (g_process_credentials.Find(sender) == nullptr) {
+  const bool policy_independent_namespace_request =
+      request.request == ooos::FolderRequest::kCreate ||
+      request.request == ooos::FolderRequest::kLookup ||
+      request.request == ooos::FolderRequest::kMount ||
+      request.request == ooos::FolderRequest::kLookupPath;
+  if (g_process_credentials.Find(sender) == nullptr ||
+      (!g_permission_policy_loaded &&
+       !policy_independent_namespace_request)) {
     reply.status = ooos::ServiceStatus::kPermissionDenied;
   } else {
     switch (request.request) {
@@ -601,6 +618,22 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
                                         "", 0, 0);
           }
         }
+        if (mounted && binding->protocol_version ==
+                           ooos::kFilesystemProtocolVersion1) {
+          char mount_path[ooos::module::kFilesystemMaximumPath + 1]{};
+          uint32_t mount_path_length = 0;
+          const bool is_boot_mount =
+              g_vfs.folders.RelativePath(
+                  g_vfs.folders.Root(), request.folder, mount_path,
+                  sizeof(mount_path), &mount_path_length) ==
+                  ooos::ServiceStatus::kOk &&
+              mount_path_length == 5 && mount_path[0] == 'e' &&
+              mount_path[1] == 'r' && mount_path[2] == 'o' &&
+              mount_path[3] == 'f' && mount_path[4] == 's';
+          if (is_boot_mount &&
+              !LoadPermissionPolicyFromMount(request.service, instance))
+            mounted = false;
+        }
         if (!mounted) {
           if (binding->protocol_version ==
               ooos::kFilesystemProtocolVersion2) {
@@ -667,11 +700,13 @@ bool HandleFileRequest(const uint8_t* input, uint32_t input_length,
   ooos::module::VfsFileReply reply{};
   reply.version = ooos::module::kVfsFileProtocolVersion;
   reply.request_id = request.request_id;
-  reply.status = g_process_credentials.Find(sender) == nullptr
+  reply.status = !g_permission_policy_loaded ||
+                         g_process_credentials.Find(sender) == nullptr
                      ? ooos::module::FilesystemStatus::kPermissionDenied
                      : ooos::module::FilesystemStatus::kNotFound;
   ooos::FolderId folder = 0;
-  if (g_process_credentials.Find(sender) != nullptr &&
+  if (g_permission_policy_loaded &&
+      g_process_credentials.Find(sender) != nullptr &&
       ResolvePath(g_vfs.folders.Root(), request.path, &folder, nullptr) ==
       ooos::ServiceStatus::kOk) {
     ooos::MountInfo mount{};
@@ -1963,7 +1998,8 @@ bool HandleObjectRequest(const uint8_t* input, uint32_t input_length,
   ooos::module::VfsObjectReply reply{};
   ooos::module::VfsObjectDispatchStatus dispatch =
       ooos::module::VfsObjectDispatchStatus::kOk;
-  if (g_process_credentials.Find(sender) == nullptr) {
+  if (!g_permission_policy_loaded ||
+      g_process_credentials.Find(sender) == nullptr) {
     reply.version = ooos::module::kVfsObjectProtocolVersion;
     reply.request_id = request.request_id;
     reply.status = ooos::module::VfsObjectStatus::kPermissionDenied;
@@ -2097,6 +2133,96 @@ bool FilesystemCall(ooos::ServiceId service_endpoint,
           ooos::module::FilesystemProtocolStatus::kOk &&
       reply->request_id == outgoing.request_id;
   return decoded;
+}
+
+void* AllocatePolicyDocument(void*, uint64_t size, uint64_t alignment) {
+  if (size == 0 || alignment == 0 || (alignment & (alignment - 1)) != 0 ||
+      size > UINT64_MAX - (alignment - 1))
+    return nullptr;
+  uint64_t base = 0;
+  if (Call(kHeapExpand, size + alignment - 1,
+           reinterpret_cast<uint64_t>(&base)) != 0 ||
+      base == 0 || base > UINT64_MAX - (alignment - 1))
+    return nullptr;
+  return reinterpret_cast<void*>((base + alignment - 1) & ~(alignment - 1));
+}
+
+void ReleasePolicyDocument(void*, void*, uint64_t, uint64_t) {}
+
+uint32_t NextInternalRequestId() {
+  if (g_next_internal_request_id == UINT32_MAX) return 0;
+  return g_next_internal_request_id++;
+}
+
+bool LoadPermissionPolicyFromMount(ooos::ServiceId service_endpoint,
+                                   uint32_t mount_instance) {
+  if (g_permission_policy_loaded) return true;
+  ooos::module::FilesystemRequest lookup{};
+  lookup.request_id = NextInternalRequestId();
+  if (lookup.request_id == 0) return false;
+  lookup.operation = ooos::module::FilesystemOperation::kLookup;
+  lookup.mount_instance = mount_instance;
+  lookup.path_length = 13;
+  const char path[] = "configuration";
+  for (uint32_t i = 0; i < lookup.path_length; ++i) lookup.path[i] = path[i];
+  lookup.name_length = 15;
+  const char name[] = "permissions.oov";
+  for (uint32_t i = 0; i < lookup.name_length; ++i) lookup.name[i] = name[i];
+  ooos::module::FilesystemReply found{};
+  if (!FilesystemCall(service_endpoint, lookup, &found) ||
+      found.status != ooos::module::FilesystemStatus::kOk ||
+      found.entry_type != ooos::module::FilesystemEntryType::kFile ||
+      found.object == 0 || found.total_length == 0 ||
+      found.total_length > kMaximumPermissionPolicyBytes)
+    return false;
+
+  uint64_t file_address = 0;
+  if (Call(kHeapExpand, found.total_length,
+           reinterpret_cast<uint64_t>(&file_address)) != 0 ||
+      file_address == 0)
+    return false;
+  auto* bytes = reinterpret_cast<uint8_t*>(file_address);
+  uint32_t offset = 0;
+  while (offset < found.total_length) {
+    ooos::module::FilesystemRequest read{};
+    read.request_id = NextInternalRequestId();
+    if (read.request_id == 0) return false;
+    read.operation = ooos::module::FilesystemOperation::kRead;
+    read.mount_instance = mount_instance;
+    read.object = found.object;
+    read.offset = offset;
+    const uint32_t remaining = found.total_length - offset;
+    read.maximum_result_length =
+        remaining < ooos::module::kFilesystemMaximumDataBytes
+            ? remaining
+            : ooos::module::kFilesystemMaximumDataBytes;
+    ooos::module::FilesystemReply part{};
+    if (!FilesystemCall(service_endpoint, read, &part) ||
+        part.status != ooos::module::FilesystemStatus::kOk ||
+        part.total_length != found.total_length || part.data_length == 0 ||
+        part.data_length > read.maximum_result_length)
+      return false;
+    for (uint32_t i = 0; i < part.data_length; ++i)
+      bytes[offset + i] = part.data[i];
+    offset += part.data_length;
+  }
+
+  const ooos::ValueAllocator allocator{nullptr, AllocatePolicyDocument,
+                                       ReleasePolicyDocument};
+  ooos::ValueDocument document{};
+  const ooos::SerializationLimits limits{8, 512};
+  if (ooos::DeserializeValue(bytes, found.total_length, allocator, &document,
+                             limits) != ooos::SerializationStatus::kOk)
+    return false;
+  ooos::PermissionPolicy policy{};
+  if (!ooos::DecodePermissionPolicy(document.root, &policy)) {
+    ooos::ReleaseValueDocument(allocator, &document);
+    return false;
+  }
+  g_permission_document = document;
+  g_permission_policy = policy;
+  g_permission_policy_loaded = true;
+  return true;
 }
 
 bool FilesystemV2Call(

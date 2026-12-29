@@ -486,3 +486,13 @@ launcher. The launcher owns mapping, startup-info creation, discovery-endpoint
 inheritance, and scheduling. Keep the userspace disk read in libc/VFS and keep
 the kernel unaware of OOFS paths. The console demo's one-shot lookup runs only
 after the storage smoke has mounted OOFS, avoiding retries in ordinary boots.
+
+## 2026-12-29 Public permission configuration
+
+Read `configuration/permissions.oov` through the existing mounted filesystem
+protocol in bounded chunks. Keep the decoded `ValueDocument` alive for as long
+as `PermissionTokenOrder` borrows its dominance matrix. The userspace
+allocator adapter may round up only for alignment and must fail cleanly on
+overflow or heap exhaustion. Before policy load, allow only the credentialed
+namespace operations required to establish the EROFS mount; keep file and v4
+object access closed until decode succeeds.

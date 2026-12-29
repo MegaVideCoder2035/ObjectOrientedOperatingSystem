@@ -1008,3 +1008,14 @@ behavior was not exercised in QEMU during this review.
 - Codec tests cover round trips at the 128-token limit and malformed bounds;
   VFS table tests cover idempotence, conflicts, removal, and capacity. `make
   test`, `make check`, and `git diff --check` pass.
+
+## Public permission configuration loading review (2026-12-29)
+
+- Finding 95 (fixed): VFS needs the EROFS mount to read its shared permission
+  policy, while the boot smoke client creates the mount-point namespace entries
+  before issuing that mount. A blanket pre-policy request gate prevented this
+  bootstrap. VFS now permits only credentialed namespace setup operations
+  before policy load; file reads and v4 object requests remain denied until
+  `/configuration/permissions.oov` is read and decoded.
+- Policy loading uses bounded filesystem reads and a retained allocator-backed
+  document. `make test` and the QEMU check validate the codec and boot path.

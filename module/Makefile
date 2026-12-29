@@ -207,6 +207,8 @@ $(BUILD)/vfs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/vfs.cpp \
 	$(ROOT)/module/include/ooos/vfs_object_protocol.h \
 	$(ROOT)/module/include/ooos/vfs_object_dispatcher.h \
 	$(ROOT)/module/include/ooos/vfs_credentials.h \
+	$(ROOT)/core/include/ooos/permissions.h \
+	$(ROOT)/core/include/ooos/serialization.h \
 	$(ROOT)/core/include/ooos/kernel_event_protocol.h \
 	$(ROOT)/kernel/include/ooos/folder_protocol.h \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h | $(BUILD)
@@ -261,6 +263,15 @@ $(BUILD)/erofs_runtime.o: $(ROOT)/core/runtime.cpp \
 	$(ROOT)/core/include/core/runtime.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/serialization.o: $(ROOT)/core/serialization.cpp \
+	$(ROOT)/core/include/ooos/serialization.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/permissions.o: $(ROOT)/core/permissions.cpp \
+	$(ROOT)/core/include/ooos/permissions.h \
+	$(ROOT)/core/include/ooos/serialization.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/folder_protocol.o: $(ROOT)/kernel/folder_protocol.cpp \
 	$(ROOT)/kernel/include/ooos/folder_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
@@ -272,6 +283,7 @@ $(BUILD)/vfs.elf: $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 	$(BUILD)/vfs_file_protocol.o $(BUILD)/vfs_object_protocol.o \
 	$(BUILD)/vfs_object_operations.o $(BUILD)/vfs_object_dispatcher.o \
 	$(BUILD)/filesystem_v2_protocol.o \
+	$(BUILD)/permissions.o $(BUILD)/serialization.o \
 	$(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
@@ -280,6 +292,7 @@ $(BUILD)/vfs.elf: $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 		$(BUILD)/vfs_file_protocol.o $(BUILD)/vfs_object_protocol.o \
 		$(BUILD)/vfs_object_operations.o $(BUILD)/vfs_object_dispatcher.o \
 		$(BUILD)/filesystem_v2_protocol.o \
+		$(BUILD)/permissions.o $(BUILD)/serialization.o \
 		$(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 

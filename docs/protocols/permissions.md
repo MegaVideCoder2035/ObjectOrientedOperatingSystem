@@ -1,8 +1,8 @@
 # Boot Permission Policy (version 1)
 
 Status: implemented for the bootstrap token order. The build generates this
-file into embedded EROFS, and the kernel loads and validates it before the
-first ring-3 process starts. The file uses the shared
+file into embedded EROFS, and both the kernel and VFS read and validate it
+before user-facing filesystem requests are accepted. The file uses the shared
 `core/` serialized-value format. It is boot policy data, not a service message.
 
 ## Location and lifetime
@@ -10,13 +10,25 @@ first ring-3 process starts. The file uses the shared
 The EROFS-relative path is `configuration/permissions.oov`, visible through
 the current VFS mount as `/erofs/configuration/permissions.oov`. The kernel
 reads and validates this small file during boot, before it creates the first
-ring-3 process. The decoded value document remains alive while the kernel uses
-its borrowed dominance-matrix bytes. A malformed or unsupported policy stops
-boot before services or applications start.
+ring-3 process. VFS independently reads the same file through the mounted EROFS
+filesystem protocol and retains its decoded document for its service lifetime.
+The decoded value document remains alive while either consumer uses its
+borrowed dominance-matrix bytes. A malformed or unsupported policy stops boot;
+VFS also refuses file and v4 object requests if its load fails. Credentialed
+namespace setup remains available before the initial EROFS mount so VFS can
+establish the route needed to read the policy.
 
-This narrow read is part of boot policy initialization. It does not give the
-kernel VFS namespace or general filesystem responsibilities. The ring-3 VFS
-continues to mount EROFS and serve ordinary reads.
+The kernel's narrow read is part of boot policy initialization. It does not
+give the kernel VFS namespace or general filesystem responsibilities. VFS
+loads the policy via its regular EROFS mount and filesystem request path, so
+both consumers use the same public configuration source.
+
+All user and permission configuration belongs under the public `/configuration`
+directory. Account metadata, token orders, grants, and resource-share policy
+must be readable as configuration data. Passwords must never be stored in
+plaintext; account records may contain password hashes only. Hash algorithms,
+salting, and account-file format remain to be specified before authentication
+records are implemented.
 
 ## Value shape
 
@@ -60,6 +72,12 @@ order and reject empty or unknown token sets.
 - Kernel startup integration and EROFS packaging: `kernel/kernel.cpp` and
   `kernel/Makefile`.
 - Host coverage: `tests/unit/object/permissions_test.cpp`.
+
+VFS policy loading uses bounded v1 filesystem reads (at most 45 bytes per
+request) and caps the encoded file at 64 KiB. It decodes with a heap-backed
+`ValueAllocator` and retains the document because the policy order borrows the
+dominance matrix from it. This is policy loading only; VFS grant enforcement
+remains the next step.
 
 `ProcessTable` retains the validated order and initializes the kernel root
 with the configured strongest token. Each `ProcessInfo` stores a bounded,
