@@ -7,7 +7,11 @@ namespace ooos::core {
 
 constexpr uint8_t kKernelEventVersion = 1;
 constexpr uint32_t kKernelEventHeaderBytes = 12;
-constexpr uint32_t kKernelEventMaximumPayloadBytes = 32;
+constexpr uint32_t kKernelEventMaximumTokenCount = 128;
+constexpr uint32_t kProcessCredentialSnapshotHeaderBytes = 20;
+constexpr uint32_t kKernelEventMaximumPayloadBytes =
+    kProcessCredentialSnapshotHeaderBytes +
+    2 * kKernelEventMaximumTokenCount * sizeof(uint32_t);
 constexpr uint32_t kKernelEventMaximumBytes =
     kKernelEventHeaderBytes + kKernelEventMaximumPayloadBytes;
 
@@ -16,6 +20,7 @@ enum class KernelEventKind : uint8_t {
   kFilesystemBindingAvailable = 2,
   kBlockServiceBindingAvailable = 3,
   kDeviceInterrupt = 4,
+  kProcessCredentialsAvailable = 5,
 };
 
 constexpr uint32_t KernelEventMask(KernelEventKind kind) {
@@ -60,6 +65,136 @@ struct DeviceInterruptEvent {
   uint8_t reserved[3];
 };
 
+struct ProcessCredentialsAvailableEvent {
+  uint64_t process_id = 0;
+  uint64_t user_id = 0;
+  uint32_t user_token_count = 0;
+  uint32_t process_token_count = 0;
+  uint32_t user_tokens[kKernelEventMaximumTokenCount]{};
+  uint32_t process_tokens[kKernelEventMaximumTokenCount]{};
+};
+
+inline bool EncodeProcessCredentialsPayload(
+    const ProcessCredentialsAvailableEvent& event, uint8_t* output,
+    uint32_t capacity, uint32_t* output_bytes) {
+  if (output == nullptr || output_bytes == nullptr || event.process_id == 0 ||
+      event.user_id == 0 || event.user_token_count == 0 ||
+      event.user_token_count > kKernelEventMaximumTokenCount ||
+      event.process_token_count == 0 ||
+      event.process_token_count > kKernelEventMaximumTokenCount) {
+    return false;
+  }
+  const uint32_t length = kProcessCredentialSnapshotHeaderBytes +
+                          (event.user_token_count +
+                           event.process_token_count) * sizeof(uint32_t);
+  if (capacity < length) return false;
+  for (uint32_t index = 0; index < 8; ++index) {
+    output[index] = static_cast<uint8_t>(event.process_id >> (index * 8));
+    output[8 + index] = static_cast<uint8_t>(event.user_id >> (index * 8));
+  }
+  output[16] = static_cast<uint8_t>(event.user_token_count);
+  output[17] = static_cast<uint8_t>(event.user_token_count >> 8);
+  output[18] = static_cast<uint8_t>(event.process_token_count);
+  output[19] = static_cast<uint8_t>(event.process_token_count >> 8);
+  uint32_t offset = kProcessCredentialSnapshotHeaderBytes;
+  for (uint32_t index = 0; index < event.user_token_count; ++index) {
+    if (event.user_tokens[index] == 0) return false;
+    for (uint32_t byte = 0; byte < 4; ++byte)
+      output[offset + byte] =
+          static_cast<uint8_t>(event.user_tokens[index] >> (byte * 8));
+    offset += 4;
+  }
+  for (uint32_t index = 0; index < event.process_token_count; ++index) {
+    if (event.process_tokens[index] == 0) return false;
+    for (uint32_t byte = 0; byte < 4; ++byte)
+      output[offset + byte] =
+          static_cast<uint8_t>(event.process_tokens[index] >> (byte * 8));
+    offset += 4;
+  }
+  *output_bytes = length;
+  return true;
+}
+
+inline bool ValidateProcessCredentialsPayload(const uint8_t* input,
+                                             uint32_t length) {
+  if (input == nullptr ||
+      length < kProcessCredentialSnapshotHeaderBytes) {
+    return false;
+  }
+  uint64_t process_id = 0;
+  uint64_t user_id = 0;
+  for (uint32_t index = 0; index < 8; ++index) {
+    process_id |= static_cast<uint64_t>(input[index]) << (index * 8);
+    user_id |= static_cast<uint64_t>(input[8 + index]) << (index * 8);
+  }
+  const uint32_t user_token_count = static_cast<uint32_t>(input[16]) |
+                                    (static_cast<uint32_t>(input[17]) << 8);
+  const uint32_t process_token_count = static_cast<uint32_t>(input[18]) |
+                                       (static_cast<uint32_t>(input[19]) << 8);
+  if (process_id == 0 || user_id == 0 || user_token_count == 0 ||
+      user_token_count > kKernelEventMaximumTokenCount ||
+      process_token_count == 0 ||
+      process_token_count > kKernelEventMaximumTokenCount ||
+      length != kProcessCredentialSnapshotHeaderBytes +
+                    (user_token_count + process_token_count) *
+                        sizeof(uint32_t)) {
+    return false;
+  }
+  uint32_t offset = kProcessCredentialSnapshotHeaderBytes;
+  for (uint32_t index = 0; index < user_token_count; ++index) {
+    uint32_t token = 0;
+    for (uint32_t byte = 0; byte < 4; ++byte)
+      token |= static_cast<uint32_t>(input[offset + byte]) << (byte * 8);
+    if (token == 0) return false;
+    offset += 4;
+  }
+  for (uint32_t index = 0; index < process_token_count; ++index) {
+    uint32_t token = 0;
+    for (uint32_t byte = 0; byte < 4; ++byte)
+      token |= static_cast<uint32_t>(input[offset + byte]) << (byte * 8);
+    if (token == 0) return false;
+    offset += 4;
+  }
+  return true;
+}
+
+inline bool DecodeProcessCredentialsPayload(
+    const uint8_t* input, uint32_t length,
+    ProcessCredentialsAvailableEvent* event) {
+  if (event == nullptr || !ValidateProcessCredentialsPayload(input, length))
+    return false;
+  uint64_t process_id = 0;
+  uint64_t user_id = 0;
+  for (uint32_t index = 0; index < 8; ++index) {
+    process_id |= static_cast<uint64_t>(input[index]) << (index * 8);
+    user_id |= static_cast<uint64_t>(input[8 + index]) << (index * 8);
+  }
+  const uint32_t user_token_count = static_cast<uint32_t>(input[16]) |
+                                    (static_cast<uint32_t>(input[17]) << 8);
+  const uint32_t process_token_count = static_cast<uint32_t>(input[18]) |
+                                       (static_cast<uint32_t>(input[19]) << 8);
+  event->process_id = process_id;
+  event->user_id = user_id;
+  event->user_token_count = user_token_count;
+  event->process_token_count = process_token_count;
+  uint32_t offset = kProcessCredentialSnapshotHeaderBytes;
+  for (uint32_t index = 0; index < user_token_count; ++index) {
+    event->user_tokens[index] = 0;
+    for (uint32_t byte = 0; byte < 4; ++byte)
+      event->user_tokens[index] |=
+          static_cast<uint32_t>(input[offset + byte]) << (byte * 8);
+    offset += 4;
+  }
+  for (uint32_t index = 0; index < process_token_count; ++index) {
+    event->process_tokens[index] = 0;
+    for (uint32_t byte = 0; byte < 4; ++byte)
+      event->process_tokens[index] |=
+          static_cast<uint32_t>(input[offset + byte]) << (byte * 8);
+    offset += 4;
+  }
+  return true;
+}
+
 inline bool EncodeKernelEvent(KernelEventKind kind, uint64_t sequence,
                               const uint8_t* payload, uint32_t payload_bytes,
                               uint8_t* output, uint32_t capacity,
@@ -81,13 +216,22 @@ inline bool EncodeKernelEvent(KernelEventKind kind, uint64_t sequence,
        payload_bytes != 32) ||
       (event_kind == static_cast<uint8_t>(KernelEventKind::kDeviceInterrupt) &&
        payload_bytes != 8) ||
+      (event_kind == static_cast<uint8_t>(
+                         KernelEventKind::kProcessCredentialsAvailable) &&
+       payload_bytes < kProcessCredentialSnapshotHeaderBytes) ||
       (event_kind != static_cast<uint8_t>(KernelEventKind::kProcessExited) &&
        event_kind != static_cast<uint8_t>(
                          KernelEventKind::kFilesystemBindingAvailable) &&
        event_kind != static_cast<uint8_t>(
                          KernelEventKind::kBlockServiceBindingAvailable) &&
-       event_kind != static_cast<uint8_t>(KernelEventKind::kDeviceInterrupt))) {
+       event_kind != static_cast<uint8_t>(KernelEventKind::kDeviceInterrupt) &&
+       event_kind != static_cast<uint8_t>(
+                         KernelEventKind::kProcessCredentialsAvailable))) {
     return false;
+  }
+  if (kind == KernelEventKind::kProcessCredentialsAvailable) {
+    if (!ValidateProcessCredentialsPayload(payload, payload_bytes))
+      return false;
   }
   output[0] = kKernelEventVersion;
   output[1] = static_cast<uint8_t>(kind);
@@ -107,7 +251,7 @@ inline bool DecodeKernelEvent(const uint8_t* input, uint32_t length,
       length < kKernelEventHeaderBytes || input[0] != kKernelEventVersion ||
       input[1] < static_cast<uint8_t>(KernelEventKind::kProcessExited) ||
       input[1] > static_cast<uint8_t>(
-                     KernelEventKind::kDeviceInterrupt)) {
+                     KernelEventKind::kProcessCredentialsAvailable)) {
     return false;
   }
   const uint32_t payload_bytes = static_cast<uint32_t>(input[2]) |
@@ -125,8 +269,18 @@ inline bool DecodeKernelEvent(const uint8_t* input, uint32_t length,
                        KernelEventKind::kBlockServiceBindingAvailable) &&
        payload_bytes != 32) ||
       (input[1] == static_cast<uint8_t>(KernelEventKind::kDeviceInterrupt) &&
-       payload_bytes != 8)) {
+       payload_bytes != 8) ||
+      (input[1] == static_cast<uint8_t>(
+                       KernelEventKind::kProcessCredentialsAvailable) &&
+       payload_bytes < kProcessCredentialSnapshotHeaderBytes)) {
     return false;
+  }
+  if (input[1] == static_cast<uint8_t>(
+                      KernelEventKind::kProcessCredentialsAvailable)) {
+    if (!ValidateProcessCredentialsPayload(input + kKernelEventHeaderBytes,
+                                           payload_bytes)) {
+      return false;
+    }
   }
   uint64_t sequence = 0;
   for (uint32_t index = 0; index < 8; ++index)

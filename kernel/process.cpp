@@ -156,6 +156,37 @@ bool ProcessTable::CanAccessObject(ProcessId process_id,
       caller->info.permission_tokens.count, operation);
 }
 
+bool ProcessTable::GetCredentialSnapshot(
+    ProcessId process_id, ProcessCredentialSnapshot* snapshot) const {
+  if (snapshot == nullptr) return false;
+  for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
+    const Slot& slot = slots_[index];
+    if (!slot.occupied || slot.info.id != process_id ||
+        !IsLive(slot.info) || slot.info.privilege != Privilege::kUser) {
+      continue;
+    }
+    *snapshot = ProcessCredentialSnapshot{
+        slot.info.id, slot.info.user_id, slot.user_permission_tokens,
+        slot.info.permission_tokens};
+    return true;
+  }
+  return false;
+}
+
+bool ProcessTable::GetLiveCredentialSnapshotAt(
+    uint32_t slot_index, ProcessCredentialSnapshot* snapshot) const {
+  if (snapshot == nullptr || slot_index >= kMaximumProcesses) return false;
+  const Slot& slot = slots_[slot_index];
+  if (!slot.occupied || !IsLive(slot.info) ||
+      slot.info.privilege != Privilege::kUser) {
+    return false;
+  }
+  *snapshot = ProcessCredentialSnapshot{
+      slot.info.id, slot.info.user_id, slot.user_permission_tokens,
+      slot.info.permission_tokens};
+  return true;
+}
+
 ProcessStatus ProcessTable::SetState(ProcessId process_id, ProcessState state) {
   for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
     if (slots_[index].occupied && slots_[index].info.id == process_id) {

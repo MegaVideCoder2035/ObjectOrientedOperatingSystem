@@ -468,6 +468,10 @@ both sets from trusted state; a successful process check alone is insufficient.
 Keep the user-token snapshot in the private process-table slot rather than
 `ProcessInfo`: the latter is copied through scheduler and syscall paths, so
 adding a second maximum-sized token set there creates avoidable hot-path work.
+The private VFS credential event is length-checked against both token counts
+before any snapshot is stored. Preserve its 128-token bound and keep duplicate
+process IDs idempotent only when the entire snapshot matches; a conflicting
+snapshot must fail closed.
 Object READ, WRITE, and EXECUTE grants are bounded token lists. An empty list
 denies access; unknown or oversized entries fail validation. Keep policy data
 out of the on-disk C++ layout and define a versioned serialized representation

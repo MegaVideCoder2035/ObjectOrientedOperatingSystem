@@ -17,10 +17,13 @@ declared payload:
 | 1 | 1 | Event kind |
 | 2 | 2 | Payload length |
 | 4 | 8 | Nonzero sequence number |
-| 12 | variable | Event payload, at most 32 bytes |
+| 12 | variable | Event payload, at most 1,044 bytes |
 
 Unknown versions, kinds, lengths, or zero sequence numbers are invalid. The
-shared codec is `core/include/ooos/kernel_event_protocol.h`.
+shared codec is `core/include/ooos/kernel_event_protocol.h`. The larger event
+bound supports one complete credential snapshot with up to 128 user tokens
+and 128 process tokens; other event kinds retain their existing exact payload
+sizes.
 
 ## Event kinds
 
@@ -30,6 +33,7 @@ shared codec is `core/include/ooos/kernel_event_protocol.h`.
 | `2` FilesystemBindingAvailable | Endpoint ID u32, owner process ID u64, filesystem protocol version u16, reserved u16 zero, binding ID u64 and nonzero |
 | `3` BlockServiceBindingAvailable | Endpoint ID u32, owner process ID u64, block protocol version u16, reserved u16 zero, kernel-issued device identity u64, binding ID u64; all identity fields are nonzero |
 | `4` DeviceInterrupt | Kernel-issued device identity u32, IRQ line u8 from 0 to 15, three reserved zero bytes |
+| `5` ProcessCredentialsAvailable | Process ID u64, user ID u64, user-token count u16, process-token count u16, then each token set as u32 token IDs |
 
 Process-exit notifications let subscribed services release state owned by an
 exited client and observe its u32 exit status. The status is supplied to
@@ -46,6 +50,13 @@ endpoint. IRQ handlers publish into the bounded deferred queue; the normal
 timer/syscall event pump delivers messages after interrupt acknowledgement.
 The PS/2 module receives IRQ1 notifications, then reads controller status and
 data through its scoped port capability. The kernel does not read scan bytes.
+The process-credential event is sent only to VFS. It contains the process's
+kernel-owned user ID, launch-time user-token snapshot, and delegated
+process-token snapshot. The event is published after a child launch and when
+VFS subscribes, which seeds VFS with all currently live user processes. VFS
+accepts only the kernel sender, stores the snapshot by process ID, rejects a
+conflicting duplicate, and removes it on the corresponding process-exit
+event. Process IDs are not reused during a kernel lifetime.
 
 ## Delivery and backpressure
 

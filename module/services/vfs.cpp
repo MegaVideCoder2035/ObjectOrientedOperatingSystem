@@ -11,6 +11,7 @@
 #include "ooos/vfs_object_operations.h"
 #include "ooos/vfs_object_protocol.h"
 #include "ooos/vfs_namespace.h"
+#include "ooos/vfs_credentials.h"
 #include "ooos/wire.h"
 
 namespace {
@@ -140,6 +141,7 @@ FilesystemHandleState g_filesystem_handles[kMaximumFilesystemHandles];
 TrustedFilesystemBindingState g_filesystem_bindings[kMaximumFilesystemBindings];
 TrustedBlockServiceBindingState
     g_block_service_bindings[kMaximumBlockServiceBindings];
+ooos::module::VfsCredentialTable g_process_credentials;
 uint32_t g_filesystem_reply_receive = kInvalidHandle;
 uint32_t g_filesystem_reply_endpoint = 0;
 uint64_t g_next_list_token = 1;
@@ -508,7 +510,10 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
   reply.version = ooos::kFolderProtocolVersion;
   reply.request_id = request.request_id;
   reply.status = ooos::ServiceStatus::kInvalidMount;
-  switch (request.request) {
+  if (g_process_credentials.Find(sender) == nullptr) {
+    reply.status = ooos::ServiceStatus::kPermissionDenied;
+  } else {
+    switch (request.request) {
     case ooos::FolderRequest::kCreate:
       reply.status = g_vfs.folders.Create(request.folder, request.name,
                                           &reply.folder);
@@ -629,6 +634,7 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
       if (reply.status == ooos::ServiceStatus::kOk)
         reply.endpoint = reply.service;
       break;
+    }
   }
   const bool encoded =
       ooos::EncodeFolderReply(reply, output, output_capacity, output_length) ==
@@ -661,9 +667,12 @@ bool HandleFileRequest(const uint8_t* input, uint32_t input_length,
   ooos::module::VfsFileReply reply{};
   reply.version = ooos::module::kVfsFileProtocolVersion;
   reply.request_id = request.request_id;
-  reply.status = ooos::module::FilesystemStatus::kNotFound;
+  reply.status = g_process_credentials.Find(sender) == nullptr
+                     ? ooos::module::FilesystemStatus::kPermissionDenied
+                     : ooos::module::FilesystemStatus::kNotFound;
   ooos::FolderId folder = 0;
-  if (ResolvePath(g_vfs.folders.Root(), request.path, &folder, nullptr) ==
+  if (g_process_credentials.Find(sender) != nullptr &&
+      ResolvePath(g_vfs.folders.Root(), request.path, &folder, nullptr) ==
       ooos::ServiceStatus::kOk) {
     ooos::MountInfo mount{};
     if (FindMount(folder, &mount) == ooos::ServiceStatus::kOk) {
@@ -1794,6 +1803,15 @@ void HandleKernelEventNotification(const uint8_t* bytes, uint32_t length,
     return;
   }
   if (wire_event.kind ==
+      ooos::core::KernelEventKind::kProcessCredentialsAvailable) {
+    ooos::core::ProcessCredentialsAvailableEvent credentials;
+    if (ooos::core::DecodeProcessCredentialsPayload(
+            wire_event.payload, wire_event.payload_bytes, &credentials)) {
+      (void)g_process_credentials.Store(credentials);
+    }
+    return;
+  }
+  if (wire_event.kind ==
       ooos::core::KernelEventKind::kFilesystemBindingAvailable) {
     ooos::core::FilesystemBindingAvailableEvent binding{};
     if (!ooos::core::DecodeFilesystemBindingPayload(
@@ -1879,6 +1897,7 @@ void HandleKernelEventNotification(const uint8_t* bytes, uint32_t length,
                                                &event)) {
     return;
   }
+  (void)g_process_credentials.Remove(event.process_id);
   for (uint32_t index = 0; index < kMaximumOpenTokens; ++index) {
     if (g_open_tokens[index].occupied &&
         g_open_tokens[index].owner == event.process_id) {
@@ -1942,10 +1961,19 @@ bool HandleObjectRequest(const uint8_t* input, uint32_t input_length,
   }
 
   ooos::module::VfsObjectReply reply{};
-  const ooos::module::VfsObjectDispatchStatus dispatch =
-      ooos::module::DispatchVfsObjectRequest(
-          input, input_length, sender, reply_owner,
-          HandleObjectOperation, nullptr, &reply);
+  ooos::module::VfsObjectDispatchStatus dispatch =
+      ooos::module::VfsObjectDispatchStatus::kOk;
+  if (g_process_credentials.Find(sender) == nullptr) {
+    reply.version = ooos::module::kVfsObjectProtocolVersion;
+    reply.request_id = request.request_id;
+    reply.status = ooos::module::VfsObjectStatus::kPermissionDenied;
+    reply.payload_length = 0;
+    reply.payload = nullptr;
+  } else {
+    dispatch = ooos::module::DispatchVfsObjectRequest(
+        input, input_length, sender, reply_owner, HandleObjectOperation,
+        nullptr, &reply);
+  }
   const bool encoded =
       dispatch == ooos::module::VfsObjectDispatchStatus::kOk &&
       ooos::module::EncodeVfsObjectReply(reply, output, output_capacity,

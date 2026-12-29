@@ -19,6 +19,7 @@ SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/erofs_file_system.o \
 	$(BUILD)/vfs.o $(BUILD)/folder_service.o $(BUILD)/file_service.o \
 	$(BUILD)/service_manager.o $(BUILD)/process_stubs.o
+SHARED_OBJECTS += $(BUILD)/kernel_event_dispatcher.o
 
 SHARED_OBJECTS += $(BUILD)/filesystem_protocol.o
 SHARED_OBJECTS += $(BUILD)/filesystem_v2_protocol.o
@@ -271,6 +272,11 @@ $(BUILD)/process_create_protocol.o: \
 
 $(BUILD)/process_stubs.o: $(ROOT)/tests/unit/support/process_stubs.cpp \
 	$(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/kernel_event_dispatcher.o: $(ROOT)/kernel/kernel_event_dispatcher.cpp \
+	$(ROOT)/kernel/include/ooos/kernel_event_dispatcher.h \
+	$(ROOT)/core/include/ooos/kernel_event_protocol.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/service.o: $(ROOT)/kernel/service.cpp \

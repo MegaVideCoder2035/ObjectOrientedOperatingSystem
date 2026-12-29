@@ -263,6 +263,12 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     Superuser is never created explicitly, but precreated by installer or inbuilt into the (bootable) image.
 
 44. Token to resource permission table should be given by configuration.
+
+45. User and process credentials are trusted kernel state. Applications cannot
+    name their own identity or submit token lists. The kernel sends VFS a
+    private launch-time credential snapshot bound to the sender process ID;
+    VFS removes it when the kernel reports that process has exited. A process
+    retains its launch-time user-token snapshot for its lifetime.
     Service permission semantics of tokens is initially given by the configuration, but while system is running, is stored in service processes' metadata.
     File and directory permissions are held in the VFS node's metadata (stored on disk in this or that way depending on the concrete filesystem).
 

@@ -324,15 +324,21 @@ attached to processes; account records and session assignment are not yet
 implemented. Users use monotonic persistent u64 IDs, are never reused, and
 form an immutable single-parent tree. VFS enforcement and resource accounting
 are not yet connected. No resource quota is currently enforced.
+After VFS subscribes to kernel events, it receives an initial snapshot for
+each live user process and a new snapshot after later launches. The event is
+bound to the kernel sender and carries the immutable user and process token
+sets; process-exit delivery removes the cached snapshot. VFS has not yet
+connected these snapshots to READ/WRITE/EXECUTE request enforcement.
 
 Services, modules, and drivers run at ring 3 with separate address spaces.
 They request hardware operations from the kernel through per-device capability
 handles, which limit access to the assigned device and allowed operations. The
 kernel performs privileged access. Ring-0 process creation is kernel-only in
-the current process table; no ring-0 driver exception is planned. The next
-permission work adds validated process token sets and parent-authorized token
-delegation, then checks user and process authority at object and VFS
-boundaries. The root kernel thread is the root of the process object tree.
+the current process table; no ring-0 driver exception is planned. Process
+token sets use parent-authorized delegation, and VFS now receives trusted
+launch-time user and process snapshots. The next permission work checks both
+subjects at object and VFS boundaries. The root kernel thread is the root of
+the process object tree.
 Children do not automatically inherit mutable access to unrelated objects.
 Eventually every process may create processes and threads, subject to those
 authorization rules. Thread creation remains future work.
@@ -615,8 +621,9 @@ choices in protocol documentation and cover them with tests.
 Kernel-originated service notifications use a shared typed event envelope and
 a kernel-owned subscription dispatcher. Subscriptions bind an event mask to a
 verified service endpoint owner. Delivery is deferred and nonblocking so a
-slow service cannot stall process exit or another subscriber. Process exit
-trusted filesystem binding availability, and block-service binding
-availability are implemented event kinds. Block binding subscriptions are
-installed by the kernel for VFS, not requested by ordinary processes.
+slow service cannot stall process exit or another subscriber. Process exit,
+filesystem binding availability, block-service binding availability, and
+private process-credential snapshots are implemented event kinds. Credential
+and binding subscriptions are installed by the kernel for VFS, not requested
+by ordinary processes.
 Ordinary processes cannot subscribe themselves to private kernel events.

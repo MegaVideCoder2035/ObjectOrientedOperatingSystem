@@ -268,6 +268,7 @@ $(ROOT)/build/module/discovery.elf: $(ROOT)/module/Makefile \
 
 $(ROOT)/build/module/vfs.elf: $(ROOT)/module/Makefile \
 	$(ROOT)/module/module.ld $(ROOT)/module/services/vfs.cpp \
+	$(ROOT)/module/include/ooos/vfs_credentials.h \
 	$(ROOT)/module/protocols/filesystem_v2_protocol.cpp \
 	$(ROOT)/module/services/vfs_namespace.cpp \
 	$(ROOT)/module/services/mount_table.cpp

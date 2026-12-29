@@ -994,3 +994,17 @@ behavior was not exercised in QEMU during this review.
 - Host tests and the QEMU boot check pass with the revised storage. Access
   tests verify both-subject success and denial when the process set does not
   satisfy the grant. No other issue was confirmed in this review.
+
+## Private VFS credential delivery review (2026-12-29)
+
+- Finding 94 (fixed): assigning a maximum-size credential snapshot in the
+  freestanding event codec caused the compiler to emit `memcpy`, which the
+  small discovery module does not link. Snapshot decode and VFS table updates
+  now use explicit bounded field and token loops.
+- VFS stores only kernel-sent snapshots, rejects unknown senders on legacy and
+  v4 filesystem request paths, rejects conflicting snapshots, and clears the
+  snapshot on process exit. The kernel seeds the VFS subscription with live
+  users and publishes a snapshot after each later launch.
+- Codec tests cover round trips at the 128-token limit and malformed bounds;
+  VFS table tests cover idempotence, conflicts, removal, and capacity. `make
+  test`, `make check`, and `git diff --check` pass.

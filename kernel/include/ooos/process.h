@@ -81,6 +81,13 @@ struct ProcessInfo {
   PermissionTokenSet permission_tokens{};
 };
 
+struct ProcessCredentialSnapshot {
+  ProcessId process_id = 0;
+  UserId user_id = 0;
+  PermissionTokenSet user_tokens{};
+  PermissionTokenSet process_tokens{};
+};
+
 class ProcessTable {
  public:
   static constexpr uint32_t kMaximumProcesses = 16;
@@ -97,6 +104,10 @@ class ProcessTable {
                                  ProcessId* process_id);
   bool CanAccessObject(ProcessId process_id, const ObjectRecord& object,
                        PermissionKind operation) const;
+  bool GetCredentialSnapshot(ProcessId process_id,
+                             ProcessCredentialSnapshot* snapshot) const;
+  bool GetLiveCredentialSnapshotAt(uint32_t slot_index,
+                                   ProcessCredentialSnapshot* snapshot) const;
   ProcessStatus SetState(ProcessId process_id, ProcessState state);
   ProcessStatus SetExitStatus(ProcessId process_id, uint32_t exit_status);
   // Destroys an exited process's address space and releases its table slot.

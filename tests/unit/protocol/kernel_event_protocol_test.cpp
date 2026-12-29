@@ -67,6 +67,72 @@ int DeviceInterruptIsBoundedAndTyped() {
   return 0;
 }
 
+int ProcessCredentialsRoundTripAndBounds() {
+  ooos::core::ProcessCredentialsAvailableEvent expected{};
+  expected.process_id = 0x1020304050607080ULL;
+  expected.user_id = 0x8877665544332211ULL;
+  expected.user_token_count = 2;
+  expected.process_token_count = 3;
+  expected.user_tokens[0] = 0x12345678;
+  expected.user_tokens[1] = 0xABCDEF01;
+  expected.process_tokens[0] = 7;
+  expected.process_tokens[1] = 9;
+  expected.process_tokens[2] = 11;
+  uint8_t payload[ooos::core::kKernelEventMaximumPayloadBytes]{};
+  uint32_t payload_bytes = 0;
+  OOOS_CHECK(ooos::core::EncodeProcessCredentialsPayload(
+      expected, payload, sizeof(payload), &payload_bytes));
+  OOOS_CHECK(payload_bytes == 20 + 5 * sizeof(uint32_t));
+  uint8_t wire[ooos::core::kKernelEventMaximumBytes]{};
+  uint32_t wire_bytes = 0;
+  OOOS_CHECK(ooos::core::EncodeKernelEvent(
+      ooos::core::KernelEventKind::kProcessCredentialsAvailable, 10, payload,
+      payload_bytes, wire, sizeof(wire), &wire_bytes));
+  ooos::core::KernelEventView view{};
+  OOOS_CHECK(ooos::core::DecodeKernelEvent(wire, wire_bytes, &view));
+  OOOS_CHECK(view.kind ==
+             ooos::core::KernelEventKind::kProcessCredentialsAvailable);
+  ooos::core::ProcessCredentialsAvailableEvent decoded{};
+  OOOS_CHECK(ooos::core::DecodeProcessCredentialsPayload(
+      view.payload, view.payload_bytes, &decoded));
+  OOOS_CHECK(decoded.process_id == expected.process_id);
+  OOOS_CHECK(decoded.user_id == expected.user_id);
+  OOOS_CHECK(decoded.user_token_count == 2 &&
+             decoded.user_tokens[1] == 0xABCDEF01);
+  OOOS_CHECK(decoded.process_token_count == 3 &&
+             decoded.process_tokens[2] == 11);
+
+  expected.user_token_count = ooos::core::kKernelEventMaximumTokenCount;
+  expected.process_token_count = ooos::core::kKernelEventMaximumTokenCount;
+  for (uint32_t index = 0; index < ooos::core::kKernelEventMaximumTokenCount;
+       ++index) {
+    expected.user_tokens[index] = index + 1;
+    expected.process_tokens[index] = index + 129;
+  }
+  OOOS_CHECK(ooos::core::EncodeProcessCredentialsPayload(
+      expected, payload, sizeof(payload), &payload_bytes));
+  OOOS_CHECK(payload_bytes == ooos::core::kKernelEventMaximumPayloadBytes);
+  OOOS_CHECK(ooos::core::EncodeKernelEvent(
+      ooos::core::KernelEventKind::kProcessCredentialsAvailable, 11, payload,
+      payload_bytes, wire, sizeof(wire), &wire_bytes));
+  OOOS_CHECK(wire_bytes == ooos::core::kKernelEventMaximumBytes);
+  OOOS_CHECK(ooos::core::DecodeKernelEvent(wire, wire_bytes, &view));
+  OOOS_CHECK(ooos::core::DecodeProcessCredentialsPayload(
+      view.payload, view.payload_bytes, &decoded));
+  OOOS_CHECK(decoded.user_tokens[127] == 128 &&
+             decoded.process_tokens[127] == 256);
+
+  expected.user_token_count =
+      ooos::core::kKernelEventMaximumTokenCount + 1;
+  OOOS_CHECK(!ooos::core::EncodeProcessCredentialsPayload(
+      expected, payload, sizeof(payload), &payload_bytes));
+  expected.user_token_count = 1;
+  expected.user_tokens[0] = 0;
+  OOOS_CHECK(!ooos::core::EncodeProcessCredentialsPayload(
+      expected, payload, sizeof(payload), &payload_bytes));
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -74,6 +140,7 @@ int main() {
       {"kernel_event.process_exit_status", ProcessExitCarriesStatus},
       {"kernel_event.reject_malformed_exit", RejectMalformedExitPayload},
       {"kernel_event.device_interrupt", DeviceInterruptIsBoundedAndTyped},
+      {"kernel_event.process_credentials", ProcessCredentialsRoundTripAndBounds},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

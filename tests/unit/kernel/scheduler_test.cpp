@@ -108,6 +108,14 @@ int ProcessTokenDelegation() {
   OOOS_CHECK(limited_info.user_id == ooos::kSuperuserId);
   OOOS_CHECK(limited_info.permission_tokens.count == 1);
   OOOS_CHECK(limited_info.permission_tokens.tokens[0] == 20);
+  ooos::ProcessCredentialSnapshot credentials{};
+  OOOS_CHECK(processes.GetCredentialSnapshot(limited_child, &credentials));
+  OOOS_CHECK(credentials.process_id == limited_child);
+  OOOS_CHECK(credentials.user_id == ooos::kSuperuserId);
+  OOOS_CHECK(credentials.user_tokens.count == 1 &&
+             credentials.user_tokens.tokens[0] == 30);
+  OOOS_CHECK(credentials.process_tokens.count == 1 &&
+             credentials.process_tokens.tokens[0] == 20);
 
   ObjectRecord protected_object{100, 1, Privilege::kUser};
   protected_object.permissions.read.tokens[0] = 20;
@@ -153,6 +161,7 @@ int ProcessTokenDelegation() {
 
   OOOS_CHECK(processes.SetState(limited_child, ProcessState::kExited) ==
              ProcessStatus::kOk);
+  OOOS_CHECK(!processes.GetCredentialSnapshot(limited_child, &credentials));
   OOOS_CHECK(processes.Create(limited_child, Privilege::kUser,
                               &unauthorized) == ProcessStatus::kInvalidParent);
 

@@ -122,6 +122,48 @@ bool PublishProcessExitEvent(void*, ObjectId process, uint32_t exit_status) {
   return true;
 }
 
+bool PublishProcessCredentials(const ProcessCredentialSnapshot& snapshot) {
+  ooos::core::ProcessCredentialsAvailableEvent event{};
+  event.process_id = snapshot.process_id;
+  event.user_id = snapshot.user_id;
+  event.user_token_count = snapshot.user_tokens.count;
+  event.process_token_count = snapshot.process_tokens.count;
+  for (uint32_t index = 0; index < event.user_token_count; ++index)
+    event.user_tokens[index] = snapshot.user_tokens.tokens[index];
+  for (uint32_t index = 0; index < event.process_token_count; ++index)
+    event.process_tokens[index] = snapshot.process_tokens.tokens[index];
+
+  uint8_t payload[ooos::core::kKernelEventMaximumPayloadBytes]{};
+  uint32_t payload_bytes = 0;
+  if (!ooos::core::EncodeProcessCredentialsPayload(
+          event, payload, sizeof(payload), &payload_bytes) ||
+      !g_kernel_events.Publish(
+          ooos::core::KernelEventKind::kProcessCredentialsAvailable, payload,
+          payload_bytes)) {
+    return false;
+  }
+  WakeList wakes;
+  (void)g_kernel_events.Pump(&g_messages.Endpoints(),
+                             g_processes.RootProcess(), &wakes);
+  ApplyMessageWakes(wakes);
+  return true;
+}
+
+bool PublishProcessCredentials(ProcessId process_id) {
+  ProcessCredentialSnapshot snapshot{};
+  return g_processes.GetCredentialSnapshot(process_id, &snapshot) &&
+         PublishProcessCredentials(snapshot);
+}
+
+bool PublishLiveProcessCredentials() {
+  for (uint32_t index = 0; index < ProcessTable::kMaximumProcesses; ++index) {
+    ProcessCredentialSnapshot snapshot{};
+    if (!g_processes.GetLiveCredentialSnapshotAt(index, &snapshot)) continue;
+    if (!PublishProcessCredentials(snapshot)) return false;
+  }
+  return true;
+}
+
 extern "C" void KeyboardInterruptDispatch() {
   const ooos::core::DeviceInterruptEvent event{
       kPs2DeviceCapabilityId, 1, {0, 0, 0}};
@@ -3033,6 +3075,17 @@ bool LaunchUserImageProcess(const uint8_t* image, uint32_t image_size,
     (void)g_processes.Destroy(process);
     return false;
   }
+  if (g_vfs_lifecycle_endpoint != 0 &&
+      !PublishProcessCredentials(process)) {
+    WakeList wakes;
+    g_messages.DestroyProcess(process, &wakes);
+    ApplyMessageWakes(wakes);
+    if (g_scheduler.Exit(process) != ProcessStatus::kOk ||
+        g_processes.Destroy(process) != ProcessStatus::kOk) {
+      Panic("unable to roll back process without VFS credentials");
+    }
+    return false;
+  }
   *out_process = process;
   if (out_lifecycle_endpoint != nullptr)
     *out_lifecycle_endpoint = lifecycle_endpoint;
@@ -3625,7 +3678,10 @@ bool LoadBootPermissionPolicy() {
               ooos::core::KernelEventMask(
                   ooos::core::KernelEventKind::kFilesystemBindingAvailable) |
               ooos::core::KernelEventMask(
-                  ooos::core::KernelEventKind::kBlockServiceBindingAvailable))) {
+                  ooos::core::KernelEventKind::kBlockServiceBindingAvailable) |
+              ooos::core::KernelEventMask(
+                  ooos::core::KernelEventKind::kProcessCredentialsAvailable)) ||
+      !PublishLiveProcessCredentials()) {
     Panic("unable to subscribe VFS to kernel events");
   }
   WriteSerialLine("OOOS: ring-3 VFS service launched");

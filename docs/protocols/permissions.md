@@ -78,6 +78,12 @@ kernel initializes the bootstrap user's token snapshot and `CanAccessObject`
 evaluates object grants against both trusted sets. Persisted account records,
 non-root session assignment, VFS call-site enforcement, and resource quotas
 are not yet wired.
+The kernel sends VFS a private `ProcessCredentialsAvailable` event after each
+launch and seeds the VFS subscription with snapshots of all already-live user
+processes. VFS binds each snapshot to its process ID and clears it on the
+matching `ProcessExited` event. Applications cannot publish or query these
+snapshots. Legacy and v4 VFS requests are rejected unless the sender has a
+live trusted snapshot. READ/WRITE/EXECUTE grant enforcement is still pending.
 `HasEffectivePermission` supplies the shared rule for checking a resource
 grant against both a user's and a process's token sets; callers must obtain
 both sets from trusted kernel state.
