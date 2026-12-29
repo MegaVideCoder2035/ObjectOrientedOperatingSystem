@@ -17,6 +17,7 @@ class KernelEventDispatcher {
   bool Subscribe(EndpointTable* endpoints, ObjectId owner, EndpointId endpoint,
                  uint32_t event_mask);
   void UnsubscribeOwner(ObjectId owner);
+  uint32_t PendingCount() const { return pending_count_; }
   bool Publish(ooos::core::KernelEventKind kind, const uint8_t* payload,
                uint32_t payload_bytes);
   uint32_t Pump(EndpointTable* endpoints, ObjectId kernel_sender,

@@ -41,6 +41,8 @@
 
 namespace ooos {
 
+constexpr uint32_t kPs2DeviceCapabilityId = 2;
+
 ProcessTable g_processes;
 Scheduler g_scheduler;
 NativeMessages g_messages;
@@ -114,6 +116,17 @@ bool PublishProcessExitEvent(void*, ObjectId process, uint32_t exit_status) {
                              g_processes.RootProcess(), &wakes);
   ApplyMessageWakes(wakes);
   return true;
+}
+
+extern "C" void KeyboardInterruptDispatch() {
+  const ooos::core::DeviceInterruptEvent event{
+      kPs2DeviceCapabilityId, 1, {0, 0, 0}};
+  uint8_t payload[8]{};
+  if (!ooos::core::EncodeDeviceInterruptPayload(event, payload,
+                                                sizeof(payload)))
+    return;
+  (void)g_kernel_events.Publish(ooos::core::KernelEventKind::kDeviceInterrupt,
+                                payload, sizeof(payload));
 }
 
 MessageStatus RegisterFilesystemService(ProcessId process,
@@ -274,7 +287,6 @@ ProcessId g_virtio_bus_master_owner = 0;
 uint32_t g_virtio_bus_master_capability_id = 0;
 
 constexpr uint32_t kVirtioDeviceCapabilityId = 1;
-constexpr uint32_t kPs2DeviceCapabilityId = 2;
 constexpr uint32_t kMaximumDeviceDmaPages = 16;
 struct DeviceDmaPage {
   ProcessId process;
@@ -3125,11 +3137,16 @@ bool LaunchBootErofsProcess(const char* path, uint32_t discovery_endpoint,
 
 bool LaunchKeyboardServices() {
   const uint32_t discovery_endpoint = g_boot_services.DiscoveryEndpoint();
+  Handle interrupt_receive_handle = kInvalidHandle;
+  EndpointId interrupt_endpoint = 0;
   if (discovery_endpoint == 0 ||
       g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
                          &g_keyboard_process) != ProcessStatus::kOk ||
       g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
                          &g_ps2_keyboard_process) != ProcessStatus::kOk ||
+      g_messages.CreateEndpoint(g_ps2_keyboard_process, false,
+                                &interrupt_receive_handle,
+                                &interrupt_endpoint) != MessageStatus::kOk ||
       !LaunchBootErofsProcess("boot/keyboard.elf", discovery_endpoint,
                               &g_keyboard_process, g_keyboard_process, 0, 0,
                               nullptr, 0, g_ps2_keyboard_process) ||
@@ -3138,6 +3155,13 @@ bool LaunchKeyboardServices() {
                               g_ps2_keyboard_process, 0,
                               kPs2DeviceCapabilityId, nullptr, 0,
                               g_keyboard_process)) {
+    return false;
+  }
+  if (interrupt_receive_handle != 0 ||
+      !g_kernel_events.Subscribe(
+          &g_messages.Endpoints(), g_ps2_keyboard_process, interrupt_endpoint,
+          ooos::core::KernelEventMask(
+              ooos::core::KernelEventKind::kDeviceInterrupt))) {
     return false;
   }
   WriteSerialLine("OOOS: ring-3 keyboard and PS/2 modules launched");
@@ -4728,6 +4752,7 @@ extern "C" void TimerInterrupt(uint64_t* frame) {
     g_service_poll_pending = true;
     return;
   }
+  if (g_kernel_events.PendingCount() != 0) PumpKernelEvents();
   if (g_current_process == 0) return;
   g_boot_lifecycle.Poll();
   const ProcessId previous_process = g_current_process;

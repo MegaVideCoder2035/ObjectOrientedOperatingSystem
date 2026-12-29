@@ -515,8 +515,9 @@ the early diagnostic path. Keyboard input uses a ring-3 concrete device driver
 (initially PS/2), a logical ring-3 keyboard service that loads layouts through
 VFS and translates physical transitions to key events, and consumers such as
 VTerm and window services. The kernel owns IRQ routing and capability checks,
-not scan-code or layout policy. The PS/2 driver currently polls through its
-assigned bounded port capability; general IRQ1 delivery remains. The keyboard
+not scan-code or layout policy. The PS/2 driver receives a private IRQ1 event
+from the kernel and reads controller status/data through its assigned bounded
+port capability. Other IRQ lines remain unhandled. The keyboard
 service loads `/etc/input/layouts/us-qwerty.kbd` from EROFS through VFS and
 publishes translated events. VTerm consumes events for canonical input, with
 ASCII echo, Enter, and backspace. It handles one event per request and returns

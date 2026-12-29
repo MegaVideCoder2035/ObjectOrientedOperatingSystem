@@ -73,6 +73,8 @@ extern "C" void isr_stub_31();
 extern "C" void isr_stub_default();
 extern "C" void user_syscall_stub();
 extern "C" void timer_interrupt_stub();
+extern "C" void irq1_interrupt_stub();
+extern "C" void KeyboardInterruptDispatch();
 extern "C" char stack_top[];
 
 void WriteSerialHex64(uint64_t value) {
@@ -156,6 +158,7 @@ void InstallIdt() {
     SetIdtEntry(index, exception_handlers[index], attributes);
   }
   SetIdtEntry(0x20, reinterpret_cast<uint64_t>(timer_interrupt_stub), 0x8E);
+  SetIdtEntry(0x21, reinterpret_cast<uint64_t>(irq1_interrupt_stub), 0x8E);
   SetIdtEntry(0x80, reinterpret_cast<uint64_t>(user_syscall_stub), 0xEE);
   const IdtPointer pointer{sizeof(idt) - 1,
                            reinterpret_cast<uint64_t>(&idt[0])};
@@ -166,11 +169,18 @@ void InstallIdt() {
 
 }  // namespace
 
-extern "C" [[noreturn]] void InterruptDispatch(InterruptFrame* frame) {
+extern "C" void InterruptDispatch(InterruptFrame* frame) {
   if (frame == nullptr) {
     WriteSerialLine("OOOS: fatal interrupt or exception");
     WriteSerialLine("OOOS: missing interrupt frame");
     for (;;) __asm__ volatile("cli; hlt");
+  }
+
+  if (frame->vector == 0x21) {
+    __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(0x20)),
+                     "Nd"(static_cast<uint16_t>(0x20)));
+    KeyboardInterruptDispatch();
+    return;
   }
 
   const bool from_user = (frame->cs & 3) == 3;

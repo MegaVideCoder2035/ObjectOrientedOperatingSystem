@@ -25,7 +25,7 @@ inline void WritePort(uint16_t port, uint8_t value) {
 void WaitForIo() { WritePort(0x80, 0); }
 
 void RemapPic() {
-  const uint8_t master_mask = 0xFC;  // Keep only IRQ0 unmasked.
+  const uint8_t master_mask = 0xFC;  // Unmask timer IRQ0 and keyboard IRQ1.
   const uint8_t slave_mask = 0xFF;
   WritePort(kPicMasterCommand, 0x11);
   WaitForIo();

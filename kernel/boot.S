@@ -263,6 +263,13 @@ timer_interrupt_stub:
     popq %rax
     iretq
 
+.global irq1_interrupt_stub
+irq1_interrupt_stub:
+    cld
+    pushq $0
+    pushq $0x21
+    jmp interrupt_common
+
 .global SaveKernelContext
 # Saves the current ring-0 context. Returns 0 after saving and 1 after a
 # later RestoreKernelContext resumes it. rdi = KernelContext*.

@@ -79,6 +79,7 @@ $(BUILD)/keyboard.elf: $(BUILD)/keyboard.o $(BUILD)/keyboard_layout.o \
 
 $(BUILD)/ps2_keyboard.o: $(ROOT)/module/services/ps2_keyboard.cpp \
 	$(ROOT)/module/include/ooos/keyboard_protocol.h \
+	$(ROOT)/core/include/ooos/kernel_event_protocol.h \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
 	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@

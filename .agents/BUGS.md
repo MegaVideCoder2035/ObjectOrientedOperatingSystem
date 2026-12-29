@@ -897,3 +897,16 @@ behavior was not exercised in QEMU during this review.
   the no-input result. `make test` and `make check` passed before the lazy
   startup correction; rerun the QEMU check after it. Interactive key injection
   is not yet covered by QEMU automation.
+
+## IRQ1 delivery review (2026-12-29)
+
+- Routed PIC IRQ1 through the existing private kernel event dispatcher. The
+  PS/2 process owns a kernel-created receive endpoint, is subscribed before it
+  runs, and reads controller bytes through its assigned port capability.
+- Finding 89 (fixed): pumping deferred messages directly from a timer interrupt
+  that interrupted ring-0 service code could re-enter the kernel allocator.
+  Event pumping now runs only when the timer interrupted ring 3; syscall entry
+  remains the other safe pump point.
+- `make test` and `make check` pass with IRQ1 enabled. The QEMU check has no
+  injected keypress, so actual IRQ wakeup and typed line delivery still need
+  an interactive or monitor-driven integration test.

@@ -29,6 +29,7 @@ shared codec is `core/include/ooos/kernel_event_protocol.h`.
 | `1` ProcessExited | Exited process ID, u64 and nonzero; exit status, u32 |
 | `2` FilesystemBindingAvailable | Endpoint ID u32, owner process ID u64, filesystem protocol version u16, reserved u16 zero, binding ID u64 and nonzero |
 | `3` BlockServiceBindingAvailable | Endpoint ID u32, owner process ID u64, block protocol version u16, reserved u16 zero, kernel-issued device identity u64, binding ID u64; all identity fields are nonzero |
+| `4` DeviceInterrupt | Kernel-issued device identity u32, IRQ line u8 from 0 to 15, three reserved zero bytes |
 
 Process-exit notifications let subscribed services release state owned by an
 exited client and observe its u32 exit status. The status is supplied to
@@ -40,6 +41,11 @@ The block-service event is emitted only after the kernel verifies that the
 service owns the public endpoint and that its supplied handle names a
 kernel-issued device capability. The device identity is the kernel capability
 identity, not a client-supplied device number.
+The device-interrupt event is sent only to a kernel-subscribed device service
+endpoint. IRQ handlers publish into the bounded deferred queue; the normal
+timer/syscall event pump delivers messages after interrupt acknowledgement.
+The PS/2 module receives IRQ1 notifications, then reads controller status and
+data through its scoped port capability. The kernel does not read scan bytes.
 
 ## Delivery and backpressure
 
@@ -76,3 +82,6 @@ VFS. VFS checks the kernel sender and live endpoint owner, caches the binding,
 and requires a trusted v1 block binding for each v2 OOFS mount's block
 endpoint. If the block service exits, VFS marks mounts using that endpoint
 unavailable.
+The PS/2 device service is subscribed to device-interrupt events for the
+kernel-assigned PS/2 capability identity. IRQ1 is acknowledged in the kernel;
+the ring-3 driver drains bytes and submits them to the logical keyboard service.

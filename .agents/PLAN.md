@@ -11,8 +11,9 @@ what is not yet complete, and a reviewable completion condition.
 Current priority: finish keyboard input integration. Ring-3 PS/2 and keyboard
 modules now load from EROFS; the keyboard service loads QWERTY through VFS and
 publishes translated events. VTerm now consumes key events and libc `stdin`
-provides canonical line reads. General IRQ routing and interactive QEMU
-coverage remain. Continue libc work in
+provides canonical line reads. IRQ1 uses the private kernel event framework;
+interactive QEMU input coverage and generalization to other IRQ lines remain.
+Continue libc work in
 parallel where it does not depend on keyboard input. The persistent-disk path
 is demonstrated end to end; continue its remaining transaction, namespace,
 and hardware-failure milestones after establishing the application ABI.
@@ -29,15 +30,15 @@ bugs before adding dependent features.
 | Area | State | Main evidence | Next boundary |
 |---|---|---|---|
 | Boot/build | Prototype complete; shared `core/` runtime and allocator compiled into the kernel | `kernel/boot.S`, `kernel/Makefile`, `core/`, QEMU check | Validate more boot failure modes |
-| CPU/interrupts | Basic setup only; timer IRQ is handled, other IRQs including PS/2 IRQ1 still reach the fatal path | `kernel/cpu.cpp`, `kernel/timer.cpp` | General IRQ dispatch and ring-3 driver notification |
+| CPU/interrupts | Basic setup; timer IRQ0 is handled and IRQ1 sends a private typed event to the assigned ring-3 PS/2 driver; other IRQs still reach the fatal path | `kernel/cpu.cpp`, `kernel/timer.cpp`, `kernel/kernel_event_dispatcher.cpp`, `docs/protocols/process_events.md` | Generalize routing to additional device identities and IRQ lines |
 | Memory | Physical allocator/mapping with ownership and teardown; kernel uses the core allocator over its fixed arena; ELF-launched user processes get independent contiguous heaps, an eight-page stack, and a guarded seven-page device-DMA window | `kernel/memory.cpp`, `kernel/kernel.cpp`, `kernel/process.cpp`, `kernel/include/ooos/module_abi.h`, `core/allocator.cpp`, `userspace/libc/stdlib.cpp`, `docs/protocols/native_message_abi.md` | Replace fixed kernel BSS arena, add allocator synchronization, and broaden process memory coverage; long-term EFER.NXE and per-page execute permissions |
 | Processes | Ring-3 services launch from EROFS; syscall 21 lets ring-3 callers start ring-3 children from bounded ELF bytes; syscall 22 blocks a process for a bounded millisecond duration; children receive copied startup vectors and inherited discovery endpoint; ring-0 remains kernel-only; exited processes are destroyed | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/sleep_queue.cpp`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Parent-facing wait/join, process resource policy, service lifecycle/supervision, threads, and user identity authorization |
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
-| Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-24; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO and legacy port operations, process-local heap growth, trusted service bindings, ring-3 child creation, and timer sleep | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `kernel/sleep_queue.cpp`, `tests/unit/kernel/`, `docs/protocols/native_message_abi.md` | Assign PS/2 capability at driver launch and add IRQ1 delivery |
+| Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-24; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO and legacy port operations, process-local heap growth, trusted service bindings, ring-3 child creation, timer sleep, and deferred private IRQ event delivery | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `kernel/kernel_event_dispatcher.cpp`, `tests/unit/kernel/`, `docs/protocols/process_events.md` | Generalize device-interrupt subscriptions and support more IRQ-backed modules |
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
 | Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent counts and split the extent B+ tree; grow bitmap indexes and groups on demand; implement transaction/receipt semantics and remove/move; validate interrupted writes through a device with suitable flush guarantees |
-| Drivers/windowing | Ring-3 VGA text and VTerm launch from EROFS. The ring-3 PS/2 module polls through its assigned bounded port capability and sends scan bytes to the logical keyboard service; the service reads QWERTY through VFS and publishes Set 1 translated key events. VTerm consumes one event per request, echoes printable ASCII, handles Enter/backspace, and returns bounded canonical lines to libc. | `module/services/ps2_keyboard.cpp`, `module/services/keyboard.cpp`, `module/services/virtual_terminal.cpp`, `module/keyboard_layout.cpp`, `docs/protocols/keyboard.md`, `docs/protocols/virtual_terminal.md` | General IRQ1 delivery, interactive QEMU coverage, additional disk layouts, display recovery, framebuffer, and windowing |
+| Drivers/windowing | Ring-3 VGA text and VTerm launch from EROFS. The kernel routes IRQ1 through a private device-interrupt event; the PS/2 module reads via its bounded port capability and sends scan bytes to the logical keyboard service; the service reads QWERTY through VFS and publishes translated events. VTerm consumes events for canonical stdin. | `module/services/ps2_keyboard.cpp`, `module/services/keyboard.cpp`, `module/services/virtual_terminal.cpp`, `module/keyboard_layout.cpp`, `docs/protocols/keyboard.md`, `docs/protocols/process_events.md` | Interactive QEMU coverage, generalize IRQ subscription to more devices, additional disk layouts, display recovery, framebuffer, and windowing |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 | Userspace runtime | Static `libooos_userspace.a` adds `CreateProcess`, `SleepForMilliseconds`, VTerm-backed stdout/stderr, and canonical VTerm-backed stdin; the disk demo reads a repository-built ELF through VFS/OOFS/virtio-blk, starts it as a ring-3 child, writes via VTerm to VGA text mode, and waits three seconds before exit | `userspace/libc/terminal.cpp`, `userspace/libc/file_descriptor.cpp`, `userspace/examples/`, `kernel/Makefile`, `README.md`, QEMU `make demo-check` | Parent wait/join, broader libc conformance, Windows enumeration adapters, and standard-stream smoke coverage |
 
@@ -148,8 +149,8 @@ tested by the harness produces a bounded COM1 diagnostic and halts safely.
 ## Milestone 2: CPU, interrupts, and memory management
 
 The implementation installs tables and programs the timer, but
-`InterruptDispatch()` still treats every interrupt/exception as fatal. The
-allocator also assumes one contiguous region below 1 GiB.
+`InterruptDispatch()` handles CPU exceptions and IRQ1; other hardware IRQs
+remain fatal. The allocator also assumes one contiguous region below 1 GiB.
 
 ### 2A. Interrupt and exception dispatch
 
@@ -157,11 +158,11 @@ allocator also assumes one contiguous region below 1 GiB.
    make the assembly stubs normalize error-code and non-error-code exceptions.
    Done for CPU exception vectors 0-31 via `kernel/boot.S` ISR stubs and
    `InterruptFrame`; timer/syscall still use dedicated stubs.
-2. [partial] Replace the unconditional halt in `kernel/cpu.cpp` with a dispatch table for
-   exceptions, page faults, timer IRQs, and later device IRQs.
-   Done for CPU exceptions (0-31) with named/vector-aware dispatch and a
-   default stub for unexpected vectors; IRQ/device IRQ dispatch table is still
-   pending (timer remains a dedicated stub at vector 0x20).
+2. [partial] Replace the unconditional halt in `kernel/cpu.cpp` with dispatch
+   for exceptions, page faults, timer IRQs, and device IRQs. CPU exceptions
+   (0-31) use vector-aware dispatch, timer IRQ0 keeps its dedicated stub, and
+   IRQ1 now publishes a typed private device-interrupt event. Other IRQs still
+   reach the fatal default stub.
 3. [done for page faults] Add page-fault reporting containing CR2, error code, process ID, and the
    faulting instruction address.
 4. [done] Keep fatal faults on COM1, but distinguish kernel faults from user faults.
@@ -543,17 +544,16 @@ the native filesystem.
 4. [partial] Add process-scoped port-read and port-write syscalls. The PS/2
    capability adapter permits only byte accesses to ports 0x60 and 0x64; host
    tests cover handle ownership, argument ranges, and output memory. The
-   kernel assigns this capability at launch. Add generic IRQ routing for IRQ1.
-   The kernel acknowledges and routes hardware interrupts and validates
-   capability ranges; it does not
-   parse scan codes, choose a layout, or emit text. Extend the private kernel
-   event/binding mechanism so a trusted driver can receive interrupt
-   notifications without making a public endpoint per key.
+   kernel assigns this capability at launch. IRQ1 is routed through a private
+   event endpoint subscribed by the kernel for the PS/2 process. The kernel
+   acknowledges the PIC interrupt and publishes a bounded device event; it
+   does not parse scan codes, choose a layout, or emit text. Generalize the
+   subscription to other devices and IRQ lines.
 5. [partial] `module/services/ps2_keyboard.cpp` is a concrete ring-3 PS/2
    driver. It receives its device handle at launch, configures controller
-   translation, filters auxiliary/parity/timeout bytes, polls at 100 Hz, and
-   sends raw Set 1 bytes through the bounded driver protocol. Add IRQ1-driven
-   wakeups and device hot-unplug recovery.
+   translation, filters auxiliary/parity/timeout bytes, waits for kernel IRQ1
+   events, drains available bytes, and sends raw Set 1 bytes through the
+   bounded driver protocol. Add device hot-unplug recovery.
 6. [partial] `module/services/keyboard.cpp` is one logical ring-3 service. It
    loads `us-qwerty.kbd` through VFS into service-owned memory, decodes physical
    transitions, and publishes sender-checked key events. Its 64-event queue

@@ -17,9 +17,10 @@ Keyboard input is split into three ring-3 components:
 
 Discovery names are `keyboard` for the logical service and `ps2-keyboard` for
 the initial device driver. Multiple device drivers may feed the same logical
-service. A device driver's private binding and interrupt-delivery protocol
-remain dependent on general IRQ delivery and bounded legacy port-I/O
-capabilities; these are not implemented yet.
+service. The kernel subscribes the PS/2 process's private receive endpoint to
+device-interrupt events for its assigned capability. The driver receives IRQ1
+notifications, then reads controller status and data through bounded legacy
+port-I/O capability calls.
 
 ## Layout file v1
 
@@ -74,10 +75,11 @@ length u16, reserved zero u8. An event payload is seven bytes: scan code u8,
 flags u8 (bit 0 extended, bit 1 pressed), and codepoint u32. The service
 checks the reply endpoint owner against the actual request sender.
 
-The first PS/2 module polls the controller at 100 Hz through a process-scoped
-device handle. It configures controller translation to Set 1, filters mouse,
-parity, and timeout bytes, and submits keyboard bytes to the logical service.
-Polling is used while generic IRQ1 delivery is pending. The logical service
+The first PS/2 module waits for kernel-routed IRQ1 notifications through a
+private endpoint. It configures controller translation to Set 1, filters
+mouse, parity, and timeout bytes, drains available bytes, and submits them to
+the logical service. The kernel acknowledges the interrupt and publishes a
+typed event; it does not read or interpret scan bytes. The logical service
 loads `us-qwerty.kbd` through VFS into its own memory before registering
 `keyboard`. Its event queue holds 64 entries; when full it drops the newest
 event and continues acknowledging device input. Driver or service exit makes
@@ -87,5 +89,5 @@ VTerm consumes events through `ReadEvent` and applies basic canonical line
 editing: printable ASCII is echoed, backspace removes one byte, and Enter
 completes the line. libc `read(0, ...)` and `stdin` receive completed bytes
 through VTerm. Key-up and nonprinting events do not enter canonical input.
-General IRQ1 delivery, interactive input injection tests, and additional
-layouts remain future work.
+Interactive input injection tests, general IRQ routing for additional devices,
+and additional layouts remain future work.

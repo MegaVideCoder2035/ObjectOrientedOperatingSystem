@@ -15,6 +15,7 @@ enum class KernelEventKind : uint8_t {
   kProcessExited = 1,
   kFilesystemBindingAvailable = 2,
   kBlockServiceBindingAvailable = 3,
+  kDeviceInterrupt = 4,
 };
 
 constexpr uint32_t KernelEventMask(KernelEventKind kind) {
@@ -53,6 +54,12 @@ struct BlockServiceBindingAvailableEvent {
   uint64_t binding_id;
 };
 
+struct DeviceInterruptEvent {
+  uint32_t device_identity;
+  uint8_t irq_line;
+  uint8_t reserved[3];
+};
+
 inline bool EncodeKernelEvent(KernelEventKind kind, uint64_t sequence,
                               const uint8_t* payload, uint32_t payload_bytes,
                               uint8_t* output, uint32_t capacity,
@@ -72,11 +79,14 @@ inline bool EncodeKernelEvent(KernelEventKind kind, uint64_t sequence,
       (event_kind == static_cast<uint8_t>(
                          KernelEventKind::kBlockServiceBindingAvailable) &&
        payload_bytes != 32) ||
+      (event_kind == static_cast<uint8_t>(KernelEventKind::kDeviceInterrupt) &&
+       payload_bytes != 8) ||
       (event_kind != static_cast<uint8_t>(KernelEventKind::kProcessExited) &&
        event_kind != static_cast<uint8_t>(
                          KernelEventKind::kFilesystemBindingAvailable) &&
        event_kind != static_cast<uint8_t>(
-                         KernelEventKind::kBlockServiceBindingAvailable))) {
+                         KernelEventKind::kBlockServiceBindingAvailable) &&
+       event_kind != static_cast<uint8_t>(KernelEventKind::kDeviceInterrupt))) {
     return false;
   }
   output[0] = kKernelEventVersion;
@@ -97,7 +107,7 @@ inline bool DecodeKernelEvent(const uint8_t* input, uint32_t length,
       length < kKernelEventHeaderBytes || input[0] != kKernelEventVersion ||
       input[1] < static_cast<uint8_t>(KernelEventKind::kProcessExited) ||
       input[1] > static_cast<uint8_t>(
-                     KernelEventKind::kBlockServiceBindingAvailable)) {
+                     KernelEventKind::kDeviceInterrupt)) {
     return false;
   }
   const uint32_t payload_bytes = static_cast<uint32_t>(input[2]) |
@@ -113,7 +123,9 @@ inline bool DecodeKernelEvent(const uint8_t* input, uint32_t length,
        payload_bytes != 24) ||
       (input[1] == static_cast<uint8_t>(
                        KernelEventKind::kBlockServiceBindingAvailable) &&
-       payload_bytes != 32)) {
+       payload_bytes != 32) ||
+      (input[1] == static_cast<uint8_t>(KernelEventKind::kDeviceInterrupt) &&
+       payload_bytes != 8)) {
     return false;
   }
   uint64_t sequence = 0;
@@ -239,6 +251,37 @@ inline bool DecodeBlockServiceBindingPayload(
   event->device_identity = device;
   event->binding_id = binding;
   return true;
+}
+
+inline bool EncodeDeviceInterruptPayload(const DeviceInterruptEvent& event,
+                                         uint8_t* output,
+                                         uint32_t capacity) {
+  if (output == nullptr || capacity < 8 || event.device_identity == 0 ||
+      event.irq_line > 15 || event.reserved[0] != 0 ||
+      event.reserved[1] != 0 || event.reserved[2] != 0)
+    return false;
+  output[0] = static_cast<uint8_t>(event.device_identity);
+  output[1] = static_cast<uint8_t>(event.device_identity >> 8);
+  output[2] = static_cast<uint8_t>(event.device_identity >> 16);
+  output[3] = static_cast<uint8_t>(event.device_identity >> 24);
+  output[4] = event.irq_line;
+  output[5] = output[6] = output[7] = 0;
+  return true;
+}
+
+inline bool DecodeDeviceInterruptPayload(const uint8_t* input,
+                                         uint32_t length,
+                                         DeviceInterruptEvent* event) {
+  if (input == nullptr || event == nullptr || length != 8 || input[5] != 0 ||
+      input[6] != 0 || input[7] != 0 || input[4] > 15)
+    return false;
+  event->device_identity = static_cast<uint32_t>(input[0]) |
+                           (static_cast<uint32_t>(input[1]) << 8) |
+                           (static_cast<uint32_t>(input[2]) << 16) |
+                           (static_cast<uint32_t>(input[3]) << 24);
+  event->irq_line = input[4];
+  event->reserved[0] = event->reserved[1] = event->reserved[2] = 0;
+  return event->device_identity != 0;
 }
 
 inline bool EncodeBlockServiceBindingPayload(

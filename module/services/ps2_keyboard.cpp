@@ -2,6 +2,7 @@
 
 #include "ooos/discovery_protocol.h"
 #include "ooos/keyboard_protocol.h"
+#include "ooos/kernel_event_protocol.h"
 #include "ooos/native_syscall.h"
 
 namespace {
@@ -19,6 +20,8 @@ constexpr uint32_t kStartupV3 = 3;
 constexpr uint32_t kControllerDataPort = 0x60;
 constexpr uint32_t kControllerStatusPort = 0x64;
 constexpr uint32_t kMaximumWaitAttempts = 250;
+constexpr uint64_t kKernelProcessId = 1;
+constexpr uint32_t kPs2DeviceIdentity = 2;
 
 uint32_t g_request_id = 0x50530200;
 
@@ -106,7 +109,7 @@ bool InitializeController(uint32_t device_handle) {
     return false;
   uint8_t configuration = 0;
   if (!ReadPort(device_handle, kControllerDataPort, &configuration)) return false;
-  configuration = static_cast<uint8_t>((configuration & ~0x11u) | 0x40u);
+  configuration = static_cast<uint8_t>((configuration | 0x41u) & ~0x10u);
   if (!SendControllerCommand(device_handle, 0x60) ||
       !WaitInputBufferEmpty(device_handle) ||
       !WritePort(device_handle, kControllerDataPort, configuration) ||
@@ -211,12 +214,14 @@ bool SubmitByte(uint32_t keyboard_send, uint32_t reply_receive,
 
 extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   if (startup_info == nullptr || Read32(startup_info) != kStartupV3 ||
-      Read32(startup_info + 4) != 1)
+      Read32(startup_info + 4) != 2)
     Exit(1);
   const uint32_t discovery_endpoint = Read32(startup_info + 8);
-  const uint32_t device_handle = Read32(startup_info + 12);
-  const uint64_t trusted_keyboard = Read64(startup_info + 16);
-  if (device_handle == kInvalidHandle || trusted_keyboard == 0 ||
+  const uint32_t interrupt_receive = Read32(startup_info + 12);
+  const uint32_t device_handle = Read32(startup_info + 16);
+  const uint64_t trusted_keyboard = Read64(startup_info + 20);
+  if (interrupt_receive == kInvalidHandle || device_handle == kInvalidHandle ||
+      trusted_keyboard == 0 ||
       !InitializeController(device_handle))
     Exit(1);
 
@@ -236,18 +241,34 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     Exit(1);
 
   for (;;) {
-    uint8_t status = 0;
-    if (!ReadPort(device_handle, kControllerStatusPort, &status)) Exit(1);
-    if ((status & 0x01) == 0) {
-      (void)Call(kSleepMilliseconds, 10);
-      continue;
-    }
-    uint8_t byte = 0;
-    if (!ReadPort(device_handle, kControllerDataPort, &byte)) Exit(1);
-    if ((status & 0x20) != 0) continue;
-    if ((status & 0xC0) != 0) continue;
-    if (!SubmitByte(keyboard_send, reply_receive, reply_endpoint,
-                    trusted_keyboard, byte))
+    uint8_t event_wire[ooos::core::kKernelEventMaximumBytes]{};
+    uint32_t event_length = 0;
+    uint64_t sender = 0;
+    if (Call(kReceiveWithSender, interrupt_receive,
+             reinterpret_cast<uint64_t>(event_wire), sizeof(event_wire),
+             reinterpret_cast<uint64_t>(&event_length),
+             reinterpret_cast<uint64_t>(&sender)) != 0 ||
+        sender != kKernelProcessId)
       Exit(1);
+    ooos::core::KernelEventView event{};
+    ooos::core::DeviceInterruptEvent interrupt{};
+    if (!ooos::core::DecodeKernelEvent(event_wire, event_length, &event) ||
+        event.kind != ooos::core::KernelEventKind::kDeviceInterrupt ||
+        !ooos::core::DecodeDeviceInterruptPayload(
+            event.payload, event.payload_bytes, &interrupt) ||
+        interrupt.device_identity != kPs2DeviceIdentity ||
+        interrupt.irq_line != 1)
+      continue;
+    for (;;) {
+      uint8_t status = 0;
+      if (!ReadPort(device_handle, kControllerStatusPort, &status)) Exit(1);
+      if ((status & 0x01) == 0) break;
+      uint8_t byte = 0;
+      if (!ReadPort(device_handle, kControllerDataPort, &byte)) Exit(1);
+      if ((status & 0x20) != 0 || (status & 0xC0) != 0) continue;
+      if (!SubmitByte(keyboard_send, reply_receive, reply_endpoint,
+                      trusted_keyboard, byte))
+        Exit(1);
+    }
   }
 }

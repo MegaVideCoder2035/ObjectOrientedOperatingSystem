@@ -12,7 +12,9 @@ bool KernelEventDispatcher::Subscribe(EndpointTable* endpoints, ObjectId owner,
       ooos::core::KernelEventMask(
           ooos::core::KernelEventKind::kFilesystemBindingAvailable) |
       ooos::core::KernelEventMask(
-          ooos::core::KernelEventKind::kBlockServiceBindingAvailable);
+          ooos::core::KernelEventKind::kBlockServiceBindingAvailable) |
+      ooos::core::KernelEventMask(
+          ooos::core::KernelEventKind::kDeviceInterrupt);
   if ((event_mask & ~supported_mask) != 0) return false;
   ObjectId actual_owner = 0;
   if (endpoints->Owner(endpoint, &actual_owner) != MessageStatus::kOk ||
@@ -76,12 +78,18 @@ bool KernelEventDispatcher::Publish(ooos::core::KernelEventKind kind,
             payload, payload_bytes, &event)) {
       return false;
     }
-  } else {
+  } else if (kind ==
+             ooos::core::KernelEventKind::kBlockServiceBindingAvailable) {
     ooos::core::BlockServiceBindingAvailableEvent event{};
     if (!ooos::core::DecodeBlockServiceBindingPayload(
             payload, payload_bytes, &event)) {
       return false;
     }
+  } else {
+    ooos::core::DeviceInterruptEvent event{};
+    if (!ooos::core::DecodeDeviceInterruptPayload(payload, payload_bytes,
+                                                  &event))
+      return false;
   }
   const uint32_t event_bit = ooos::core::KernelEventMask(kind);
   uint32_t matching = 0;
