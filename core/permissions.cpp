@@ -201,6 +201,17 @@ bool HasPermission(const PermissionTokenOrder& order,
   return false;
 }
 
+bool HasEffectivePermission(
+    const PermissionTokenOrder& order,
+    const PermissionTokenId* user_tokens, uint32_t user_token_count,
+    const PermissionTokenId* process_tokens, uint32_t process_token_count,
+    const PermissionTokenId* granting_tokens, uint32_t granting_count) {
+  return HasPermission(order, user_tokens, user_token_count, granting_tokens,
+                       granting_count) &&
+         HasPermission(order, process_tokens, process_token_count,
+                       granting_tokens, granting_count);
+}
+
 bool NormalizePermissionTokens(const PermissionTokenOrder& order,
                                PermissionTokenId* tokens, uint32_t count,
                                uint32_t* normalized_count) {

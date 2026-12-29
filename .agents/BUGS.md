@@ -957,3 +957,14 @@ behavior was not exercised in QEMU during this review.
   exited parents. `make test`, focused scheduler tests, `make check`, and
   `git diff --check` pass. User token sets and object/VFS authorization remain
   unimplemented.
+
+## Dual-subject permission evaluation review (2026-12-29)
+
+- Added `HasEffectivePermission`, which independently checks the attached
+  user's and process's token sets against a grant. Empty/invalid user or
+  process sets fail closed through the existing validator.
+- Tests prove access succeeds only when both subjects satisfy the grant, and
+  independently deny when either side lacks the required incomparable token.
+  `make test`, focused permission tests, `make check`, and `git diff --check`
+  pass. No correctness bug was found; trusted user-token storage and call-site
+  integration remain future work.

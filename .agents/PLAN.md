@@ -724,6 +724,10 @@ never a PID, user ID, or token list supplied in a message.
    `configuration/permissions.oov` in embedded EROFS; the kernel decodes and
    validates it before any ring-3 process starts and fails boot on malformed
    or unsupported policy. It currently defines only the bootstrap token order.
+4. [done] Add a shared evaluator that requires both the user's and the
+   process's token sets to satisfy a resource grant. Cover cases where either
+   subject independently denies access. User-token storage and call-site
+   integration remain in 10B and 10C.
 
 ### 10B. Trusted users and process credentials
 

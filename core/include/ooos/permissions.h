@@ -70,6 +70,15 @@ bool HasPermission(const PermissionTokenOrder& order,
                    const PermissionTokenId* granting_tokens,
                    uint32_t granting_count);
 
+// Both the user's token set and the process's token set must independently
+// satisfy at least one grant. This is the authorization rule for a resource
+// accessed by a process acting as a user.
+bool HasEffectivePermission(
+    const PermissionTokenOrder& order,
+    const PermissionTokenId* user_tokens, uint32_t user_token_count,
+    const PermissionTokenId* process_tokens, uint32_t process_token_count,
+    const PermissionTokenId* granting_tokens, uint32_t granting_count);
+
 // Removes weaker tokens from a valid non-empty held-token list in place.
 // Returns false for an empty list, unknown token, or invalid argument.
 bool NormalizePermissionTokens(const PermissionTokenOrder& order,

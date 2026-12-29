@@ -68,3 +68,6 @@ set; the wire request does not accept credentials. The kernel-only
 `CreateWithTokens` path rejects empty, unknown, or unauthorized sets and
 allows a requested token only when a parent-held token dominates it. User
 token sets, object/VFS authorization, and resource quotas are not yet wired.
+`HasEffectivePermission` supplies the shared rule for checking a resource
+grant against both a user's and a process's token sets; callers must obtain
+both sets from trusted kernel state.

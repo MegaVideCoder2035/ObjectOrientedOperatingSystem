@@ -89,6 +89,29 @@ int PreserveIncomparableTokens() {
   return 0;
 }
 
+int RequireBothUserAndProcessPermission() {
+  ooos::PermissionTokenOrder order;
+  OOOS_CHECK(Initialize(&order));
+  const ooos::PermissionTokenId user_admin[] = {kAdmin};
+  const ooos::PermissionTokenId process_read[] = {kRead};
+  const ooos::PermissionTokenId user_read[] = {kRead};
+  const ooos::PermissionTokenId process_write[] = {kWrite};
+  const ooos::PermissionTokenId read_grant[] = {kRead};
+  const ooos::PermissionTokenId write_grant[] = {kWrite};
+
+  OOOS_CHECK(ooos::HasEffectivePermission(
+      order, user_admin, 1, process_read, 1, read_grant, 1));
+  OOOS_CHECK(!ooos::HasEffectivePermission(
+      order, user_read, 1, process_write, 1, read_grant, 1));
+  OOOS_CHECK(!ooos::HasEffectivePermission(
+      order, user_read, 1, process_write, 1, write_grant, 1));
+  OOOS_CHECK(!ooos::HasEffectivePermission(
+      order, user_admin, 1, nullptr, 0, read_grant, 1));
+  OOOS_CHECK(!ooos::HasEffectivePermission(
+      order, user_admin, 1, process_read, 1, nullptr, 0));
+  return 0;
+}
+
 int RejectInvalidOrder() {
   ooos::PermissionTokenOrder order;
   const uint8_t cyclic[] = {
@@ -259,6 +282,8 @@ int main() {
       {"permissions.valid_order_and_permission", ValidOrderAndPermission},
       {"permissions.normalize_held_tokens", NormalizeHeldTokens},
       {"permissions.preserve_incomparable_tokens", PreserveIncomparableTokens},
+      {"permissions.require_user_and_process",
+       RequireBothUserAndProcessPermission},
       {"permissions.reject_invalid_order", RejectInvalidOrder},
       {"permissions.reject_malformed_matrix_and_oversized_order",
        RejectMalformedMatrixAndOversizedOrder},

@@ -462,6 +462,9 @@ creation boundary, and test delegation through dominance rather than direct
 token-ID equality. Keep authority out of ProcessCreate startup and message
 payloads; any future user-selected delegation needs an explicitly authorized
 kernel API first.
+The shared effective-permission helper requires both the attached user's and
+the process's token sets to satisfy a grant independently. Callers must source
+both sets from trusted state; a successful process check alone is insufficient.
 
 ## 2026-12-29 ProcessCreate review
 
