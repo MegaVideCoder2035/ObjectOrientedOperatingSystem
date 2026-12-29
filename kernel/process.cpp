@@ -45,6 +45,7 @@ void ProcessTable::Initialize() {
                                ProcessState::kRunning,
                                reinterpret_cast<uint64_t>(kernel_pml4), 0, 0,
                                {}, {}};
+  slots_[0].info.user_id = kSuperuserId;
 }
 
 ProcessStatus ProcessTable::Create(ProcessId parent_id, Privilege privilege,
@@ -71,6 +72,7 @@ ProcessStatus ProcessTable::Create(ProcessId parent_id, Privilege privilege,
 
   ProcessInfo info{next_process_id_++, parent_id, privilege,
                    ProcessState::kRunnable, address_space_root, 0, 0, {}, {}};
+  info.user_id = parent.user_id;
   slots_[free_slot] = Slot{info, true};
   *process_id = info.id;
   return ProcessStatus::kOk;

@@ -8,6 +8,10 @@
 namespace ooos {
 
 using ProcessId = ObjectId;
+using UserId = uint64_t;
+
+// Bootstrap identity used until the account/session service exists.
+constexpr UserId kSuperuserId = 1;
 
 enum class ProcessState { kEmpty, kRunnable, kRunning, kBlocked, kExited };
 enum class ProcessStatus {
@@ -67,6 +71,9 @@ struct ProcessInfo {
   uint64_t trusted_filesystem_binding_id = 0;
   uint32_t exit_status = 0;
   uint32_t discovery_endpoint = 0;
+  // Kernel-owned identity inherited by children. Startup data cannot override
+  // the identity under which a process runs.
+  UserId user_id = 0;
 };
 
 class ProcessTable {

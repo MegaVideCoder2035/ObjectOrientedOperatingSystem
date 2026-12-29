@@ -290,19 +290,27 @@ filesystem access on the userspace side of that boundary.
 
 ## Privilege and object hierarchy
 
-Processes have an object parent, a privilege level, and eventually a launching
-user identity. Services, modules, and drivers run at ring 3 with separate
-address spaces. They request hardware operations from the kernel through
-per-device capability handles, which limit access to the assigned device and
-allowed operations. The kernel performs privileged access. Ring-0 process creation is
-kernel-only in the current process table; no ring-0 driver exception is
-planned. Future user and permission mechanisms must authorize elevated process
-launches using the object model and retain the identity of the user who
-launched a driver. The root kernel thread is the root of the object tree.
+Processes have an object parent, a privilege level, and a kernel-owned user
+identity. `ProcessTable` assigns the bootstrap superuser identity 1 to the root
+kernel process; every child inherits its parent's identity. `ProcessCreate`
+does not accept a user ID, so a ring-3 caller cannot select another identity
+through startup data or the create request. All boot-launched services
+currently descend from the root and therefore run under this bootstrap
+identity. There is not yet an account table, identity switch, user-token set,
+or authorization enforcement; this bootstrap inheritance is identity tracking,
+not a completed user security model.
+
+Services, modules, and drivers run at ring 3 with separate address spaces.
+They request hardware operations from the kernel through per-device capability
+handles, which limit access to the assigned device and allowed operations. The
+kernel performs privileged access. Ring-0 process creation is kernel-only in
+the current process table; no ring-0 driver exception is planned. The next
+permission work adds validated process token sets and parent-authorized token
+delegation, then checks user and process authority at object and VFS
+boundaries. The root kernel thread is the root of the process object tree.
 Children do not automatically inherit mutable access to unrelated objects.
 Eventually every process may create processes and threads, subject to those
-authorization rules. User processes can now create ring-3 child processes;
-thread creation and user/permission authorization remain future work.
+authorization rules. Thread creation remains future work.
 
 Handles are capabilities scoped by the kernel. Possessing a handle grants only
 the operations and visibility represented by that handle; object field rules

@@ -27,6 +27,7 @@ int RootAndCreate() {
   OOOS_CHECK(processes.Get(root, &info));
   OOOS_CHECK(info.parent_id == 0);
   OOOS_CHECK(info.privilege == Privilege::kKernel);
+  OOOS_CHECK(info.user_id == ooos::kSuperuserId);
   OOOS_CHECK(info.state == ProcessState::kRunning);
   OOOS_CHECK(processes.Get(root, nullptr) == false);
   OOOS_CHECK(!processes.Get(9999, &info));
@@ -34,6 +35,8 @@ int RootAndCreate() {
   // A user parent cannot create a kernel process.
   ProcessId user = 0;
   OOOS_CHECK(CreateUser(&processes, &user));
+  OOOS_CHECK(processes.Get(user, &info));
+  OOOS_CHECK(info.user_id == ooos::kSuperuserId);
   ProcessId invalid = 0;
   OOOS_CHECK(processes.Create(user, Privilege::kKernel, &invalid) ==
              ProcessStatus::kPrivilegeViolation);
@@ -54,6 +57,23 @@ int RootAndCreate() {
   OOOS_CHECK(!processes.IsParent(user, root));
   OOOS_CHECK(!processes.IsParent(root, 9999));
   OOOS_CHECK(user != kernel_child);
+  return 0;
+}
+
+int ChildInheritsParentUserIdentity() {
+  ProcessTable processes;
+  processes.Initialize();
+  ProcessId parent = 0;
+  ProcessId child = 0;
+  OOOS_CHECK(CreateUser(&processes, &parent));
+  OOOS_CHECK(processes.Create(parent, Privilege::kUser, &child) ==
+             ProcessStatus::kOk);
+  ProcessInfo parent_info{};
+  ProcessInfo child_info{};
+  OOOS_CHECK(processes.Get(parent, &parent_info));
+  OOOS_CHECK(processes.Get(child, &child_info));
+  OOOS_CHECK(child_info.parent_id == parent);
+  OOOS_CHECK(child_info.user_id == parent_info.user_id);
   return 0;
 }
 
@@ -265,6 +285,8 @@ int Destroy() {
 int main() {
   const TestCase tests[] = {
       {"scheduler.root_and_create", RootAndCreate},
+      {"scheduler.child_inherits_parent_user_identity",
+       ChildInheritsParentUserIdentity},
       {"scheduler.table_full", TableFull},
       {"scheduler.state_transitions", StateTransitions},
       {"scheduler.user_context", UserContext},

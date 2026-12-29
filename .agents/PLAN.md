@@ -33,9 +33,9 @@ bugs before adding dependent features.
 | Boot/build | Prototype complete; shared `core/` runtime and allocator compiled into the kernel | `kernel/boot.S`, `kernel/Makefile`, `core/`, QEMU check | Validate more boot failure modes |
 | CPU/interrupts | Basic setup; timer IRQ0 is handled and IRQ1 sends a private typed event to the assigned ring-3 PS/2 driver; other IRQs still reach the fatal path | `kernel/cpu.cpp`, `kernel/timer.cpp`, `kernel/kernel_event_dispatcher.cpp`, `docs/protocols/process_events.md` | Generalize routing to additional device identities and IRQ lines |
 | Memory | Physical allocator/mapping with ownership and teardown; kernel uses the core allocator over its fixed arena; ELF-launched user processes get independent contiguous heaps, an eight-page stack, and a guarded seven-page device-DMA window | `kernel/memory.cpp`, `kernel/kernel.cpp`, `kernel/process.cpp`, `kernel/include/ooos/module_abi.h`, `core/allocator.cpp`, `userspace/libc/stdlib.cpp`, `docs/protocols/native_message_abi.md` | Replace fixed kernel BSS arena, add allocator synchronization, and broaden process memory coverage; long-term EFER.NXE and per-page execute permissions |
-| Processes | Ring-3 services launch from EROFS; syscall 21 lets ring-3 callers start ring-3 children from bounded ELF bytes; syscall 22 blocks a process for a bounded millisecond duration; children receive copied startup vectors and inherited discovery endpoint; ring-0 remains kernel-only; exited processes are destroyed | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/sleep_queue.cpp`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Parent-facing wait/join, process resource policy, service lifecycle/supervision, threads, and user identity authorization |
+| Processes | Ring-3 services launch from EROFS; syscall 21 starts ring-3 children from bounded ELF bytes; syscall 22 provides millisecond sleep; kernel process records now attach a user ID and children inherit it; ring-0 remains kernel-only; exited processes are destroyed | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/sleep_queue.cpp`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Distinct account/session identities, process token sets and delegated authority, VFS enforcement, parent-facing wait/join, resource policy, and threads |
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
-| Users and permissions | Philosophy defines user/process trees, a token partial order, READ/WRITE/EXECUTE, and resource shares. Core now validates configured token orders and evaluates/normalizes token sets; no user identity or authorization is yet attached to a process or object | `core/permissions.cpp`, `tests/unit/object/permissions_test.cpp` | Trusted process user identity, token inheritance, VFS/object enforcement, account bootstrap and resource quotas |
+| Users and permissions | Core validates configured token orders and evaluates/normalizes token sets. Kernel process records now attach bootstrap user ID 1 and children inherit it; no account table, process token sets, or object/VFS authorization exists yet | `core/permissions.cpp`, `kernel/process.cpp`, `tests/unit/object/permissions_test.cpp`, `tests/unit/kernel/scheduler_test.cpp` | Distinct session identity, token inheritance/delegation, VFS/object enforcement, account bootstrap, and resource quotas |
 | Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-24; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO and legacy port operations, process-local heap growth, trusted service bindings, ring-3 child creation, timer sleep, and deferred private IRQ event delivery | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `kernel/kernel_event_dispatcher.cpp`, `tests/unit/kernel/`, `docs/protocols/process_events.md` | Generalize device-interrupt subscriptions and support more IRQ-backed modules |
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
@@ -723,18 +723,19 @@ never a PID, user ID, or token list supplied in a message.
 
 ### 10B. Trusted users and process credentials
 
-1. Specify user and process IDs, generation/reuse rules, root-tree ownership,
-   and bootstrap behavior. The kernel creates the preconfigured superuser;
-   ordinary services and applications start with an explicit user identity.
-2. Extend kernel-owned process records with user identity and token sets.
-   Initial credentials come from boot policy. A child inherits its creator's
-   user identity; requested process tokens must be held by the creator and
-   satisfy the parent-dominates-child rule. Validate and copy credentials at
-   process creation; do not accept authority fields in ELF startup vectors or
-   client request payloads.
-3. Cover inheritance, unauthorized token delegation, exited parent handling,
-   and identity lifetime/reuse with host tests. Expose read-only identity
-   queries through a documented native API only after kernel enforcement is
+1. [partial] `ProcessInfo` now carries a kernel-owned `UserId`; root identity
+   1 is the bootstrap superuser and children inherit it in `ProcessTable::Create`.
+   Define persistent user IDs, generation/reuse rules, the user parent tree,
+   and how initial service identities are selected before adding multiple
+   accounts. Current boot-launched processes all inherit identity 1.
+2. Add kernel-owned process token sets and enforce the parent-dominates-child
+   rule. A child inherits its creator's user identity; requested process tokens
+   must be held by the creator. Validate and copy credentials at process
+   creation; do not accept authority fields in ELF startup vectors or client
+   request payloads.
+3. Cover identity inheritance, unauthorized token delegation, exited parent
+   handling, and identity lifetime/reuse with host tests. Expose read-only
+   identity queries through a documented native API only after enforcement is
    established.
 
 ### 10C. Permission enforcement at object and service boundaries
@@ -822,8 +823,8 @@ These are required before calling the corresponding subsystem complete:
 ## Immediate implementation order
 
 1. Complete core token-order and resource-share policy tests and document the
-   `/configuration` format, then add trusted user/process credentials to
-   kernel process creation with inheritance tests.
+   `/configuration` format, then add kernel-owned process token sets with
+   parent-constrained delegation tests.
 2. Enforce READ/WRITE/EXECUTE at VFS and object boundaries, including denied
    mutation tests and persistence of permission metadata.
 3. Implement boot account policy and a ring-3 account/session service after
