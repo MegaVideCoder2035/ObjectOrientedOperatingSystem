@@ -913,5 +913,5 @@ behavior was not exercised in QEMU during this review.
 - Finding 90 (fixed in test timing): sending the first line immediately after
   QEMU launch could race service startup, producing `eys\n` because the initial
   `k` arrived before the disk child was waiting. The monitor test now waits for
-  the boot services and disk child startup window before injection; exact
-  `keys\n` delivery passes repeatedly.
+  the boot services and disk child startup window before injection. It now
+  exercises Shift+K and Backspace and verifies exact `Keys\n` delivery.

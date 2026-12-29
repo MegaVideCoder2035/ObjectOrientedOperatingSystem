@@ -598,7 +598,8 @@ keyboard-input-check: $(ISO) $(KEYBOARD_SMOKE_DISK)
 	cp "$(KEYBOARD_SMOKE_DISK)" "$$disk_path"; \
 	trap 'rm -f "$$disk_path"' EXIT HUP INT TERM; \
 	rm -f "$$serial_log"; \
-	{ sleep 12; printf 'sendkey k\nsendkey e\nsendkey y\nsendkey s\nsendkey ret\n'; \
+	{ sleep 12; printf 'sendkey shift-k\nsendkey e\nsendkey x\nsendkey backspace\n'; \
+	  printf 'sendkey y\nsendkey s\nsendkey ret\n'; \
 	  sleep 3; printf 'quit\n'; } | timeout 30s qemu-system-x86_64 \
 		-machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
