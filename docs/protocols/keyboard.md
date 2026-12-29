@@ -83,6 +83,9 @@ loads `us-qwerty.kbd` through VFS into its own memory before registering
 event and continues acknowledging device input. Driver or service exit makes
 the endpoint unavailable and does not stop the kernel.
 
-VTerm and libc `stdin` do not consume key events yet. Input is live at the
-keyboard service boundary, but terminal line editing and client stream support
-remain future integration work.
+VTerm consumes events through `ReadEvent` and applies basic canonical line
+editing: printable ASCII is echoed, backspace removes one byte, and Enter
+completes the line. libc `read(0, ...)` and `stdin` receive completed bytes
+through VTerm. Key-up and nonprinting events do not enter canonical input.
+General IRQ1 delivery, interactive input injection tests, and additional
+layouts remain future work.

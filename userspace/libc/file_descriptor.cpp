@@ -883,8 +883,7 @@ extern "C" ssize_t read(int descriptor, void* buffer, size_t count) {
       errno = EINVAL;
       return -1;
     }
-    errno = ENOSYS;
-    return -1;
+    return static_cast<ssize_t>(TerminalRead(buffer, count));
   }
   if (descriptor == 1 || descriptor == 2) {
     errno = EBADF;

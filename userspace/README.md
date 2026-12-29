@@ -56,8 +56,9 @@ Modes `r`, `r+`, `w`,
 unbuffered, and `printf`, `vprintf`, `putchar`, `fputs`, and `puts` write
 through the discovered `vterm` service. `write(1, ...)` and `write(2, ...)` use
 the same message path. The terminal client verifies discovery and reply sender
-ownership. `stdin` is present but reads return `ENOSYS` until a keyboard input
-service is available. User ELFs currently use
+ownership. `stdin` and descriptor 0 use canonical line input from VTerm,
+backed by the logical keyboard service. Enter completes a line, backspace
+edits it, and VTerm echoes ASCII input. User ELFs currently use
 `-mcmodel=large` because their link address lies far outside the small model's
 RIP-relative range. Integer
 conversions set `EINVAL` for invalid bases and saturate with `ERANGE` on

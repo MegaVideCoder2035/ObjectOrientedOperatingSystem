@@ -884,3 +884,16 @@ behavior was not exercised in QEMU during this review.
   temporary processes have exited.
 - Driver/service exit is reported as input unavailable. The kernel keeps
   running and discovery removes the exited service registration.
+
+## VTerm canonical input review (2026-12-29)
+
+- Added canonical `stdin` reads through VTerm and the logical keyboard service.
+  The VTerm processes at most one key event per request and returns `NoInput`
+  while the line is incomplete; libc sleeps between retries.
+- Finding 88 (fixed): waiting for keyboard discovery during VTerm startup would
+  keep the display service unregistered if keyboard startup failed. VTerm now
+  registers independently and resolves keyboard lazily when a read arrives.
+- Protocol tests cover bounded ReadLine requests, line payload replies, and
+  the no-input result. `make test` and `make check` passed before the lazy
+  startup correction; rerun the QEMU check after it. Interactive key injection
+  is not yet covered by QEMU automation.

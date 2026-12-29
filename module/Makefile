@@ -106,6 +106,7 @@ $(BUILD)/vga_text.elf: $(BUILD)/vga_text.o \
 
 $(BUILD)/virtual_terminal.o: $(ROOT)/module/services/virtual_terminal.cpp \
 	$(ROOT)/module/include/ooos/virtual_terminal_protocol.h \
+	$(ROOT)/module/include/ooos/keyboard_protocol.h \
 	$(ROOT)/module/include/ooos/vga_text_protocol.h \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
 	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
@@ -113,10 +114,12 @@ $(BUILD)/virtual_terminal.o: $(ROOT)/module/services/virtual_terminal.cpp \
 
 $(BUILD)/virtual_terminal.elf: $(BUILD)/virtual_terminal.o \
 	$(BUILD)/virtual_terminal_protocol.o $(BUILD)/vga_text_protocol.o \
+	$(BUILD)/keyboard_protocol.o \
 	$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/virtual_terminal.o \
 		$(BUILD)/virtual_terminal_protocol.o $(BUILD)/vga_text_protocol.o \
+		$(BUILD)/keyboard_protocol.o \
 		$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 

@@ -1,6 +1,7 @@
 #include <stdint.h>
 
 #include "ooos/discovery_protocol.h"
+#include "ooos/keyboard_protocol.h"
 #include "ooos/native_syscall.h"
 #include "ooos/vga_text_protocol.h"
 #include "ooos/virtual_terminal_protocol.h"
@@ -31,6 +32,7 @@ constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
 constexpr uint32_t kStartupV3 = 3;
 constexpr uint32_t kDiscoveryLookupRequestId = 0x56544D01u;
 constexpr uint32_t kServiceRegisterRequestId = 0x56544D02u;
+constexpr uint32_t kKeyboardLookupRequestId = 0x56544D03u;
 constexpr uint16_t kRows = ooos::module::kVgaTextRows;
 constexpr uint16_t kColumns = ooos::module::kVgaTextColumns;
 constexpr uint16_t kDefaultAttribute = 0x07;
@@ -42,8 +44,16 @@ uint32_t g_vga_send_handle = kInvalidHandle;
 uint32_t g_vga_reply_receive_handle = kInvalidHandle;
 uint32_t g_vga_reply_endpoint = 0;
 uint64_t g_trusted_vga_process = 0;
+uint32_t g_keyboard_send_handle = kInvalidHandle;
+uint32_t g_keyboard_reply_receive_handle = kInvalidHandle;
+uint32_t g_keyboard_reply_endpoint = 0;
+uint64_t g_keyboard_owner = 0;
+uint32_t g_keyboard_request_id = 0x56544B00u;
+uint8_t g_input_line[ooos::module::kVirtualTerminalMaximumReadBytes]{};
+uint16_t g_input_length = 0;
+bool g_input_line_ready = false;
 uint32_t g_vga_request_id = 0x56540000u;
-uint8_t g_reply_wire[ooos::module::kVirtualTerminalReplyBytes]{};
+uint8_t g_reply_wire[ooos::module::kVirtualTerminalMaximumReplyBytes]{};
 uint8_t g_vga_request_wire[ooos::module::kVgaTextMaximumRequestBytes]{};
 uint8_t g_vga_reply_wire[ooos::module::kVgaTextReplyBytes]{};
 uint16_t g_screen[kRows][kColumns]{};
@@ -134,6 +144,114 @@ bool LookupVgaText(uint32_t discovery_endpoint, uint32_t* send_handle,
   return Call(kOpenSendHandleWithOwner, decoded.endpoint,
               reinterpret_cast<uint64_t>(send_handle),
               reinterpret_cast<uint64_t>(owner)) == 0;
+}
+
+bool LookupKeyboard(uint32_t discovery_endpoint) {
+  uint32_t discovery_send = kInvalidHandle;
+  uint32_t reply_receive = kInvalidHandle;
+  uint32_t reply_endpoint = 0;
+  uint64_t discovery_owner = 0;
+  if (Call(kOpenSendHandleWithOwner, discovery_endpoint,
+           reinterpret_cast<uint64_t>(&discovery_send),
+           reinterpret_cast<uint64_t>(&discovery_owner)) != 0 ||
+      Call(kCreateEndpoint, 1, reinterpret_cast<uint64_t>(&reply_receive),
+           reinterpret_cast<uint64_t>(&reply_endpoint)) != 0) {
+    if (discovery_send != kInvalidHandle) (void)Call(kClose, discovery_send);
+    return false;
+  }
+  ooos::DiscoveryRequestMessage request{};
+  request.version = ooos::kDiscoveryProtocolVersion;
+  request.request_id = kKeyboardLookupRequestId;
+  request.request = ooos::DiscoveryRequest::kLookup;
+  request.reply_endpoint = reply_endpoint;
+  request.name_length = ooos::module::kKeyboardServiceNameBytes;
+  for (uint32_t index = 0; index < request.name_length; ++index)
+    request.name[index] = ooos::module::kKeyboardServiceName[index];
+  uint8_t request_wire[ooos::kMaximumDiscoveryMessageSize]{};
+  uint32_t request_length = 0;
+  const bool sent =
+      ooos::EncodeDiscoveryRequest(request, request_wire,
+                                   sizeof(request_wire), &request_length) ==
+          ooos::DiscoveryProtocolStatus::kOk &&
+      Call(kSend, discovery_send, reinterpret_cast<uint64_t>(request_wire),
+           request_length) == 0;
+  uint8_t response[10]{};
+  uint32_t response_length = 0;
+  uint64_t sender = 0;
+  ooos::DiscoveryReplyMessage decoded{};
+  const bool received = sent &&
+      Call(kReceiveWithSender, reply_receive,
+           reinterpret_cast<uint64_t>(response), sizeof(response),
+           reinterpret_cast<uint64_t>(&response_length),
+           reinterpret_cast<uint64_t>(&sender)) == 0 &&
+      sender == discovery_owner &&
+      ooos::DecodeDiscoveryReply(response, response_length, &decoded) ==
+          ooos::DiscoveryProtocolStatus::kOk &&
+      decoded.request_id == request.request_id &&
+      decoded.status == ooos::ServiceStatus::kOk;
+  uint32_t keyboard_send = kInvalidHandle;
+  uint64_t keyboard_owner = 0;
+  const bool opened = received &&
+      Call(kOpenSendHandleWithOwner, decoded.endpoint,
+           reinterpret_cast<uint64_t>(&keyboard_send),
+           reinterpret_cast<uint64_t>(&keyboard_owner)) == 0 &&
+      keyboard_owner != 0;
+  (void)Call(kClose, discovery_send);
+  (void)Call(kClose, reply_receive);
+  if (!opened) {
+    if (keyboard_send != kInvalidHandle) (void)Call(kClose, keyboard_send);
+    return false;
+  }
+  if (Call(kCreateEndpoint, 1,
+           reinterpret_cast<uint64_t>(&g_keyboard_reply_receive_handle),
+           reinterpret_cast<uint64_t>(&g_keyboard_reply_endpoint)) != 0) {
+    (void)Call(kClose, keyboard_send);
+    return false;
+  }
+  g_keyboard_send_handle = keyboard_send;
+  g_keyboard_owner = keyboard_owner;
+  return true;
+}
+
+bool ReadKeyEvent(ooos::module::KeyboardKeyEvent* event, bool* has_event) {
+  if (g_keyboard_send_handle == kInvalidHandle &&
+      !LookupKeyboard(g_discovery_endpoint)) {
+    *has_event = false;
+    return true;
+  }
+  ooos::module::KeyboardRequest request{
+      g_keyboard_request_id++, ooos::module::KeyboardOperation::kReadEvent,
+      g_keyboard_reply_endpoint, 0};
+  uint8_t request_wire[ooos::module::kKeyboardMaximumMessageBytes]{};
+  uint32_t request_length = 0;
+  if (!ooos::module::EncodeKeyboardRequest(request, request_wire,
+                                            sizeof(request_wire),
+                                            &request_length) ||
+      Call(kSend, g_keyboard_send_handle,
+           reinterpret_cast<uint64_t>(request_wire), request_length) != 0)
+    return false;
+  uint8_t reply_wire[ooos::module::kKeyboardReplyHeaderBytes +
+                     ooos::module::kKeyboardEventBytes]{};
+  uint32_t reply_length = 0;
+  uint64_t sender = 0;
+  ooos::module::KeyboardReply reply{};
+  if (Call(kReceiveWithSender, g_keyboard_reply_receive_handle,
+           reinterpret_cast<uint64_t>(reply_wire), sizeof(reply_wire),
+           reinterpret_cast<uint64_t>(&reply_length),
+           reinterpret_cast<uint64_t>(&sender)) != 0 ||
+      sender != g_keyboard_owner ||
+      !ooos::module::DecodeKeyboardReply(reply_wire, reply_length, &reply) ||
+      reply.request_id != request.request_id)
+    return false;
+  if (reply.status == ooos::module::KeyboardStatus::kNoEvent) {
+    *has_event = false;
+    return true;
+  }
+  if (reply.status != ooos::module::KeyboardStatus::kOk || !reply.has_event)
+    return false;
+  *event = reply.event;
+  *has_event = true;
+  return true;
 }
 
 bool RegisterService() {
@@ -313,7 +431,8 @@ void PutByte(uint8_t byte) {
 }
 
 void Reply(uint64_t sender, const ooos::module::VirtualTerminalRequest& request,
-           ooos::module::VirtualTerminalStatus status) {
+           ooos::module::VirtualTerminalStatus status,
+           const uint8_t* payload = nullptr, uint16_t payload_length = 0) {
   uint32_t reply_send_handle = kInvalidHandle;
   uint64_t reply_owner = 0;
   if (Call(kOpenSendHandleWithOwner, request.reply_endpoint,
@@ -326,7 +445,8 @@ void Reply(uint64_t sender, const ooos::module::VirtualTerminalRequest& request,
   }
   uint32_t reply_length = 0;
   if (ooos::module::EncodeVirtualTerminalReply(
-          ooos::module::VirtualTerminalReply{request.request_id, status},
+          ooos::module::VirtualTerminalReply{request.request_id, status,
+                                             payload_length, payload},
           g_reply_wire, sizeof(g_reply_wire), &reply_length)) {
     (void)Call(kSend, reply_send_handle,
                reinterpret_cast<uint64_t>(g_reply_wire), reply_length);
@@ -379,6 +499,51 @@ void HandleRequest(const uint8_t* input, uint32_t length, uint64_t sender) {
     } else {
       RestoreScreenState();
       status = ooos::module::VirtualTerminalStatus::kDisplayUnavailable;
+    }
+  } else if (request.operation ==
+             ooos::module::VirtualTerminalOperation::kReadLine) {
+    const uint16_t requested = ooos::wire::Read16(request.payload);
+    if (!g_input_line_ready) {
+      ooos::module::KeyboardKeyEvent event{};
+      bool has_event = false;
+      if (!ReadKeyEvent(&event, &has_event)) {
+        status = ooos::module::VirtualTerminalStatus::kIoError;
+      } else {
+        status = ooos::module::VirtualTerminalStatus::kNoInput;
+        if (has_event && event.pressed) {
+          if (!event.extended && event.scancode == 0x1C) {
+            if (g_input_length < sizeof(g_input_line))
+              g_input_line[g_input_length++] = '\n';
+            g_input_line_ready = true;
+            PutByte('\n');
+          } else if (!event.extended && event.scancode == 0x0E) {
+            if (g_input_length != 0) {
+              --g_input_length;
+              PutByte('\b');
+            }
+          } else if (event.codepoint >= 0x20 && event.codepoint <= 0x7E &&
+                     g_input_length < sizeof(g_input_line)) {
+            g_input_line[g_input_length++] =
+                static_cast<uint8_t>(event.codepoint);
+            PutByte(static_cast<uint8_t>(event.codepoint));
+          }
+          if (!Render())
+            status = ooos::module::VirtualTerminalStatus::kDisplayUnavailable;
+        }
+      }
+    }
+    if (g_input_line_ready &&
+        status != ooos::module::VirtualTerminalStatus::kIoError &&
+        status != ooos::module::VirtualTerminalStatus::kDisplayUnavailable) {
+      const uint16_t available =
+          g_input_length < requested ? g_input_length : requested;
+      Reply(sender, request, ooos::module::VirtualTerminalStatus::kOk,
+            g_input_line, available);
+      for (uint16_t index = available; index < g_input_length; ++index)
+        g_input_line[index - available] = g_input_line[index];
+      g_input_length = static_cast<uint16_t>(g_input_length - available);
+      g_input_line_ready = g_input_length != 0;
+      return;
     }
   }
   Reply(sender, request, status);

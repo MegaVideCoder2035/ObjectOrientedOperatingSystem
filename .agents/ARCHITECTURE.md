@@ -476,8 +476,8 @@ entry contract and adds bounded `argc`/`argv` and environment vectors for C
 applications. Syscall 7 accepts a u32 exit status in `RDI`; the kernel includes
 it in private process-exit events. A parent-facing wait/reap API remains future
 work. `userspace/` owns libc and the C entry shim; reusable allocation, memory,
-and string primitives remain in `core/`. libc routes `stdout` and `stderr`
-through the VTerm service; `stdin` reads wait for a keyboard input service.
+and string primitives remain in `core/`. libc routes `stdout`, `stderr`, and
+canonical `stdin` reads through the VTerm service.
 Modules terminate through the process exit
 syscall; returning from the entry function is not a supported exit path. The
 smoke module exercises this syscall. Loaded
@@ -518,10 +518,11 @@ VTerm and window services. The kernel owns IRQ routing and capability checks,
 not scan-code or layout policy. The PS/2 driver currently polls through its
 assigned bounded port capability; general IRQ1 delivery remains. The keyboard
 service loads `/etc/input/layouts/us-qwerty.kbd` from EROFS through VFS and
-publishes translated events. VTerm and libc `stdin` do not consume them yet.
-libc exposes `stdout` and `stderr` on descriptors 1 and 2 and sends their
-output through VTerm. `stdin` is defined, but reads report `ENOSYS` until a
-keyboard input service exists.
+publishes translated events. VTerm consumes events for canonical input, with
+ASCII echo, Enter, and backspace. It handles one event per request and returns
+NoInput between events, leaving the service available to other clients. libc
+routes descriptor 0 and `stdin` through that input protocol. IRQ1 delivery,
+input injection tests, and additional layouts remain future work.
 
 ### Window system
 

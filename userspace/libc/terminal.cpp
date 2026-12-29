@@ -164,12 +164,16 @@ int StatusErrno(module::VirtualTerminalStatus status) {
     case module::VirtualTerminalStatus::kPermissionDenied: return EACCES;
     case module::VirtualTerminalStatus::kDisplayUnavailable: return EIO;
     case module::VirtualTerminalStatus::kIoError: return EIO;
+    case module::VirtualTerminalStatus::kNoInput: return EAGAIN;
   }
   return EIO;
 }
 
 bool CallTerminal(module::VirtualTerminalOperation operation,
-                  const uint8_t* payload, uint16_t payload_length) {
+                  const uint8_t* payload, uint16_t payload_length,
+                  uint8_t* response = nullptr,
+                  uint16_t response_capacity = 0,
+                  uint16_t* response_length = nullptr) {
   if (!ConnectTerminal()) return false;
   const uint32_t request_id = NextRequestId();
   uint8_t request_wire[module::kVirtualTerminalRequestHeaderBytes +
@@ -190,7 +194,7 @@ bool CallTerminal(module::VirtualTerminalOperation operation,
     return false;
   }
 
-  uint8_t reply_wire[module::kVirtualTerminalReplyBytes]{};
+  uint8_t reply_wire[module::kVirtualTerminalMaximumReplyBytes]{};
   uint32_t reply_length = 0;
   uint64_t reply_sender = 0;
   if (NativeCall(module::NativeSyscall::kReceiveWithSender,
@@ -214,6 +218,14 @@ bool CallTerminal(module::VirtualTerminalOperation operation,
     errno = StatusErrno(reply.status);
     return false;
   }
+  if (reply.payload_length > response_capacity ||
+      (reply.payload_length != 0 && response == nullptr)) {
+    errno = EIO;
+    return false;
+  }
+  for (uint16_t index = 0; index < reply.payload_length; ++index)
+    response[index] = reply.payload[index];
+  if (response_length != nullptr) *response_length = reply.payload_length;
   return true;
 }
 
@@ -247,6 +259,28 @@ long TerminalWrite(const void* buffer, size_t count) {
     written += chunk;
   }
   return static_cast<long>(written);
+}
+
+long TerminalRead(void* buffer, size_t count) {
+  if (count == 0) return 0;
+  if (buffer == nullptr) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (count > module::kVirtualTerminalMaximumReadBytes)
+    count = module::kVirtualTerminalMaximumReadBytes;
+  uint8_t requested[2]{};
+  requested[0] = static_cast<uint8_t>(count);
+  requested[1] = static_cast<uint8_t>(count >> 8);
+  for (;;) {
+    uint16_t received = 0;
+    if (CallTerminal(module::VirtualTerminalOperation::kReadLine, requested,
+                     sizeof(requested), static_cast<uint8_t*>(buffer),
+                     static_cast<uint16_t>(count), &received))
+      return received;
+    if (errno != EAGAIN) return -1;
+    (void)NativeCall(module::NativeSyscall::kSleepMilliseconds, 10);
+  }
 }
 
 int TerminalClear() {

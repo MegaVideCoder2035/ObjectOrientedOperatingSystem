@@ -37,6 +37,7 @@ SHARED_OBJECTS += $(BUILD)/pci.o
 SHARED_OBJECTS += $(BUILD)/virtio_queue.o
 SHARED_OBJECTS += $(BUILD)/keyboard_layout.o
 SHARED_OBJECTS += $(BUILD)/keyboard_protocol.o
+SHARED_OBJECTS += $(BUILD)/virtual_terminal_protocol.o
 
 TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/userspace/*_test.cpp) \
@@ -172,6 +173,12 @@ $(BUILD)/keyboard_protocol.o: $(ROOT)/module/keyboard_protocol.cpp \
 		$(ROOT)/module/include/ooos/keyboard_protocol.h \
 		$(ROOT)/module/include/ooos/keyboard_layout.h \
 		$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/virtual_terminal_protocol.o: \
+	$(ROOT)/module/protocols/virtual_terminal_protocol.cpp \
+	$(ROOT)/module/include/ooos/virtual_terminal_protocol.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/oofs_disk_format.o: $(ROOT)/module/oofs_disk_format.cpp \
