@@ -277,3 +277,5 @@ Example: file contents and size are mutable fields, driver's type - an immutable
 
 47. Whenever a virtual terminal or a terminal emulator is run under a user, the shell of this user is executed inside it,
     while endpoints that correspond to STDIN, STDOUT and STDERR are passed to the shell.
+
+48. Static linking of libraries is prefered over dynamic whenever possible. This allows to avoid "dll hell". Larger sizes of executables are okay for modern computers.
