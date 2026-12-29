@@ -858,6 +858,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
 
   // Object v4 uses the same VFS endpoint as folder v3 and file-read v1.
   ooos::module::VfsObjectReply object_reply{};
+  uint64_t probe_folder_id = 0;
   if (!VfsObjectComponentCall(vfs_send, reply_receive, reply_endpoint,
                               0x4F4F5301u,
                               ooos::module::VfsObjectOperation::kLookup, 1,
@@ -867,16 +868,17 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
           ooos::module::kVfsObjectLookupResultBytes ||
       object_reply.payload[0] != static_cast<uint8_t>(
           ooos::module::VfsObjectTargetKind::kDirectory) ||
-      ooos::wire::Read64(object_reply.payload + 1) != 2) {
+      (probe_folder_id = ooos::wire::Read64(object_reply.payload + 1)) == 0) {
     Fail();
   }
+  uint64_t maps_folder_id = 0;
   if (!VfsObjectComponentCall(vfs_send, reply_receive, reply_endpoint,
                               0x4F4F5302u,
                               ooos::module::VfsObjectOperation::kCreateDirectory,
                               1, "maps", &object_reply) ||
       object_reply.status != ooos::module::VfsObjectStatus::kOk ||
       object_reply.payload_length != sizeof(uint32_t) ||
-      Read32(object_reply.payload) != 6) {
+      (maps_folder_id = Read32(object_reply.payload)) == 0) {
     Fail();
   }
   if (!VfsObjectComponentCall(vfs_send, reply_receive, reply_endpoint,
@@ -891,7 +893,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   uint64_t list_cursor = 0;
   constexpr char kExpectedNames[][6] = {"probe", "erofs", "maps"};
   constexpr uint8_t kExpectedNameLengths[] = {5, 5, 4};
-  constexpr uint64_t kExpectedFolderIds[] = {2, 3, 6};
+  const uint64_t kExpectedFolderIds[] = {probe_folder_id, 3, maps_folder_id};
   for (uint32_t item = 0; item < 3; ++item) {
     if (!VfsObjectListCall(vfs_send, reply_receive, reply_endpoint,
                            0x4F4F5310u + item, 1, list_cursor, 1,

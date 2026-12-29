@@ -28,6 +28,7 @@ all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/oofs_volume.o \
 	$(BUILD)/vga_text_protocol.o \
 	$(BUILD)/virtual_terminal_protocol.o \
+	$(BUILD)/keyboard_layout.o \
 	$(BUILD)/process_create_protocol.o \
 	$(BUILD)/block_protocol.o
 
@@ -46,6 +47,10 @@ $(BUILD)/virtual_terminal_protocol.o: \
 	$(ROOT)/module/protocols/virtual_terminal_protocol.cpp \
 	$(ROOT)/module/include/ooos/virtual_terminal_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/keyboard_layout.o: $(ROOT)/module/keyboard_layout.cpp \
+	$(ROOT)/module/include/ooos/keyboard_layout.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/vga_text.o: $(ROOT)/module/services/vga_text.cpp \

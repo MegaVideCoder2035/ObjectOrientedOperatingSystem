@@ -855,3 +855,17 @@ behavior was not exercised in QEMU during this review.
   QEMU disk demo covers real VFS image bytes through successful child exit.
 - `make test`, `make check`, and `make demo-check` pass after the launch-order
   correction.
+
+## Keyboard layout foundation review (2026-12-29)
+
+- Added a bounded ASCII layout decoder and PS/2 Set 1 transition state machine.
+  Tests cover malformed and duplicate maps, invalid Unicode scalars, Shift,
+  Caps Lock, key release, extended prefixes, and the actual embedded QWERTY
+  file. `make test` and the QEMU `make check` pass.
+- Finding 86 (fixed): adding `/etc/input/layouts` changes the VFS-assigned IDs
+  of subsequently created folders. The boot ABI smoke assumed its `maps`
+  directory would always be ID 6 and failed with the new EROFS tree. It now
+  checks against the ID returned by VFS, preserving variable EROFS contents.
+- Live keyboard input is not present yet. IRQ1 dispatch, a bounded PS/2
+  capability, the driver-to-keyboard protocol, and VFS-backed layout selection
+  remain the next implementation work.

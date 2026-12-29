@@ -52,6 +52,14 @@ initialize text mode and to perform privileged cell and cursor operations
 through its private display capability. Do not add a dedicated syscall for
 each device operation.
 
+Keyboard input follows the same separation. A concrete device driver such as
+the PS/2 driver runs in ring 3 and reports physical key transitions to one
+logical keyboard service. That service loads layout data through VFS and
+translates transitions into key events; VTerm and window services consume
+those events. The kernel routes IRQs and bounds hardware capabilities, but
+does not interpret scan codes or layouts. The basic QWERTY layout is boot data
+in EROFS; other layouts are regular filesystem data.
+
    Exokernel separation is a requirement: device drivers and optional kernel
    services that are not part of the small kernel mechanism are separate kernel
    modules, never compiled into the kernel implementation. Modules live in

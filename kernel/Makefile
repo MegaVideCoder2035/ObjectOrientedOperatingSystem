@@ -311,7 +311,8 @@ $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 	$(ROOT)/build/module/ram_block.elf $(ROOT)/build/module/virtio_blk.elf \
 	$(ROOT)/build/module/oofs.elf $(ROOT)/build/module/vga_text.elf \
 	$(ROOT)/build/module/virtual_terminal.elf \
-	$(ROOT)/build/userspace/libc_smoke.elf
+	$(ROOT)/build/userspace/libc_smoke.elf \
+	$(ROOT)/boot/etc/input/layouts/us-qwerty.kbd
 	$(BUILD)/mkerois --output $@ --file \
 		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
 		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf --file \
@@ -323,6 +324,7 @@ $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 		boot/oofs.elf=$(ROOT)/build/module/oofs.elf --file \
 		boot/vga_text.elf=$(ROOT)/build/module/vga_text.elf --file \
 		boot/virtual_terminal.elf=$(ROOT)/build/module/virtual_terminal.elf --file \
+		etc/input/layouts/us-qwerty.kbd=$(ROOT)/boot/etc/input/layouts/us-qwerty.kbd --file \
 		boot/libc_smoke.elf=$(ROOT)/build/userspace/libc_smoke.elf
 
 $(BUILD)/boot_erofs_image.o: $(BUILD)/boot.erofs | $(BUILD)

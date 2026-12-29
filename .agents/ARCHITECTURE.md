@@ -511,10 +511,17 @@ syscall and validates that replies came from the kernel. The kernel validates
 the VGA process, request bounds, and reply-endpoint ownership before
 programming VGA registers, writing text cells, or programming the cursor. No
 text-specific syscall or direct ring-3 hardware access is added. COM1 remains
-the early diagnostic path. Graphics and keyboard input remain later work. libc
-exposes `stdout` and `stderr` on descriptors 1 and 2 and sends their output
-through VTerm. `stdin` is defined, but reads report `ENOSYS` until a keyboard
-input service exists.
+the early diagnostic path. Keyboard input uses a ring-3 concrete device driver
+(initially PS/2), a logical ring-3 keyboard service that loads layouts through
+VFS and translates physical transitions to key events, and consumers such as
+VTerm and window services. The kernel owns IRQ routing and capability checks,
+not scan-code or layout policy. A bounded Set 1 decoder and strict layout-file
+parser exist under `module/`, and `/etc/input/layouts/us-qwerty.kbd` is
+embedded in EROFS. They are not yet connected to live input: IRQ1 dispatch,
+bounded PS/2 port capability, driver binding, and the service protocol remain.
+libc exposes `stdout` and `stderr` on descriptors 1 and 2 and sends their
+output through VTerm. `stdin` is defined, but reads report `ENOSYS` until a
+keyboard input service exists.
 
 ### Window system
 

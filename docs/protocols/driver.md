@@ -52,3 +52,12 @@ The first implementation has two services:
 
 See [VGA text protocol](vga_text.md) and
 [virtual terminal protocol](virtual_terminal.md) for frame layouts.
+
+## Keyboard input
+
+Keyboard device drivers remain ring-3 modules. The first concrete driver is
+PS/2; it owns controller initialization and scan-byte filtering. A logical
+keyboard service owns layout selection and key-event publication. The kernel
+may route IRQ notifications and mediate bounded controller port access, but
+must not decode scan codes or apply layouts. The layout format and current
+implementation status are documented in [keyboard input](keyboard.md).

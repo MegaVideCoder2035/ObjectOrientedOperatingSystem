@@ -8,8 +8,11 @@ the work required to make it a real, isolated operating system.
 Each milestone has a concrete implementation path, an explicit boundary for
 what is not yet complete, and a reviewable completion condition.
 
-Current priority: grow the userspace runtime into a usable libc and link the
-first repository-built ELF applications against it. The persistent-disk path
+Current priority: make keyboard input a ring-3 service path, starting with the
+PS/2 device and filesystem-loaded layouts. The layout decoder and the default
+QWERTY layout are now implemented and packaged; general IRQ routing, the PS/2
+driver, keyboard service, and terminal input remain. Continue libc work in
+parallel where it does not depend on keyboard input. The persistent-disk path
 is demonstrated end to end; continue its remaining transaction, namespace,
 and hardware-failure milestones after establishing the application ABI.
 Preserve folder v3, VFS-file v1, EROFS, and block-protocol v1 behavior while
@@ -25,7 +28,7 @@ bugs before adding dependent features.
 | Area | State | Main evidence | Next boundary |
 |---|---|---|---|
 | Boot/build | Prototype complete; shared `core/` runtime and allocator compiled into the kernel | `kernel/boot.S`, `kernel/Makefile`, `core/`, QEMU check | Validate more boot failure modes |
-| CPU/interrupts | Basic setup only | `kernel/cpu.cpp`, `kernel/timer.cpp` | Real exception and IRQ dispatch |
+| CPU/interrupts | Basic setup only; timer IRQ is handled, other IRQs including PS/2 IRQ1 still reach the fatal path | `kernel/cpu.cpp`, `kernel/timer.cpp` | General IRQ dispatch and ring-3 driver notification |
 | Memory | Physical allocator/mapping with ownership and teardown; kernel uses the core allocator over its fixed arena; ELF-launched user processes get independent contiguous heaps, an eight-page stack, and a guarded seven-page device-DMA window | `kernel/memory.cpp`, `kernel/kernel.cpp`, `kernel/process.cpp`, `kernel/include/ooos/module_abi.h`, `core/allocator.cpp`, `userspace/libc/stdlib.cpp`, `docs/protocols/native_message_abi.md` | Replace fixed kernel BSS arena, add allocator synchronization, and broaden process memory coverage; long-term EFER.NXE and per-page execute permissions |
 | Processes | Ring-3 services launch from EROFS; syscall 21 lets ring-3 callers start ring-3 children from bounded ELF bytes; syscall 22 blocks a process for a bounded millisecond duration; children receive copied startup vectors and inherited discovery endpoint; ring-0 remains kernel-only; exited processes are destroyed | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/sleep_queue.cpp`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Parent-facing wait/join, process resource policy, service lifecycle/supervision, threads, and user identity authorization |
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
@@ -33,7 +36,7 @@ bugs before adding dependent features.
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
 | Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent counts and split the extent B+ tree; grow bitmap indexes and groups on demand; implement transaction/receipt semantics and remove/move; validate interrupted writes through a device with suitable flush guarantees |
-| Drivers/windowing | Ring-3 VGA text and VTerm services launch from EROFS and register with discovery; VGA service requests 80×25 text-mode initialization and mediates cell/cursor requests through its private kernel endpoint; libc stdout/stderr use VTerm; virtio-blk and the persistent OOFS path remain active; interrupt handling remains limited and unexpected interrupts/exceptions are fatal | `module/services/vga_text.cpp`, `module/services/virtual_terminal.cpp`, `userspace/libc/terminal.cpp`, `kernel/kernel.cpp`, `docs/protocols/driver.md`, `docs/protocols/vga_text.md`, `docs/protocols/virtual_terminal.md` | Add keyboard input, display failure/recovery coverage, framebuffer support, and windowing |
+| Drivers/windowing | Ring-3 VGA text and VTerm services launch from EROFS; libc stdout/stderr use VTerm. A bounded layout decoder and Set 1 state machine support Shift, Caps Lock, key-up, and extended prefixes; the QWERTY file is embedded in EROFS. No live keyboard input path exists yet. | `module/keyboard_layout.cpp`, `boot/etc/input/layouts/us-qwerty.kbd`, `module/services/vga_text.cpp`, `module/services/virtual_terminal.cpp`, `docs/protocols/keyboard.md` | General IRQ routing, bounded PS/2 capability, PS/2 driver and logical keyboard service; then VTerm/stdin input, more layouts, display recovery, framebuffer, windowing |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 | Userspace runtime | Static `libooos_userspace.a` adds `CreateProcess` and `SleepForMilliseconds`; the disk demo reads a repository-built ELF through VFS/OOFS/virtio-blk, starts it as a ring-3 child, writes via VTerm to VGA text mode, and waits three seconds before exit | `userspace/libc/process.cpp`, `userspace/libc/sleep.cpp`, `userspace/examples/`, `kernel/Makefile`, `README.md`, QEMU `make demo-check` | Parent wait/join, broader libc conformance, Windows enumeration adapters, keyboard input, and standard-stream smoke coverage |
 
@@ -530,22 +533,51 @@ the native filesystem.
    `stderr` through VTerm; `stdin` waits
    for keyboard input. Framebuffer support waits for boot framebuffer
    discovery.
-3. Add a keyboard module under `module/` with interrupt-backed key events and
-   capability-controlled delivery.
-4. Implement a tiling window manager in `userspace/`. Support terminal-emulator
+3. [partial] Specify the keyboard layout file and Set 1 translation foundation.
+   `module/keyboard_layout.cpp` validates bounded layout text, rejects duplicate
+   keys and invalid Unicode scalars, and tracks Set 1 make/break, E0 prefixes,
+   Shift, and Caps Lock. Package the default `us-qwerty` map at
+   `/etc/input/layouts/us-qwerty.kbd` in EROFS. The parser is host-tested; it is
+   not yet connected to hardware or VFS.
+4. Add generic IRQ routing for IRQ1 and a process-scoped, bounded PS/2
+   capability for status/data/command port access. The kernel acknowledges and
+   routes hardware interrupts and validates capability ranges; it does not
+   parse scan codes, choose a layout, or emit text. Extend the private kernel
+   event/binding mechanism so a trusted driver can receive interrupt
+   notifications without making a public endpoint per key.
+5. Implement `module/services/ps2_keyboard.cpp` as the concrete ring-3 PS/2
+   driver. It owns controller initialization, response filtering, scan-byte
+   acquisition, and device failure reporting. Define a versioned bounded
+   driver-to-keyboard protocol carrying physical make/break transitions.
+6. Implement `module/services/keyboard.cpp` as one logical ring-3 service.
+   It loads the selected layout through VFS into service-owned memory, decodes
+   physical transitions, publishes sender-checked key events, and falls back
+   to the embedded QWERTY file if selection or disk loading fails. Keep the
+   layout parser and translator in the module/shared core boundary, never the
+   kernel.
+7. Connect VTerm and libc `stdin` to the logical keyboard service. Add terminal
+   line buffering and editing above key events; keep raw key events available
+   to window focus/input routing. Test typed characters, modifiers, key-up,
+   extended keys, and disconnect/driver failure in QEMU.
+8. Load additional layouts from writable filesystems through VFS, retain the
+   EROFS QWERTY fallback, and define how selected layout identity is persisted.
+   Add further concrete keyboard drivers as modules behind the same physical
+   transition protocol.
+9. Implement a tiling window manager in `userspace/`. Support terminal-emulator
    and graphical windows with focus, resize, close, redraw, and input messages.
-5. Implement a terminal emulator, then a shell in `userspace/` with command
+10. Implement a terminal emulator, then a shell in `userspace/` with command
    parsing, directory/environment state, built-ins, executable lookup, process
    launch, and exit status. Creating a terminal window starts a shell attached
    to its terminal streams.
-6. Add QEMU scenarios for driver failure, both window types, terminal-shell
+11. Add QEMU scenarios for driver failure, both window types, terminal-shell
    startup, lifecycle, and input delivery.
 
 ### Completion condition
 
-An application requests a window through messages and the window manager
-coordinates with display/input driver processes without device policy in the
-kernel.
+An application can receive terminal input through VTerm backed by a keyboard
+service; a window manager coordinates display/input driver processes without
+device policy in the kernel. Concrete keyboard devices and layout selection
+remain replaceable modules/data.
 
 ## Milestone 9: Executable loading, userspace libc, and compatibility layers
 
