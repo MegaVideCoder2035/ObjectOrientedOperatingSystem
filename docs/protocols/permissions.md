@@ -30,6 +30,11 @@ plaintext; account records may contain password hashes only. Hash algorithms,
 salting, and account-file format remain to be specified before authentication
 records are implemented.
 
+Account records will live in the separate public file
+`/configuration/users.oov`. This file remains a proposal until its record
+layout and authentication fields are specified; user data will not be folded
+into this permission-policy file.
+
 ## Value shape
 
 The file is exactly one serialized `Value` whose root is a map with these five

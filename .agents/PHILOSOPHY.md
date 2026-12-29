@@ -293,4 +293,6 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     using the same filesystem source as other system configuration. Account
     records may store password hashes only; plaintext passwords are never
     persisted. Hash selection and account record details must be specified
-    before authentication is implemented.
+    before authentication is implemented. The account database is separate
+    from `/configuration/permissions.oov` and is named
+    `/configuration/users.oov`; its record layout remains a design decision.

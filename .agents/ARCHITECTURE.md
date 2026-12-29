@@ -317,8 +317,12 @@ launching the first ring-3 process. VFS independently reads the same
 protocol and retains the decoded document; file and v4 object requests fail
 closed if that load fails. Credentialed namespace setup remains available so
 the EROFS mount can be established. All user and permission configuration is
-public under `/configuration`, and account records may store password hashes only. The
-hashing and account-record formats remain to be specified. `ProcessTable`
+public under `/configuration`, and account records may store password hashes
+only. Hashing and account-record formats remain to be specified. Account data is
+separate from permission policy: `/configuration/users.oov` stores user
+records, and `/configuration/permissions.oov` stores token order and
+permission policy. The users file's internal layout is still pending.
+`ProcessTable`
 initializes the kernel root
 with the configured strongest token and stores bounded normalized token sets
 in each process record. Each private process-table slot also holds a
