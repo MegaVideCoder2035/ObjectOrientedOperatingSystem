@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "ooos/object.h"
+#include "ooos/permissions.h"
 
 namespace ooos {
 
@@ -24,6 +25,8 @@ enum class ProcessStatus {
   kInvalidState,
   kTeardownFailed,
   kInvalidStartupInfo,
+  kInvalidCredentials,
+  kPermissionDenied,
 };
 
 // Saved ring-0 context for a kernel-level service process. Offsets are
@@ -74,15 +77,24 @@ struct ProcessInfo {
   // Kernel-owned identity inherited by children. Startup data cannot override
   // the identity under which a process runs.
   UserId user_id = 0;
+  // Kernel-owned authority, normalized against the configured token order.
+  PermissionTokenSet permission_tokens{};
 };
 
 class ProcessTable {
  public:
   static constexpr uint32_t kMaximumProcesses = 16;
 
-  void Initialize();
+  void Initialize(const PermissionPolicy* policy = nullptr);
   ProcessStatus Create(ProcessId parent_id, Privilege privilege,
                        ProcessId* process_id);
+  // Kernel-only credential assignment. Every requested token must be implied
+  // by a token held by the parent. Ordinary ProcessCreate inherits the parent
+  // set and does not accept a user-provided token list.
+  ProcessStatus CreateWithTokens(ProcessId parent_id, Privilege privilege,
+                                 const PermissionTokenId* tokens,
+                                 uint32_t token_count,
+                                 ProcessId* process_id);
   ProcessStatus SetState(ProcessId process_id, ProcessState state);
   ProcessStatus SetExitStatus(ProcessId process_id, uint32_t exit_status);
   // Destroys an exited process's address space and releases its table slot.
@@ -121,6 +133,9 @@ class ProcessTable {
   Slot slots_[kMaximumProcesses];
   ProcessId next_process_id_;
   ProcessId root_process_id_;
+  PermissionTokenOrder permission_order_;
+  PermissionTokenId superuser_token_;
+  bool permission_policy_valid_;
 };
 
 class Scheduler {

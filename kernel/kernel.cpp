@@ -3517,7 +3517,7 @@ bool LoadBootPermissionPolicy() {
     Panic("boot permission policy missing or invalid");
   }
   WriteSerialLine("OOOS: boot permission policy validated");
-  g_processes.Initialize();
+  g_processes.Initialize(&g_boot_permission_policy);
   g_scheduler.Initialize(&g_processes);
   g_sleep_queue.Initialize();
   g_launcher.Initialize(&g_processes, &g_scheduler, &g_messages.Handles());

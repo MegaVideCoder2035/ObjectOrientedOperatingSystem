@@ -307,8 +307,12 @@ process shares. The order is a caller-owned row-major byte matrix with a
 128-token implementation limit. These helpers have host coverage. The build
 embeds the serialized `/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before
-launching the first ring-3 process. It is not yet connected to process token
-sets, VFS, or resource accounting. No resource quota is currently enforced.
+launching the first ring-3 process. `ProcessTable` initializes the kernel root
+with the configured strongest token and stores bounded normalized token sets
+in each process record. Ordinary process creation inherits the parent set; a
+kernel-only explicit-token path checks that the parent dominates every child
+token. User token sets, VFS enforcement, and resource accounting are not yet
+connected. No resource quota is currently enforced.
 
 Services, modules, and drivers run at ring 3 with separate address spaces.
 They request hardware operations from the kernel through per-device capability

@@ -455,6 +455,14 @@ instead of the host process errno.
 ELF smoke checks should derive segment probes from loaded image metadata; do
 not encode a writable-section address from one link layout.
 
+Process credential state is kernel-owned and stored in a fixed-size token set
+bounded by the configured 128-token maximum. Keep process creation fail-closed
+for empty or unknown sets, normalize redundant weaker tokens once at the
+creation boundary, and test delegation through dominance rather than direct
+token-ID equality. Keep authority out of ProcessCreate startup and message
+payloads; any future user-selected delegation needs an explicitly authorized
+kernel API first.
+
 ## 2026-12-29 ProcessCreate review
 
 Native syscall 21 uses a fixed 40-byte little-endian request. Keep image and

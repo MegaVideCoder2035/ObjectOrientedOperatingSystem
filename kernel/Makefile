@@ -149,7 +149,9 @@ $(BUILD)/object.o: $(ROOT)/core/object.cpp $(ROOT)/core/include/ooos/object.h | 
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/process.o: $(ROOT)/kernel/process.cpp $(ROOT)/kernel/include/ooos/process.h \
-	$(ROOT)/core/include/ooos/object.h $(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
+	$(ROOT)/core/include/ooos/object.h \
+	$(ROOT)/core/include/ooos/permissions.h \
+	$(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/sleep_queue.o: $(ROOT)/kernel/sleep_queue.cpp \

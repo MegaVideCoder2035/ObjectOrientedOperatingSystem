@@ -33,7 +33,22 @@ bool ValidTransition(ProcessState from, ProcessState to) {
 
 }  // namespace
 
-void ProcessTable::Initialize() {
+void ProcessTable::Initialize(const PermissionPolicy* policy) {
+  static constexpr PermissionTokenId kDefaultToken[] = {1};
+  static constexpr uint8_t kDefaultDominance[] = {1};
+  permission_policy_valid_ = false;
+  superuser_token_ = 0;
+  if (policy == nullptr) {
+    permission_policy_valid_ = permission_order_.Initialize(
+        kDefaultToken, 1, kDefaultDominance, sizeof(kDefaultDominance), 1, 1);
+    superuser_token_ = 1;
+  } else if (policy->superuser_token == policy->order.Strongest() &&
+             policy->superuser_token != 0 &&
+             policy->order.Contains(policy->superuser_token)) {
+    permission_order_ = policy->order;
+    superuser_token_ = policy->superuser_token;
+    permission_policy_valid_ = true;
+  }
   for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
     slots_[index].occupied = false;
     slots_[index].info = ProcessInfo{};
@@ -46,17 +61,52 @@ void ProcessTable::Initialize() {
                                reinterpret_cast<uint64_t>(kernel_pml4), 0, 0,
                                {}, {}};
   slots_[0].info.user_id = kSuperuserId;
+  if (permission_policy_valid_) {
+    slots_[0].info.permission_tokens.tokens[0] = superuser_token_;
+    slots_[0].info.permission_tokens.count = 1;
+  }
 }
 
 ProcessStatus ProcessTable::Create(ProcessId parent_id, Privilege privilege,
                                     ProcessId* process_id) {
   if (process_id == nullptr) return ProcessStatus::kInvalidProcess;
   ProcessInfo parent{};
+  if (!Get(parent_id, &parent) || !IsLive(parent))
+    return ProcessStatus::kInvalidParent;
+  return CreateWithTokens(parent_id, privilege,
+                          parent.permission_tokens.tokens,
+                          parent.permission_tokens.count, process_id);
+}
+
+ProcessStatus ProcessTable::CreateWithTokens(
+    ProcessId parent_id, Privilege privilege,
+    const PermissionTokenId* tokens, uint32_t token_count,
+    ProcessId* process_id) {
+  if (process_id == nullptr) return ProcessStatus::kInvalidProcess;
+  ProcessInfo parent{};
   if (!Get(parent_id, &parent) || !IsLive(parent)) {
     return ProcessStatus::kInvalidParent;
   }
+  if (!permission_policy_valid_ || tokens == nullptr || token_count == 0 ||
+      token_count > PermissionTokenOrder::kMaximumTokens) {
+    return ProcessStatus::kInvalidCredentials;
+  }
   if (privilege == Privilege::kKernel && parent.privilege != Privilege::kKernel) {
     return ProcessStatus::kPrivilegeViolation;
+  }
+  PermissionTokenSet child_tokens{};
+  for (uint32_t index = 0; index < token_count; ++index) {
+    if (!permission_order_.Contains(tokens[index]))
+      return ProcessStatus::kInvalidCredentials;
+    if (!HasPermission(permission_order_, parent.permission_tokens.tokens,
+                       parent.permission_tokens.count, &tokens[index], 1)) {
+      return ProcessStatus::kPermissionDenied;
+    }
+    child_tokens.tokens[index] = tokens[index];
+  }
+  if (!NormalizePermissionTokens(permission_order_, child_tokens.tokens,
+                                 token_count, &child_tokens.count)) {
+    return ProcessStatus::kInvalidCredentials;
   }
   uint32_t free_slot = kMaximumProcesses;
   for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
@@ -73,6 +123,7 @@ ProcessStatus ProcessTable::Create(ProcessId parent_id, Privilege privilege,
   ProcessInfo info{next_process_id_++, parent_id, privilege,
                    ProcessState::kRunnable, address_space_root, 0, 0, {}, {}};
   info.user_id = parent.user_id;
+  info.permission_tokens = child_tokens;
   slots_[free_slot] = Slot{info, true};
   *process_id = info.id;
   return ProcessStatus::kOk;

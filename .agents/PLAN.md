@@ -732,15 +732,16 @@ never a PID, user ID, or token list supplied in a message.
    Define persistent user IDs, generation/reuse rules, the user parent tree,
    and how initial service identities are selected before adding multiple
    accounts. Current boot-launched processes all inherit identity 1.
-2. Add kernel-owned process token sets and enforce the parent-dominates-child
-   rule. A child inherits its creator's user identity; requested process tokens
-   must be held by the creator. Validate and copy credentials at process
-   creation; do not accept authority fields in ELF startup vectors or client
-   request payloads.
-3. Cover identity inheritance, unauthorized token delegation, exited parent
-   handling, and identity lifetime/reuse with host tests. Expose read-only
-   identity queries through a documented native API only after enforcement is
-   established.
+2. [partial] Add kernel-owned process token sets and enforce the
+   parent-dominates-child rule in `ProcessTable`. Ordinary process creation
+   inherits the parent's set; the kernel-only explicit-token path validates
+   and normalizes credentials. The current ProcessCreate wire request contains
+   no authority fields. Add a trusted user-token set and connect user and
+   process credentials before object enforcement.
+3. [partial] Host tests cover identity inheritance, authorized and denied
+   token delegation, invalid token sets, normalization, and exited-parent
+   rejection. Define persistent user-ID lifetime and reuse rules, then expose
+   read-only identity queries only after authorization is established.
 
 ### 10C. Permission enforcement at object and service boundaries
 

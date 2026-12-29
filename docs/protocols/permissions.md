@@ -61,6 +61,10 @@ order and reject empty or unknown token sets.
   `kernel/Makefile`.
 - Host coverage: `tests/unit/object/permissions_test.cpp`.
 
-The loaded policy is not yet connected to process token sets or object/VFS
-authorization. Every process still runs with bootstrap user ID 1, and no
-resource quota is enforced.
+`ProcessTable` retains the validated order and initializes the kernel root
+with the configured strongest token. Each `ProcessInfo` stores a bounded,
+normalized process-token set. Ordinary `ProcessCreate` inherits the creator's
+set; the wire request does not accept credentials. The kernel-only
+`CreateWithTokens` path rejects empty, unknown, or unauthorized sets and
+allows a requested token only when a parent-held token dominates it. User
+token sets, object/VFS authorization, and resource quotas are not yet wired.

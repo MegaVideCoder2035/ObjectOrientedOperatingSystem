@@ -50,6 +50,11 @@ struct PermissionPolicy {
   PermissionTokenId superuser_token = 0;
 };
 
+struct PermissionTokenSet {
+  PermissionTokenId tokens[PermissionTokenOrder::kMaximumTokens]{};
+  uint32_t count = 0;
+};
+
 // Reads a versioned core Value map with fields `format_version`, `tokens`,
 // `dominance`, `weakest`, and `strongest`. Matrix storage must remain alive
 // and unchanged while the policy is in use. The superuser holds the configured

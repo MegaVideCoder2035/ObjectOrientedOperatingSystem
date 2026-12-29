@@ -941,3 +941,19 @@ behavior was not exercised in QEMU during this review.
   folder IDs, while the ABI smoke test assumed `/erofs/etc` would always be
   folder 5. The smoke test now checks that the discovered folder ID is
   nonzero instead of relying on build-dependent enumeration order.
+
+## Process token delegation review (2026-12-29)
+
+- Added kernel-owned, bounded process token sets initialized from the validated
+  boot policy. Ordinary children inherit the caller's set; explicit kernel
+  delegation validates each token through the configured dominance relation.
+- Reviewed policy lifetime, process teardown/reuse, and user-controlled input
+  boundaries. The process table retains the order whose matrix stays in the
+  pinned boot `ValueDocument`; process slots are cleared on destroy; the
+  ProcessCreate wire request still cannot carry credentials. No confirmed
+  correctness issue was found in this increment.
+- Tests cover valid delegation, dominance normalization, incomparable and
+  stronger-token denial, unknown/empty/oversized sets, invalid policy, and
+  exited parents. `make test`, focused scheduler tests, `make check`, and
+  `git diff --check` pass. User token sets and object/VFS authorization remain
+  unimplemented.

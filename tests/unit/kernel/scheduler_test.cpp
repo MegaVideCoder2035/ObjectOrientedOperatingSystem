@@ -77,6 +77,85 @@ int ChildInheritsParentUserIdentity() {
   return 0;
 }
 
+int ProcessTokenDelegation() {
+  const ooos::PermissionTokenId tokens[] = {10, 20, 25, 30};
+  const uint8_t dominance[] = {
+      1, 0, 0, 0,
+      1, 1, 0, 0,
+      1, 0, 1, 0,
+      1, 1, 1, 1,
+  };
+  ooos::PermissionPolicy policy{};
+  OOOS_CHECK(policy.order.Initialize(tokens, 4, dominance, sizeof(dominance),
+                                     10, 30));
+  policy.superuser_token = 30;
+
+  ProcessTable processes;
+  processes.Initialize(&policy);
+  ProcessInfo root{};
+  OOOS_CHECK(processes.Get(processes.RootProcess(), &root));
+  OOOS_CHECK(root.permission_tokens.count == 1);
+  OOOS_CHECK(root.permission_tokens.tokens[0] == 30);
+
+  const ooos::PermissionTokenId redundant_tokens[] = {10, 20, 20};
+  ProcessId limited_child = 0;
+  OOOS_CHECK(processes.CreateWithTokens(
+                 processes.RootProcess(), Privilege::kUser,
+                 redundant_tokens, 3, &limited_child) == ProcessStatus::kOk);
+  ProcessInfo limited_info{};
+  OOOS_CHECK(processes.Get(limited_child, &limited_info));
+  OOOS_CHECK(limited_info.user_id == ooos::kSuperuserId);
+  OOOS_CHECK(limited_info.permission_tokens.count == 1);
+  OOOS_CHECK(limited_info.permission_tokens.tokens[0] == 20);
+
+  ProcessId inherited_child = 0;
+  OOOS_CHECK(processes.Create(limited_child, Privilege::kUser,
+                              &inherited_child) == ProcessStatus::kOk);
+  ProcessInfo inherited_info{};
+  OOOS_CHECK(processes.Get(inherited_child, &inherited_info));
+  OOOS_CHECK(inherited_info.permission_tokens.count == 1);
+  OOOS_CHECK(inherited_info.permission_tokens.tokens[0] == 20);
+
+  ProcessId unauthorized = 0;
+  const ooos::PermissionTokenId stronger[] = {30};
+  OOOS_CHECK(processes.CreateWithTokens(limited_child, Privilege::kUser,
+                                        stronger, 1, &unauthorized) ==
+             ProcessStatus::kPermissionDenied);
+  const ooos::PermissionTokenId incomparable[] = {25};
+  OOOS_CHECK(processes.CreateWithTokens(limited_child, Privilege::kUser,
+                                        incomparable, 1, &unauthorized) ==
+             ProcessStatus::kPermissionDenied);
+  const ooos::PermissionTokenId unknown[] = {999};
+  OOOS_CHECK(processes.CreateWithTokens(limited_child, Privilege::kUser,
+                                        unknown, 1, &unauthorized) ==
+             ProcessStatus::kInvalidCredentials);
+  OOOS_CHECK(processes.CreateWithTokens(limited_child, Privilege::kUser,
+                                        nullptr, 1, &unauthorized) ==
+             ProcessStatus::kInvalidCredentials);
+  OOOS_CHECK(processes.CreateWithTokens(limited_child, Privilege::kUser,
+                                        stronger, 0, &unauthorized) ==
+             ProcessStatus::kInvalidCredentials);
+  OOOS_CHECK(processes.CreateWithTokens(
+                 limited_child, Privilege::kUser, stronger,
+                 ooos::PermissionTokenOrder::kMaximumTokens + 1,
+                 &unauthorized) == ProcessStatus::kInvalidCredentials);
+  OOOS_CHECK(unauthorized == 0);
+
+  OOOS_CHECK(processes.SetState(limited_child, ProcessState::kExited) ==
+             ProcessStatus::kOk);
+  OOOS_CHECK(processes.Create(limited_child, Privilege::kUser,
+                              &unauthorized) == ProcessStatus::kInvalidParent);
+
+  ooos::PermissionPolicy mismatched_policy = policy;
+  mismatched_policy.superuser_token = 20;
+  ProcessTable fail_closed;
+  fail_closed.Initialize(&mismatched_policy);
+  OOOS_CHECK(fail_closed.Create(fail_closed.RootProcess(), Privilege::kUser,
+                                &unauthorized) ==
+             ProcessStatus::kInvalidCredentials);
+  return 0;
+}
+
 int TableFull() {
   ProcessTable processes;
   processes.Initialize();
@@ -287,6 +366,7 @@ int main() {
       {"scheduler.root_and_create", RootAndCreate},
       {"scheduler.child_inherits_parent_user_identity",
        ChildInheritsParentUserIdentity},
+      {"scheduler.process_token_delegation", ProcessTokenDelegation},
       {"scheduler.table_full", TableFull},
       {"scheduler.state_transitions", StateTransitions},
       {"scheduler.user_context", UserContext},

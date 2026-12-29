@@ -238,6 +238,7 @@ $(BUILD)/native_messages.o: $(ROOT)/kernel/native_messages.cpp \
 
 $(BUILD)/process.o: $(ROOT)/kernel/process.cpp \
 	$(ROOT)/kernel/include/ooos/process.h \
+	$(ROOT)/core/include/ooos/permissions.h \
 	$(ROOT)/core/include/ooos/object.h \
 	$(ROOT)/kernel/include/ooos/memory.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
