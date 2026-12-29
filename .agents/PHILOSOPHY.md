@@ -252,9 +252,12 @@ Example: file contents and size are mutable fields, driver's type - an immutable
 
 41. Kernel resource table resource share list should always be monotonic maps from the permission tokens partially ordered set into the ordered set of non-negative integers.
 
-42. Users form a root tree. Processes as well.
-    Each of a user's token should be dominated by some token that its parent holds. That is unless the user is superuser (superuser is the user's tree root).
-    Same with processes.
+42. Users form a root tree with one immutable parent per user. User IDs are
+    monotonic persistent u64 values and are never reused; the boot image
+    contains the precreated superuser with ID 1 and no parent. Each of a
+    user's tokens must be dominated by some token its parent holds. The
+    superuser is the root exception. Processes also form a parent tree, and
+    each child's process tokens must be dominated by tokens held by its parent.
 
 43. Each user should have their password, home directory and shell specified upon creation. That does not apply to the superuser.
     Superuser is never created explicitly, but precreated by installer or inbuilt into the (bootable) image.

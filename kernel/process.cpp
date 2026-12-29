@@ -52,18 +52,20 @@ void ProcessTable::Initialize(const PermissionPolicy* policy) {
   for (uint32_t index = 0; index < kMaximumProcesses; ++index) {
     slots_[index].occupied = false;
     slots_[index].info = ProcessInfo{};
+    slots_[index].user_permission_tokens = PermissionTokenSet{};
   }
   next_process_id_ = 2;
   root_process_id_ = 1;
   slots_[0].occupied = true;
-      slots_[0].info = ProcessInfo{root_process_id_, 0, Privilege::kKernel,
-                               ProcessState::kRunning,
-                               reinterpret_cast<uint64_t>(kernel_pml4), 0, 0,
-                               {}, {}};
+  slots_[0].info = ProcessInfo{
+      root_process_id_, 0, Privilege::kKernel, ProcessState::kRunning,
+      reinterpret_cast<uint64_t>(kernel_pml4), 0, 0, {}, {}};
   slots_[0].info.user_id = kSuperuserId;
   if (permission_policy_valid_) {
     slots_[0].info.permission_tokens.tokens[0] = superuser_token_;
     slots_[0].info.permission_tokens.count = 1;
+    slots_[0].user_permission_tokens.tokens[0] = superuser_token_;
+    slots_[0].user_permission_tokens.count = 1;
   }
 }
 
@@ -124,9 +126,34 @@ ProcessStatus ProcessTable::CreateWithTokens(
                    ProcessState::kRunnable, address_space_root, 0, 0, {}, {}};
   info.user_id = parent.user_id;
   info.permission_tokens = child_tokens;
-  slots_[free_slot] = Slot{info, true};
+  PermissionTokenSet user_tokens{};
+  for (const Slot& candidate : slots_) {
+    if (candidate.occupied && candidate.info.id == parent_id) {
+      user_tokens = candidate.user_permission_tokens;
+      break;
+    }
+  }
+  slots_[free_slot] = Slot{info, user_tokens, true};
   *process_id = info.id;
   return ProcessStatus::kOk;
+}
+
+bool ProcessTable::CanAccessObject(ProcessId process_id,
+                                   const ObjectRecord& object,
+                                   PermissionKind operation) const {
+  const Slot* caller = nullptr;
+  for (const Slot& candidate : slots_) {
+    if (candidate.occupied && candidate.info.id == process_id) {
+      caller = &candidate;
+      break;
+    }
+  }
+  if (caller == nullptr || !IsLive(caller->info)) return false;
+  return ooos::CanAccessObject(
+      permission_order_, object, caller->user_permission_tokens.tokens,
+      caller->user_permission_tokens.count,
+      caller->info.permission_tokens.tokens,
+      caller->info.permission_tokens.count, operation);
 }
 
 ProcessStatus ProcessTable::SetState(ProcessId process_id, ProcessState state) {
@@ -177,7 +204,7 @@ ProcessStatus ProcessTable::Destroy(ProcessId process_id) {
         MemoryStatus::kOk) {
       return ProcessStatus::kTeardownFailed;
     }
-    slots_[index] = Slot{ProcessInfo{}, false};
+    slots_[index] = Slot{ProcessInfo{}, PermissionTokenSet{}, false};
     return ProcessStatus::kOk;
   }
   return ProcessStatus::kInvalidProcess;

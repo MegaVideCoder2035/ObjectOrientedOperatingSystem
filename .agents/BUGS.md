@@ -979,3 +979,18 @@ behavior was not exercised in QEMU during this review.
   separate and no object/VFS call site consumes these new grants yet. No
   correctness bug was found. `make test`, focused object-policy tests,
   `make check`, and `git diff --check` pass.
+
+## Launch-time user credential snapshot review (2026-12-29)
+
+- Finding 93 (fixed): adding the user's maximum-sized token set directly to
+  `ProcessInfo` made every by-value process snapshot copy another 512 bytes.
+  Under the QEMU TCG boot check this delayed ring-3 virtio initialization past
+  the check deadline. A controlled comparison passed with the old layout and
+  failed with the enlarged `ProcessInfo`.
+- The user-token snapshot now lives in the private process-table slot and is
+  inherited when a child is created. `ProcessInfo` retains its prior copy
+  size. `ProcessTable::CanAccessObject` evaluates both the slot's user tokens
+  and the process token set without exposing credentials to a process.
+- Host tests and the QEMU boot check pass with the revised storage. Access
+  tests verify both-subject success and denial when the process set does not
+  satisfy the grant. No other issue was confirmed in this review.

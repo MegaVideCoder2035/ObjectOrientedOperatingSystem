@@ -12,6 +12,7 @@ using ooos::ProcessState;
 using ooos::ProcessStatus;
 using ooos::ProcessTable;
 using ooos::Scheduler;
+using ooos::ObjectRecord;
 
 bool CreateUser(ProcessTable* processes, ProcessId* id) {
   return processes->Create(processes->RootProcess(), Privilege::kUser, id) ==
@@ -107,6 +108,15 @@ int ProcessTokenDelegation() {
   OOOS_CHECK(limited_info.user_id == ooos::kSuperuserId);
   OOOS_CHECK(limited_info.permission_tokens.count == 1);
   OOOS_CHECK(limited_info.permission_tokens.tokens[0] == 20);
+
+  ObjectRecord protected_object{100, 1, Privilege::kUser};
+  protected_object.permissions.read.tokens[0] = 20;
+  protected_object.permissions.read.count = 1;
+  OOOS_CHECK(processes.CanAccessObject(limited_child, protected_object,
+                                       ooos::PermissionKind::kRead));
+  protected_object.permissions.read.tokens[0] = 30;
+  OOOS_CHECK(!processes.CanAccessObject(limited_child, protected_object,
+                                        ooos::PermissionKind::kRead));
 
   ProcessId inherited_child = 0;
   OOOS_CHECK(processes.Create(limited_child, Privilege::kUser,

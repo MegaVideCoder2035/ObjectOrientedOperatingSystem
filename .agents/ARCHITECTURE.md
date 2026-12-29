@@ -314,10 +314,16 @@ OOFS or consulted by VFS. The build embeds the serialized
 in `docs/protocols/permissions.md`, and the kernel validates it before
 launching the first ring-3 process. `ProcessTable` initializes the kernel root
 with the configured strongest token and stores bounded normalized token sets
-in each process record. Ordinary process creation inherits the parent set; a
-kernel-only explicit-token path checks that the parent dominates every child
-token. User token sets, VFS enforcement, and resource accounting are not yet
-connected. No resource quota is currently enforced.
+in each process record. Each private process-table slot also holds a
+kernel-owned snapshot of its attached user's token set; ordinary process
+creation inherits both identity and user-token snapshot. Keeping user tokens
+out of `ProcessInfo` avoids copying them on scheduler and syscall paths.
+`ProcessTable::CanAccessObject` checks the snapshot and process tokens
+together. At present only bootstrap user ID 1 is
+attached to processes; account records and session assignment are not yet
+implemented. Users use monotonic persistent u64 IDs, are never reused, and
+form an immutable single-parent tree. VFS enforcement and resource accounting
+are not yet connected. No resource quota is currently enforced.
 
 Services, modules, and drivers run at ring 3 with separate address spaces.
 They request hardware operations from the kernel through per-device capability

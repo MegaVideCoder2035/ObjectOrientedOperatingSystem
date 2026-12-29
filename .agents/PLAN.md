@@ -35,7 +35,7 @@ bugs before adding dependent features.
 | Memory | Physical allocator/mapping with ownership and teardown; kernel uses the core allocator over its fixed arena; ELF-launched user processes get independent contiguous heaps, an eight-page stack, and a guarded seven-page device-DMA window | `kernel/memory.cpp`, `kernel/kernel.cpp`, `kernel/process.cpp`, `kernel/include/ooos/module_abi.h`, `core/allocator.cpp`, `userspace/libc/stdlib.cpp`, `docs/protocols/native_message_abi.md` | Replace fixed kernel BSS arena, add allocator synchronization, and broaden process memory coverage; long-term EFER.NXE and per-page execute permissions |
 | Processes | Ring-3 services launch from EROFS; syscall 21 starts ring-3 children from bounded ELF bytes; syscall 22 provides millisecond sleep; kernel process records now attach a user ID and children inherit it; ring-0 remains kernel-only; exited processes are destroyed | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/sleep_queue.cpp`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Distinct account/session identities, process token sets and delegated authority, VFS enforcement, parent-facing wait/join, resource policy, and threads |
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
-| Users and permissions | Core validates token orders, evaluates both user and process grants, and provides object READ/WRITE/EXECUTE policy helpers. Kernel process records carry bootstrap user ID 1 and delegated process-token sets; no account table, user-token storage, or VFS authorization exists yet | `core/permissions.cpp`, `core/object.cpp`, `kernel/process.cpp`, `tests/unit/object/permissions_test.cpp`, `tests/unit/kernel/scheduler_test.cpp` | Settle persistent user identity rules, add trusted user-token storage, enforce object/VFS policy, then account bootstrap and resource quotas |
+| Users and permissions | Core validates token orders and object grants. Kernel records carry bootstrap user ID 1, inherited user-token snapshots, and delegated process-token sets; user snapshots stay outside `ProcessInfo` copies. No account table or VFS authorization exists yet | `core/permissions.cpp`, `core/object.cpp`, `kernel/process.cpp`, `tests/unit/object/permissions_test.cpp`, `tests/unit/kernel/scheduler_test.cpp` | Add persisted user records and trusted session assignment, enforce object/VFS policy, then account bootstrap and resource quotas |
 | Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-24; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO and legacy port operations, process-local heap growth, trusted service bindings, ring-3 child creation, timer sleep, and deferred private IRQ event delivery | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `kernel/kernel_event_dispatcher.cpp`, `tests/unit/kernel/`, `docs/protocols/process_events.md` | Generalize device-interrupt subscriptions and support more IRQ-backed modules |
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
@@ -731,29 +731,36 @@ never a PID, user ID, or token list supplied in a message.
 
 ### 10B. Trusted users and process credentials
 
-1. [partial] `ProcessInfo` now carries a kernel-owned `UserId`; root identity
-   1 is the bootstrap superuser and children inherit it in `ProcessTable::Create`.
-   Define persistent user IDs, generation/reuse rules, the user parent tree,
-   and how initial service identities are selected before adding multiple
-   accounts. Current boot-launched processes all inherit identity 1.
+1. [partial] `ProcessInfo` carries a kernel-owned `UserId`; root identity 1
+   is the bootstrap superuser. A private process-table slot stores the
+   bounded user-token snapshot separately so routine `ProcessInfo` copies do
+   not copy it. User IDs are monotonic persistent u64 values, never reused,
+   and users have one immutable parent. The root process holds
+   the root user's validated strongest-token snapshot; children inherit both
+   user identity and user-token snapshot. Persisted account records and
+   non-root session assignment remain future work.
 2. [partial] Add kernel-owned process token sets and enforce the
    parent-dominates-child rule in `ProcessTable`. Ordinary process creation
-   inherits the parent's set; the kernel-only explicit-token path validates
-   and normalizes credentials. The current ProcessCreate wire request contains
-   no authority fields. Add a trusted user-token set and connect user and
-   process credentials before object enforcement.
+   inherits both the parent process set and attached user-token snapshot; the
+   kernel-only explicit-token path validates and normalizes process
+   credentials. The current ProcessCreate request contains no authority
+   fields. Persist user-token sets and add a trusted session binding before
+   allowing non-root identities.
 3. [partial] Host tests cover identity inheritance, authorized and denied
    token delegation, invalid token sets, normalization, and exited-parent
-   rejection. Define persistent user-ID lifetime and reuse rules, then expose
-   read-only identity queries only after authorization is established.
+   rejection; access checks cover the inherited user-token snapshot and
+   process-token set together. Implement user-record persistence and
+   authorized session binding, then expose read-only identity queries only
+   after authorization is established.
 
 ### 10C. Permission enforcement at object and service boundaries
 
 1. [partial] `ObjectRecord` now has bounded READ/WRITE/EXECUTE grant lists.
    Core validates each grant and requires both user and process tokens to
-   satisfy the operation. Add trusted caller token lookup, then use this at
-   the object access boundary. Preserve immutable field and containment
-   invariants; an empty grant denies access.
+   satisfy the operation. `ProcessTable::CanAccessObject` now sources those
+   sets from trusted process state. Use the check at the object access
+   boundary. Preserve immutable field and containment invariants; an empty
+   grant denies access.
 2. Add READ/WRITE/EXECUTE checks to VFS operations: enumerate/read, mutate,
    and traverse respectively. Check both the caller process and its attached
    user. Define root and mount-point traversal behavior from those same rules.

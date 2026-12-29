@@ -77,7 +77,7 @@ struct ProcessInfo {
   // Kernel-owned identity inherited by children. Startup data cannot override
   // the identity under which a process runs.
   UserId user_id = 0;
-  // Kernel-owned authority, normalized against the configured token order.
+  // Kernel-owned process authority, normalized against the configured order.
   PermissionTokenSet permission_tokens{};
 };
 
@@ -95,6 +95,8 @@ class ProcessTable {
                                  const PermissionTokenId* tokens,
                                  uint32_t token_count,
                                  ProcessId* process_id);
+  bool CanAccessObject(ProcessId process_id, const ObjectRecord& object,
+                       PermissionKind operation) const;
   ProcessStatus SetState(ProcessId process_id, ProcessState state);
   ProcessStatus SetExitStatus(ProcessId process_id, uint32_t exit_status);
   // Destroys an exited process's address space and releases its table slot.
@@ -127,6 +129,9 @@ class ProcessTable {
  private:
   struct Slot {
     ProcessInfo info;
+    // Keep user credentials out of ProcessInfo, which is copied by value on
+    // scheduler and syscall paths.
+    PermissionTokenSet user_permission_tokens;
     bool occupied;
   };
 

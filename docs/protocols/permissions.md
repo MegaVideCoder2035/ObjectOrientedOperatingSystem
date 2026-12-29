@@ -63,11 +63,21 @@ order and reject empty or unknown token sets.
 
 `ProcessTable` retains the validated order and initializes the kernel root
 with the configured strongest token. Each `ProcessInfo` stores a bounded,
-normalized process-token set. Ordinary `ProcessCreate` inherits the creator's
-set; the wire request does not accept credentials. The kernel-only
-`CreateWithTokens` path rejects empty, unknown, or unauthorized sets and
-allows a requested token only when a parent-held token dominates it. User
-token sets, object/VFS authorization, and resource quotas are not yet wired.
+normalized process-token set. The corresponding private process-table slot
+stores a kernel-owned snapshot of the attached user's token set, keeping the
+larger user credentials out of routine `ProcessInfo` copies. Ordinary
+`ProcessCreate` inherits both snapshots and user identity; the wire request
+does not accept credentials. User ID 1 is the precreated root. New IDs are
+monotonic persistent u64 values and never reused;
+each user has one immutable parent, and a child's tokens must be dominated by
+its parent's tokens. Persisted account records and non-root session assignment
+are not yet implemented. The kernel-only `CreateWithTokens` path rejects
+empty, unknown, or unauthorized sets and
+allows a requested token only when a parent-held token dominates it. The
+kernel initializes the bootstrap user's token snapshot and `CanAccessObject`
+evaluates object grants against both trusted sets. Persisted account records,
+non-root session assignment, VFS call-site enforcement, and resource quotas
+are not yet wired.
 `HasEffectivePermission` supplies the shared rule for checking a resource
 grant against both a user's and a process's token sets; callers must obtain
 both sets from trusted kernel state.
