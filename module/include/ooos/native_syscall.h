@@ -31,6 +31,8 @@ enum class NativeSyscall : uint64_t {
   kRegisterBlockService = 20,
   kProcessCreate = 21,
   kSleepMilliseconds = 22,
+  kDevicePortRead = 23,
+  kDevicePortWrite = 24,
 };
 
 }  // namespace ooos::module

@@ -26,6 +26,7 @@ using ooos::UserRangeCheck;
 using ooos::DeviceDmaOperations;
 using ooos::DevicePciOperations;
 using ooos::DeviceMmioOperations;
+using ooos::DevicePortOperations;
 using ooos::UserHeapOperations;
 using ooos::UserProcessCreateOperations;
 using ooos::WakeList;
@@ -111,6 +112,16 @@ struct TestDeviceMmio {
   uint32_t writes;
 };
 
+struct TestDevicePort {
+  ObjectId process;
+  uint32_t capability_id;
+  uint16_t port;
+  uint8_t width;
+  uint32_t value;
+  uint32_t reads;
+  uint32_t writes;
+};
+
 struct TestProcessCreate {
   ObjectId caller;
   ooos::module::ProcessCreateRequest request;
@@ -181,6 +192,33 @@ MessageStatus WriteDeviceMmio(void* context, ObjectId process,
   return MessageStatus::kOk;
 }
 
+MessageStatus ReadDevicePort(void* context, ObjectId process,
+                             uint32_t capability_id, uint16_t port,
+                             uint8_t width, uint32_t* out_value) {
+  auto* device = static_cast<TestDevicePort*>(context);
+  device->process = process;
+  device->capability_id = capability_id;
+  device->port = port;
+  device->width = width;
+  device->value = 0xAB;
+  ++device->reads;
+  *out_value = device->value;
+  return MessageStatus::kOk;
+}
+
+MessageStatus WriteDevicePort(void* context, ObjectId process,
+                              uint32_t capability_id, uint16_t port,
+                              uint8_t width, uint32_t value) {
+  auto* device = static_cast<TestDevicePort*>(context);
+  device->process = process;
+  device->capability_id = capability_id;
+  device->port = port;
+  device->width = width;
+  device->value = value;
+  ++device->writes;
+  return MessageStatus::kOk;
+}
+
 MessageStatus AllocateDmaPage(void* context, ObjectId process,
                               uint32_t capability_id, uint64_t user_address,
                               uint64_t* out_iova) {
@@ -232,6 +270,7 @@ struct Fixture {
   TestDeviceDma dma;
   TestDevicePci pci;
   TestDeviceMmio mmio;
+  TestDevicePort port;
   TestProcessCreate create;
   ProcessId owner;
   ProcessId sender;
@@ -255,7 +294,8 @@ int Initialize(Fixture* fixture) {
       DeviceMmioOperations{&fixture->mmio, ReadDeviceMmio,
                            WriteDeviceMmio},
       UserHeapOperations{nullptr, nullptr},
-      UserProcessCreateOperations{&fixture->create, CreateUserChild});
+      UserProcessCreateOperations{&fixture->create, CreateUserChild},
+      DevicePortOperations{&fixture->port, ReadDevicePort, WriteDevicePort});
   if (fixture->processes.Create(fixture->processes.RootProcess(),
                                 Privilege::kUser, &fixture->owner) !=
       ProcessStatus::kOk) {
@@ -897,6 +937,51 @@ int DeviceBusMasterDispatchRequiresDeviceAndBoolean() {
   return 0;
 }
 
+int DevicePortDispatchRequiresDeviceAndValidArguments() {
+  Fixture fixture{};
+  OOOS_CHECK(Initialize(&fixture) == 0);
+  auto* handles = fixture.messages.Handles().GetOrCreate(fixture.owner);
+  OOOS_CHECK(handles != nullptr);
+  Handle device_handle = 0;
+  OOOS_CHECK(handles->AddDevice(0x52, &device_handle) == MessageStatus::kOk);
+  Handle endpoint_handle = 0;
+  EndpointId endpoint = 0;
+  OOOS_CHECK(fixture.messages.CreateEndpoint(fixture.owner, true,
+                                             &endpoint_handle, &endpoint) ==
+             MessageStatus::kOk);
+  uint32_t value = 0;
+  SyscallOutcome outcome = Invoke(
+      &fixture, fixture.owner, NativeSyscall::kDevicePortRead, device_handle,
+      0x60, 1, reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kOk && value == 0xAB);
+  OOOS_CHECK(fixture.port.reads == 1 && fixture.port.process == fixture.owner &&
+             fixture.port.capability_id == 0x52 && fixture.port.port == 0x60 &&
+             fixture.port.width == 1);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDevicePortWrite,
+                   device_handle, 0x64, 1, 0xD4);
+  OOOS_CHECK(outcome.status == MessageStatus::kOk);
+  OOOS_CHECK(fixture.port.writes == 1 && fixture.port.port == 0x64 &&
+             fixture.port.value == 0xD4);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDevicePortRead,
+                   endpoint_handle, 0x60, 1,
+                   reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidHandle);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDevicePortRead,
+                   device_handle, 0x10000, 1,
+                   reinterpret_cast<uint64_t>(&value));
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDevicePortWrite,
+                   device_handle, 0x60, 1, 0x100000000ULL);
+  OOOS_CHECK(outcome.status == MessageStatus::kInvalidMessage);
+  outcome = Invoke(&fixture, fixture.owner, NativeSyscall::kDevicePortRead,
+                   device_handle, 0x60, 1, kBadAddress);
+  OOOS_CHECK(outcome.status == MessageStatus::kPermissionDenied);
+  OOOS_CHECK(fixture.port.reads == 1 && fixture.port.writes == 1);
+  Shutdown(&fixture);
+  OOOS_CHECK(fixture.allocator.frees == fixture.allocator.allocations);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -918,6 +1003,8 @@ int main() {
        DeviceMmioDispatchRequiresDeviceAndRegion},
       {"syscall_handler.device_bus_master_dispatch_is_scoped",
        DeviceBusMasterDispatchRequiresDeviceAndBoolean},
+      {"syscall_handler.device_port_dispatch_is_scoped",
+       DevicePortDispatchRequiresDeviceAndValidArguments},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

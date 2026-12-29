@@ -43,6 +43,8 @@ enum class NativeSyscall : uint64_t {
   kProcessCreate = 21,
   // Block the caller for the requested number of milliseconds (rdi).
   kSleepMilliseconds = 22,
+  kDevicePortRead = 23,
+  kDevicePortWrite = 24,
 };
 
 }  // namespace ooos

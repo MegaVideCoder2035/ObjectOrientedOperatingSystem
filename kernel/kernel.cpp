@@ -272,6 +272,7 @@ ProcessId g_virtio_bus_master_owner = 0;
 uint32_t g_virtio_bus_master_capability_id = 0;
 
 constexpr uint32_t kVirtioDeviceCapabilityId = 1;
+constexpr uint32_t kPs2DeviceCapabilityId = 2;
 constexpr uint32_t kMaximumDeviceDmaPages = 16;
 struct DeviceDmaPage {
   ProcessId process;
@@ -1129,6 +1130,43 @@ MessageStatus WriteVirtioMmio(void* context, ObjectId process_id,
     g_virtio_queue_capability_id = capability_id;
     WriteSerialLine("OOOS: virtio queue DMA ranges validated");
   }
+  return MessageStatus::kOk;
+}
+
+bool IsPs2ControllerPort(uint16_t port) {
+  return port == 0x60 || port == 0x64;
+}
+
+MessageStatus ReadPs2Port(void* context, ObjectId process_id,
+                          uint32_t capability_id, uint16_t port,
+                          uint8_t width, uint32_t* out_value) {
+  (void)context;
+  ProcessInfo process{};
+  if (capability_id != kPs2DeviceCapabilityId ||
+      !IsPs2ControllerPort(port) || width != 1 || out_value == nullptr ||
+      !g_processes.Get(process_id, &process) ||
+      process.privilege != Privilege::kUser) {
+    return MessageStatus::kPermissionDenied;
+  }
+  uint8_t value = 0;
+  __asm__ volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
+  *out_value = value;
+  return MessageStatus::kOk;
+}
+
+MessageStatus WritePs2Port(void* context, ObjectId process_id,
+                           uint32_t capability_id, uint16_t port,
+                           uint8_t width, uint32_t value) {
+  (void)context;
+  ProcessInfo process{};
+  if (capability_id != kPs2DeviceCapabilityId ||
+      !IsPs2ControllerPort(port) || width != 1 || value > UINT8_MAX ||
+      !g_processes.Get(process_id, &process) ||
+      process.privilege != Privilege::kUser) {
+    return MessageStatus::kPermissionDenied;
+  }
+  __asm__ volatile("outb %0, %1" : : "a"(static_cast<uint8_t>(value)),
+                   "Nd"(port));
   return MessageStatus::kOk;
 }
 
@@ -4066,7 +4104,8 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
                           SetVirtioBusMaster},
       DeviceMmioOperations{nullptr, ReadVirtioMmio, WriteVirtioMmio},
       UserHeapOperations{nullptr, KernelExpandUserHeap},
-      UserProcessCreateOperations{nullptr, CreateUserProcessFromSyscall});
+      UserProcessCreateOperations{nullptr, CreateUserProcessFromSyscall},
+      DevicePortOperations{nullptr, ReadPs2Port, WritePs2Port});
   for (uint32_t process_index = 0; process_index < 3; ++process_index) {
     ProcessInfo info{};
     if (!g_processes.Get(processes[process_index], &info))

@@ -58,6 +58,16 @@ struct DeviceMmioOperations {
                          uint32_t value);
 };
 
+struct DevicePortOperations {
+  void* context;
+  MessageStatus (*read)(void* context, ObjectId process,
+                        uint32_t capability_id, uint16_t port, uint8_t width,
+                        uint32_t* out_value);
+  MessageStatus (*write)(void* context, ObjectId process,
+                         uint32_t capability_id, uint16_t port, uint8_t width,
+                         uint32_t value);
+};
+
 struct UserHeapOperations {
   void* context;
   bool (*expand)(void* context, ObjectId process, uint64_t size,
@@ -97,7 +107,9 @@ class SyscallHandler {
                   const UserHeapOperations& user_heap =
                       UserHeapOperations{nullptr, nullptr},
                   const UserProcessCreateOperations& process_create =
-                      UserProcessCreateOperations{nullptr, nullptr});
+                      UserProcessCreateOperations{nullptr, nullptr},
+                  const DevicePortOperations& device_port =
+                      DevicePortOperations{nullptr, nullptr, nullptr});
 
   // `registers` is the saved user frame in stub order: rax at index 14, rdi
   // at index 8, rsi at index 9, rdx at index 12, r10 at index 5.
@@ -113,6 +125,7 @@ class SyscallHandler {
   DeviceDmaOperations device_dma_{nullptr, nullptr, nullptr};
   DevicePciOperations device_pci_{nullptr, nullptr, nullptr};
   DeviceMmioOperations device_mmio_{nullptr, nullptr, nullptr};
+  DevicePortOperations device_port_{nullptr, nullptr, nullptr};
   UserHeapOperations user_heap_{nullptr, nullptr};
   UserProcessCreateOperations process_create_{nullptr, nullptr};
 };

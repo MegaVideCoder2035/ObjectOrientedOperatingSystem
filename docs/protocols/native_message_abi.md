@@ -45,6 +45,8 @@ memory. The kernel validates every user pointer and length before it writes.
 | 20 | `RegisterBlockService` | `rdi` = block service endpoint ID, `rsi` = kernel-issued device handle received at launch |
 | 21 | `ProcessCreate` | `rdi` = 40-byte versioned request address, `rsi` = output child process ID address (u64) |
 | 22 | `SleepMilliseconds` | `rdi` = duration in milliseconds (u64; 0–86,400,000) |
+| 23 | `DevicePortRead` | `rdi` = device handle, `rsi` = port (u16), `rdx` = width, `r10` = writable output value address (u32) |
+| 24 | `DevicePortWrite` | `rdi` = device handle, `rsi` = port (u16), `rdx` = width, `r10` = value (u32) |
 
 An unknown syscall number returns `kInvalidSyscallNumber`.
 
@@ -90,6 +92,15 @@ command register. Enabling requires a queue previously accepted by the kernel's
 common-config queue-enable check for the same process and capability. Disabling
 requires the driver to disable that queue first; DMA pages cannot be freed
 while bus mastering remains enabled.
+
+`DevicePortRead` and `DevicePortWrite` require a process-scoped device handle.
+The kernel validates the port and width through that capability's adapter;
+possession of a handle does not grant arbitrary x86 port access. The initial
+PS/2 capability allows only byte accesses to controller ports `0x60` and
+`0x64`. Wider accesses and every other port are denied. A read writes its
+result to a validated writable user address. These operations are intended
+for a ring-3 hardware module and do not enable the caller's I/O privilege
+bitmap.
 
 `HeapExpand` adds page-rounded, writable user pages at the end of the caller's
 heap range and writes the first virtual address to `rsi`. The range is set by
@@ -409,7 +420,7 @@ Implemented:
   `OpenSendHandle`, `Send`, `Receive`, `Poll`, `Wait`, `CloseHandle`, and
   `DestroyProcess` (`kernel/native_messages.cpp`,
   `tests/unit/kernel/native_messages_test.cpp`).
-- Syscalls 1-22 in `kernel/kernel.cpp` and `kernel/syscall_handler.cpp`, including handle-based
+- Syscalls 1-24 in `kernel/kernel.cpp` and `kernel/syscall_handler.cpp`, including handle-based
   messaging, bounded device operations, heap growth, trusted service binding,
   ring-3 `ProcessCreate`, and timer-based process sleep, with uniform status returns and
   `kInvalidSyscallNumber`.

@@ -268,7 +268,7 @@ serialization format. Sender identity is not part of the wire layout;
 `ReceiveWithSender` returns it separately as kernel metadata when a service
 needs to authorize a request.
 
-The kernel now implements handle-based endpoints and syscalls 1-22, including
+The kernel now implements handle-based endpoints and syscalls 1-24, including
 `CreateEndpoint` and `OpenSendHandle`, per-sender 64 KiB channels, dynamic
 message storage, endpoint teardown, blocking `Send` with a sender waitlist,
 and blocking `Receive` with copy into the receiver address space. The
