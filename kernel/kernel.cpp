@@ -23,6 +23,7 @@
 #include "ooos/pci.h"
 #include "ooos/process.h"
 #include "ooos/process_launch.h"
+#include "ooos/permissions.h"
 #include "ooos/kernel_event_dispatcher.h"
 #include "ooos/serialization.h"
 #include "ooos/service.h"
@@ -44,6 +45,8 @@ namespace ooos {
 constexpr uint32_t kPs2DeviceCapabilityId = 2;
 
 ProcessTable g_processes;
+PermissionPolicy g_boot_permission_policy;
+ValueDocument g_boot_permission_document{};
 Scheduler g_scheduler;
 NativeMessages g_messages;
 ProcessLauncher g_launcher;
@@ -3439,6 +3442,43 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   ApplyMessageWakes(wakes);
 }
 
+void* AllocatePermissionDocument(void*, uint64_t size, uint64_t alignment) {
+  if (alignment > 16) return nullptr;
+  return KernelAllocate(size);
+}
+
+void ReleasePermissionDocument(void*, void* memory, uint64_t size,
+                               uint64_t) {
+  if (memory != nullptr && KernelFree(memory, size) != core::AllocatorStatus::kOk)
+    Panic("boot permission policy release failed");
+}
+
+bool LoadBootPermissionPolicy() {
+  ErofsImage image;
+  if (image.Initialize(BootErofsImageData(), BootErofsImageSize()) !=
+      ErofsStatus::kOk) {
+    return false;
+  }
+  ErofsFile file{};
+  if (image.Lookup("configuration/permissions.oov", &file) !=
+      ErofsStatus::kOk) {
+    return false;
+  }
+  const ValueAllocator allocator{nullptr, AllocatePermissionDocument,
+                                 ReleasePermissionDocument};
+  if (DeserializeValue(BootErofsImageData() + file.offset, file.size,
+                       allocator, &g_boot_permission_document) !=
+      SerializationStatus::kOk) {
+    return false;
+  }
+  if (!DecodePermissionPolicy(g_boot_permission_document.root,
+                              &g_boot_permission_policy)) {
+    ReleaseValueDocument(allocator, &g_boot_permission_document);
+    return false;
+  }
+  return true;
+}
+
 [[noreturn]] void RunUserModeSmokeTest() {
   constexpr uint64_t kUserEntry = 0x8000000000ULL;
   constexpr uint64_t kFirstStackTop = 0x8000002000ULL;
@@ -3473,6 +3513,10 @@ void KernelServiceApplyWakes(void* context, const WakeList& wakes) {
   constexpr uint32_t kFileLookupRequestId = 0x30303030u;
   constexpr uint32_t kFileReadRequestId = 0x40404040u;
 
+  if (!LoadBootPermissionPolicy()) {
+    Panic("boot permission policy missing or invalid");
+  }
+  WriteSerialLine("OOOS: boot permission policy validated");
   g_processes.Initialize();
   g_scheduler.Initialize(&g_processes);
   g_sleep_queue.Initialize();

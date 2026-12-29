@@ -1,7 +1,36 @@
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+
 #include "ooos/permissions.h"
+#include "ooos/serialization.h"
 #include "test_harness.h"
 
 namespace {
+
+struct PolicyTestMemory {
+  uint32_t allocations = 0;
+  uint32_t releases = 0;
+};
+
+void* AllocatePolicyMemory(void* context, uint64_t size, uint64_t alignment) {
+  (void)alignment;
+  auto* memory = static_cast<PolicyTestMemory*>(context);
+  void* allocation = std::malloc(static_cast<size_t>(size));
+  if (allocation != nullptr) ++memory->allocations;
+  return allocation;
+}
+
+void ReleasePolicyMemory(void* context, void* allocation, uint64_t size,
+                         uint64_t alignment) {
+  (void)size;
+  (void)alignment;
+  auto* memory = static_cast<PolicyTestMemory*>(context);
+  if (allocation != nullptr) {
+    ++memory->releases;
+    std::free(allocation);
+  }
+}
 
 constexpr ooos::PermissionTokenId kWeak = 1;
 constexpr ooos::PermissionTokenId kRead = 2;
@@ -148,6 +177,81 @@ int RejectNonMonotoneOrIncompleteResourceShares() {
   return 0;
 }
 
+int DecodeSerializedPolicyObject() {
+  const uint8_t version_key[] = "format_version";
+  const uint8_t tokens_key[] = "tokens";
+  const uint8_t dominance_key[] = "dominance";
+  const uint8_t weakest_key[] = "weakest";
+  const uint8_t strongest_key[] = "strongest";
+  uint8_t matrix[] = {1, 0, 1, 1};
+  ooos::Value version{};
+  version.type = ooos::ValueType::kInteger;
+  version.integer = 1;
+  ooos::Value token_values[2]{};
+  token_values[0].type = ooos::ValueType::kInteger;
+  token_values[0].integer = kWeak;
+  token_values[1].type = ooos::ValueType::kInteger;
+  token_values[1].integer = kAdmin;
+  ooos::Value tokens{};
+  tokens.type = ooos::ValueType::kList;
+  tokens.elements = token_values;
+  tokens.element_count = 2;
+  ooos::Value dominance{};
+  dominance.type = ooos::ValueType::kBytes;
+  dominance.bytes = matrix;
+  dominance.length = sizeof(matrix);
+  ooos::Value weakest{};
+  weakest.type = ooos::ValueType::kInteger;
+  weakest.integer = kWeak;
+  ooos::Value strongest{};
+  strongest.type = ooos::ValueType::kInteger;
+  strongest.integer = kAdmin;
+  const ooos::ValueMapEntry fields[] = {
+      {sizeof(version_key) - 1, version_key, &version},
+      {sizeof(tokens_key) - 1, tokens_key, &tokens},
+      {sizeof(dominance_key) - 1, dominance_key, &dominance},
+      {sizeof(weakest_key) - 1, weakest_key, &weakest},
+      {sizeof(strongest_key) - 1, strongest_key, &strongest},
+  };
+  ooos::Value root{};
+  root.type = ooos::ValueType::kMap;
+  root.entries = fields;
+  root.entry_count = sizeof(fields) / sizeof(fields[0]);
+
+  PolicyTestMemory memory{};
+  const ooos::ValueAllocator allocator{&memory, AllocatePolicyMemory,
+                                       ReleasePolicyMemory};
+  ooos::SerializedValue encoded{};
+  OOOS_CHECK(ooos::SerializeValue(root, allocator, &encoded) ==
+             ooos::SerializationStatus::kOk);
+  ooos::ValueDocument document{};
+  OOOS_CHECK(ooos::DeserializeValue(encoded.data, encoded.length, allocator,
+                                    &document) ==
+             ooos::SerializationStatus::kOk);
+  ooos::PermissionPolicy policy{};
+  OOOS_CHECK(ooos::DecodePermissionPolicy(document.root, &policy));
+  OOOS_CHECK(policy.superuser_token == kAdmin);
+  OOOS_CHECK(policy.order.IsAtLeastAsStrong(kAdmin, kWeak));
+  OOOS_CHECK(!policy.order.IsAtLeastAsStrong(kWeak, kAdmin));
+  ooos::ReleaseValueDocument(allocator, &document);
+  ooos::ReleaseSerializedValue(allocator, &encoded);
+  OOOS_CHECK(memory.allocations == memory.releases);
+
+  version.integer = 2;
+  OOOS_CHECK(!ooos::DecodePermissionPolicy(root, &policy));
+  version.integer = 1;
+  dominance.length = sizeof(matrix) - 1;
+  OOOS_CHECK(!ooos::DecodePermissionPolicy(root, &policy));
+  dominance.length = sizeof(matrix);
+  matrix[0] = 2;
+  OOOS_CHECK(!ooos::DecodePermissionPolicy(root, &policy));
+  matrix[0] = 1;
+  root.entry_count = 6;
+  OOOS_CHECK(!ooos::DecodePermissionPolicy(root, &policy));
+  OOOS_CHECK(policy.superuser_token == kAdmin);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -164,6 +268,8 @@ int main() {
        ResourceSharesAreMonotoneAndConstrainedByBothSubjects},
       {"permissions.reject_non_monotone_or_incomplete_resource_shares",
        RejectNonMonotoneOrIncompleteResourceShares},
+      {"permissions.decode_serialized_policy_object",
+       DecodeSerializedPolicyObject},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

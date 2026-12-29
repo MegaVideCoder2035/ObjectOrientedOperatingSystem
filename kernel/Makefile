@@ -199,6 +199,11 @@ $(BUILD)/serialization.o: $(ROOT)/core/serialization.cpp \
 	$(ROOT)/core/include/ooos/serialization.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/permissions.o: $(ROOT)/core/permissions.cpp \
+	$(ROOT)/core/include/ooos/permissions.h \
+	$(ROOT)/core/include/ooos/serialization.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/service.o: $(ROOT)/kernel/service.cpp \
 	$(ROOT)/kernel/include/ooos/service.h $(ROOT)/kernel/include/ooos/message.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -318,7 +323,14 @@ $(ROOT)/build/userspace/libc_smoke.elf: $(ROOT)/userspace/Makefile \
 	$(ROOT)/module/include/ooos/vfs_object_operations.h
 	$(MAKE) -C $(ROOT)/userspace libc_smoke
 
-$(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
+$(ROOT)/build/tools/mkpermissions:
+	$(MAKE) -C $(ROOT)/tools $(ROOT)/build/tools/mkpermissions
+
+$(BUILD)/permissions.oov: $(ROOT)/build/tools/mkpermissions | $(BUILD)
+	$(ROOT)/build/tools/mkpermissions $@
+
+$(BUILD)/boot.erofs: $(BUILD)/mkerois $(BUILD)/permissions.oov \
+	$(ROOT)/boot/etc/boot.conf \
 	$(ROOT)/build/module/abi_smoke.elf $(ROOT)/build/module/discovery.elf \
 	$(ROOT)/build/module/vfs.elf $(ROOT)/build/module/erofs.elf \
 	$(ROOT)/build/module/ram_block.elf $(ROOT)/build/module/virtio_blk.elf \
@@ -330,6 +342,7 @@ $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 	$(ROOT)/boot/etc/input/layouts/us-qwerty.kbd
 	$(BUILD)/mkerois --output $@ --file \
 		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
+		configuration/permissions.oov=$(BUILD)/permissions.oov --file \
 		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf --file \
 		boot/discovery.elf=$(ROOT)/build/module/discovery.elf --file \
 		boot/vfs.elf=$(ROOT)/build/module/vfs.elf --file \
@@ -410,7 +423,8 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 	$(BUILD)/timer.o $(BUILD)/sleep_queue.o $(BUILD)/message.o $(BUILD)/handle.o \
 	$(BUILD)/native_messages.o $(BUILD)/syscall_handler.o \
 	$(BUILD)/process_create_protocol.o \
-	$(BUILD)/serialization.o $(BUILD)/service.o $(BUILD)/service_process.o \
+	$(BUILD)/serialization.o $(BUILD)/permissions.o \
+	$(BUILD)/service.o $(BUILD)/service_process.o \
 	$(BUILD)/discovery_protocol.o \
 	$(BUILD)/erofs_image.o $(BUILD)/erofs_file_system.o $(BUILD)/boot_image.o \
 	$(BUILD)/elf_loader.o \
@@ -428,7 +442,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 		$(BUILD)/timer.o $(BUILD)/sleep_queue.o $(BUILD)/message.o $(BUILD)/handle.o $(BUILD)/native_messages.o \
 		$(BUILD)/syscall_handler.o \
 		$(BUILD)/process_create_protocol.o \
-		$(BUILD)/serialization.o \
+		$(BUILD)/serialization.o $(BUILD)/permissions.o \
 		$(BUILD)/service.o $(BUILD)/service_process.o \
 		$(BUILD)/discovery_protocol.o \
 		$(BUILD)/erofs_image.o $(BUILD)/erofs_file_system.o $(BUILD)/boot_image.o \

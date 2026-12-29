@@ -719,8 +719,11 @@ never a PID, user ID, or token list supplied in a message.
 2. [done] Test incomparable tokens, order extrema, malformed/cyclic and
    non-transitive relations, empty and unknown token sets, monotone resource
    tables, and the minimum of user/process shares.
-3. Document the configuration encoding under `/configuration` and define how
-   boot rejects malformed policy before starting services.
+3. [done] Specify the versioned serialized map at
+   `docs/protocols/permissions.md`. The build generates the default policy at
+   `configuration/permissions.oov` in embedded EROFS; the kernel decodes and
+   validates it before any ring-3 process starts and fails boot on malformed
+   or unsupported policy. It currently defines only the bootstrap token order.
 
 ### 10B. Trusted users and process credentials
 

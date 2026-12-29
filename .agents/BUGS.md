@@ -933,6 +933,11 @@ behavior was not exercised in QEMU during this review.
   from kernel state and exposes no request/startup field to spoof it. Identity
   1 remains a bootstrap superuser for every process; this is tracking only,
   not an authorization boundary.
-- Verification: `make test`, `make check`, and focused permission tests pass.
-  Boot configuration parsing, process token storage, and VFS enforcement do
-  not yet exist, so no live permission behavior is claimed.
+- Verification: `make test` and `make check` pass, including parsing the
+  embedded EROFS policy before ring-3 startup. Process token storage and VFS
+  authorization do not yet exist, so no live permission enforcement is
+  claimed.
+- Finding 92 (fixed): adding `/configuration` to EROFS shifted generated
+  folder IDs, while the ABI smoke test assumed `/erofs/etc` would always be
+  folder 5. The smoke test now checks that the discovered folder ID is
+  nonzero instead of relying on build-dependent enumeration order.

@@ -1,0 +1,66 @@
+# Boot Permission Policy (version 1)
+
+Status: implemented for the bootstrap token order. The build generates this
+file into embedded EROFS, and the kernel loads and validates it before the
+first ring-3 process starts. The file uses the shared
+`core/` serialized-value format. It is boot policy data, not a service message.
+
+## Location and lifetime
+
+The EROFS-relative path is `configuration/permissions.oov`, visible through
+the current VFS mount as `/erofs/configuration/permissions.oov`. The kernel
+reads and validates this small file during boot, before it creates the first
+ring-3 process. The decoded value document remains alive while the kernel uses
+its borrowed dominance-matrix bytes. A malformed or unsupported policy stops
+boot before services or applications start.
+
+This narrow read is part of boot policy initialization. It does not give the
+kernel VFS namespace or general filesystem responsibilities. The ring-3 VFS
+continues to mount EROFS and serve ordinary reads.
+
+## Value shape
+
+The file is exactly one serialized `Value` whose root is a map with these five
+fields. Unknown or missing fields are rejected in version 1.
+
+| Key | Value type | Meaning |
+|---|---|---|
+| `format_version` | integer | Must be `1`. |
+| `tokens` | list of integers | Ordered token IDs. IDs are positive u32 values, unique, and the list contains 1–128 entries. This order defines matrix row and column positions. |
+| `dominance` | byte string | Exactly `N * N` bytes. Byte `(i * N + j)` is 1 when token `tokens[i]` is at least as strong as `tokens[j]`, otherwise 0. |
+| `weakest` | integer | ID of the unique weakest token. |
+| `strongest` | integer | ID of the unique strongest token. |
+
+The matrix is the complete relation, including reflexive entries. Validation
+requires every byte to be 0 or 1, every token to dominate itself, every token
+to dominate `weakest`, and `strongest` to dominate every token. Distinct
+tokens may not dominate each other, and the relation must be transitive.
+Together these checks establish the finite partial order and unique extrema.
+
+The bootstrap superuser has `UserId` 1 and holds only `strongest`; the
+strongest token implies every weaker token. Version 1 does not encode other
+accounts, passwords, per-object permission lists, or resource-share tables.
+Those remain explicit follow-up work. No quota is enforced from this file yet.
+
+## Decode and ownership rules
+
+The generic serialized-value decoder applies its normal depth and allocation
+limits. `DecodePermissionPolicy` then checks the exact map shape, integer
+ranges, token count and IDs, matrix length/content, extrema, and partial-order
+invariants. It copies token IDs into `PermissionTokenOrder` and borrows the
+matrix bytes from the decoded `ValueDocument`; the document must stay alive and
+unchanged for the policy lifetime. Core permission checks use this validated
+order and reject empty or unknown token sets.
+
+## Implementation
+
+- Shared policy helpers and map validation: `core/permissions.cpp`.
+- Generic value encoding: `core/serialization.cpp`.
+- Default policy generator: `tools/mkpermissions.cpp`.
+- Kernel startup integration and EROFS packaging: `kernel/kernel.cpp` and
+  `kernel/Makefile`.
+- Host coverage: `tests/unit/object/permissions_test.cpp`.
+
+The loaded policy is not yet connected to process token sets or object/VFS
+authorization. Every process still runs with bootstrap user ID 1, and no
+resource quota is enforced.

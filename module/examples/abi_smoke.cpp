@@ -964,7 +964,7 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
           ooos::FolderProtocolStatus::kOk ||
       folder_reply.request_id != lookup_erofs_path.request_id ||
       folder_reply.status != ooos::ServiceStatus::kOk ||
-      folder_reply.folder != 5 || folder_reply.service != erofs_endpoint) {
+      folder_reply.folder == 0 || folder_reply.service != erofs_endpoint) {
     Fail();
   }
 

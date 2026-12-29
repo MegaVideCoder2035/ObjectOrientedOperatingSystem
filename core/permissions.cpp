@@ -1,5 +1,7 @@
 #include "ooos/permissions.h"
 
+#include "ooos/serialization.h"
+
 namespace ooos {
 namespace {
 
@@ -17,6 +19,35 @@ uint32_t FindTokenIndex(const PermissionTokenId* tokens, uint32_t count,
     if (tokens[index] == token) return index;
   }
   return UINT32_MAX;
+}
+
+bool KeyEquals(const ValueMapEntry& entry, const char* key,
+               uint32_t key_length) {
+  if (entry.key == nullptr || entry.key_length != key_length) return false;
+  for (uint32_t index = 0; index < key_length; ++index) {
+    if (entry.key[index] != static_cast<uint8_t>(key[index])) return false;
+  }
+  return true;
+}
+
+bool FindField(const Value& map, const char* key, uint32_t key_length,
+               const Value** value) {
+  for (uint32_t index = 0; index < map.entry_count; ++index) {
+    if (!KeyEquals(map.entries[index], key, key_length)) continue;
+    if (map.entries[index].value == nullptr) return false;
+    *value = map.entries[index].value;
+    return true;
+  }
+  return false;
+}
+
+bool PositiveU32(const Value& value, uint32_t* result) {
+  if (value.type != ValueType::kInteger || value.integer <= 0 ||
+      static_cast<uint64_t>(value.integer) > UINT32_MAX) {
+    return false;
+  }
+  *result = static_cast<uint32_t>(value.integer);
+  return true;
 }
 
 bool FindShare(const ResourceShareEntry* entries, uint32_t count,
@@ -58,7 +89,7 @@ bool PermissionTokenOrder::Initialize(
     const PermissionTokenId* tokens, uint32_t token_count,
     const uint8_t* dominance_matrix, uint64_t dominance_matrix_bytes,
     PermissionTokenId weakest, PermissionTokenId strongest) {
-  tokens_ = nullptr;
+  for (uint32_t index = 0; index < kMaximumTokens; ++index) tokens_[index] = 0;
   token_count_ = 0;
   dominance_matrix_ = nullptr;
   weakest_ = 0;
@@ -120,7 +151,8 @@ bool PermissionTokenOrder::Initialize(
     }
   }
 
-  tokens_ = tokens;
+  for (uint32_t index = 0; index < token_count; ++index)
+    tokens_[index] = tokens[index];
   token_count_ = token_count;
   dominance_matrix_ = dominance_matrix;
   weakest_ = weakest;
@@ -129,7 +161,7 @@ bool PermissionTokenOrder::Initialize(
 }
 
 bool PermissionTokenOrder::Contains(PermissionTokenId token) const {
-  return tokens_ != nullptr && ContainsToken(tokens_, token_count_, token);
+  return ContainsToken(tokens_, token_count_, token);
 }
 
 bool PermissionTokenOrder::IsAtLeastAsStrong(
@@ -245,6 +277,52 @@ bool EffectiveResourceShare(
     return false;
   }
   *effective_share = user_share < process_share ? user_share : process_share;
+  return true;
+}
+
+bool DecodePermissionPolicy(const Value& root, PermissionPolicy* policy) {
+  if (policy == nullptr || root.type != ValueType::kMap ||
+      root.entries == nullptr || root.entry_count != 5) {
+    return false;
+  }
+  const Value* version = nullptr;
+  const Value* token_values = nullptr;
+  const Value* matrix = nullptr;
+  const Value* weakest = nullptr;
+  const Value* strongest = nullptr;
+  if (!FindField(root, "format_version", 14, &version) ||
+      !FindField(root, "tokens", 6, &token_values) ||
+      !FindField(root, "dominance", 9, &matrix) ||
+      !FindField(root, "weakest", 7, &weakest) ||
+      !FindField(root, "strongest", 9, &strongest) ||
+      version->type != ValueType::kInteger || version->integer != 1 ||
+      token_values->type != ValueType::kList ||
+      token_values->elements == nullptr || token_values->element_count == 0 ||
+      token_values->element_count > PermissionTokenOrder::kMaximumTokens ||
+      matrix->type != ValueType::kBytes || matrix->bytes == nullptr) {
+    return false;
+  }
+
+  PermissionTokenId tokens[PermissionTokenOrder::kMaximumTokens]{};
+  const uint32_t token_count = token_values->element_count;
+  for (uint32_t index = 0; index < token_count; ++index) {
+    if (!PositiveU32(token_values->elements[index], &tokens[index]))
+      return false;
+  }
+  uint32_t weakest_id = 0;
+  uint32_t strongest_id = 0;
+  if (!PositiveU32(*weakest, &weakest_id) ||
+      !PositiveU32(*strongest, &strongest_id)) {
+    return false;
+  }
+
+  PermissionPolicy decoded{};
+  if (!decoded.order.Initialize(tokens, token_count, matrix->bytes,
+                                matrix->length, weakest_id, strongest_id)) {
+    return false;
+  }
+  decoded.superuser_token = strongest_id;
+  *policy = decoded;
   return true;
 }
 

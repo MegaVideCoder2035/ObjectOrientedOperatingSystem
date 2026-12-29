@@ -5,6 +5,8 @@
 
 namespace ooos {
 
+struct Value;
+
 using PermissionTokenId = uint32_t;
 
 enum class PermissionKind : uint8_t { kRead, kWrite, kExecute };
@@ -17,7 +19,8 @@ struct ResourceShareEntry {
 // The configuration supplies a row-major byte matrix. Row i dominates column
 // j when that byte is one. A stronger token automatically includes every
 // weaker token in the relation. At most 128 configured tokens are supported.
-// The token and matrix storage must stay alive and unchanged after Initialize.
+// The token IDs are copied; the matrix must stay alive and unchanged after
+// Initialize.
 class PermissionTokenOrder {
  public:
   static constexpr uint32_t kMaximumTokens = 128;
@@ -35,12 +38,23 @@ class PermissionTokenOrder {
   PermissionTokenId Strongest() const { return strongest_; }
 
  private:
-  const PermissionTokenId* tokens_ = nullptr;
+  PermissionTokenId tokens_[kMaximumTokens]{};
   uint32_t token_count_ = 0;
   const uint8_t* dominance_matrix_ = nullptr;
   PermissionTokenId weakest_ = 0;
   PermissionTokenId strongest_ = 0;
 };
+
+struct PermissionPolicy {
+  PermissionTokenOrder order;
+  PermissionTokenId superuser_token = 0;
+};
+
+// Reads a versioned core Value map with fields `format_version`, `tokens`,
+// `dominance`, `weakest`, and `strongest`. Matrix storage must remain alive
+// and unchanged while the policy is in use. The superuser holds the configured
+// strongest token.
+bool DecodePermissionPolicy(const Value& root, PermissionPolicy* policy);
 
 // A subject has a listed permission when one held token is at least as strong
 // as one token that grants the permission. Lists are non-empty and bounded by
