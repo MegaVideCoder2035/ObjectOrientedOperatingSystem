@@ -68,6 +68,7 @@ ProcessId g_vga_text_process = 0;
 ProcessId g_virtual_terminal_process = 0;
 ProcessId g_keyboard_process = 0;
 ProcessId g_ps2_keyboard_process = 0;
+volatile bool g_ps2_irq_event_queued = false;
 EndpointId g_vga_text_kernel_endpoint = 0;
 uint64_t g_next_filesystem_binding_id = 1;
 uint64_t g_next_block_service_binding_id = 1;
@@ -125,8 +126,9 @@ extern "C" void KeyboardInterruptDispatch() {
   if (!ooos::core::EncodeDeviceInterruptPayload(event, payload,
                                                 sizeof(payload)))
     return;
-  (void)g_kernel_events.Publish(ooos::core::KernelEventKind::kDeviceInterrupt,
-                                payload, sizeof(payload));
+  if (g_kernel_events.Publish(ooos::core::KernelEventKind::kDeviceInterrupt,
+                              payload, sizeof(payload)))
+    g_ps2_irq_event_queued = true;
 }
 
 MessageStatus RegisterFilesystemService(ProcessId process,
@@ -239,11 +241,16 @@ MessageStatus RegisterBlockService(ProcessId process, EndpointId endpoint,
   return MessageStatus::kOk;
 }
 
-void PumpKernelEvents() {
+uint32_t PumpKernelEvents() {
   WakeList wakes;
-  (void)g_kernel_events.Pump(&g_messages.Endpoints(),
-                             g_processes.RootProcess(), &wakes);
+  const uint32_t delivered = g_kernel_events.Pump(
+      &g_messages.Endpoints(), g_processes.RootProcess(), &wakes);
   ApplyMessageWakes(wakes);
+  if (g_ps2_irq_event_queued && delivered != 0) {
+    g_ps2_irq_event_queued = false;
+    WriteSerialLine("OOOS: PS/2 IRQ1 event delivered to ring-3 driver");
+  }
+  return delivered;
 }
 
 namespace {
@@ -4576,10 +4583,12 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
     ReleaseProcessDmaPages(process_id);
     ReportLibcSmokeExit(process_id, exit_status);
     if (process_id == g_disk_demo_child_process) {
-      if (exit_status != 0)
+      if (exit_status != 0) {
+        WriteSerialLine("OOOS: disk ELF console child status:");
+        WriteSerialHex(exit_status);
         Panic("disk console demo child returned failure");
-      WriteSerialLine(
-          "OOOS: disk ELF console demo exited after VTerm write and sleep");
+      }
+      WriteSerialLine("OOOS: disk ELF child exited successfully");
       g_disk_demo_child_process = 0;
     }
     if (process_id == g_module_smoke_process) {

@@ -13,13 +13,15 @@ CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding \
 	-I$(ROOT)/userspace/include -I$(ROOT)/core/include \
 	-I$(ROOT)/module/include -I$(ROOT)/kernel/include
 
-.PHONY: all libc_smoke console_demo
+.PHONY: all libc_smoke console_demo keyboard_smoke
 
 all: $(BUILD)/libooos_userspace.a
 
 libc_smoke: $(BUILD)/libc_smoke.elf
 
 console_demo: $(BUILD)/console_demo.elf
+
+keyboard_smoke: $(BUILD)/keyboard_smoke.elf
 
 $(BUILD):
 	mkdir -p $@
@@ -150,6 +152,16 @@ $(BUILD)/console_demo.elf: $(BUILD)/console_demo.o \
 	$(BUILD)/libooos_userspace.a $(ROOT)/userspace/application.ld
 	$(LD) -m elf_x86_64 -nostdlib -T $(ROOT)/userspace/application.ld \
 		$(BUILD)/console_demo.o $(BUILD)/libooos_userspace.a -o $@
+
+$(BUILD)/keyboard_smoke.o: $(ROOT)/userspace/examples/keyboard_smoke.cpp \
+	$(ROOT)/userspace/include/stdio.h \
+	$(ROOT)/userspace/include/string.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/keyboard_smoke.elf: $(BUILD)/keyboard_smoke.o \
+	$(BUILD)/libooos_userspace.a $(ROOT)/userspace/application.ld
+	$(LD) -m elf_x86_64 -nostdlib -T $(ROOT)/userspace/application.ld \
+		$(BUILD)/keyboard_smoke.o $(BUILD)/libooos_userspace.a -o $@
 
 $(BUILD)/libooos_userspace.a: $(BUILD)/stdlib.o $(BUILD)/runtime.o \
 	$(BUILD)/allocator.o $(BUILD)/startup.o $(BUILD)/crt_entry.o \

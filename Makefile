@@ -1,4 +1,4 @@
-.PHONY: all kernel modules tools iso check demo demo-check test run clean
+.PHONY: all kernel modules tools iso check demo demo-check keyboard-input-check test run clean
 
 all: iso
 
@@ -22,6 +22,9 @@ demo:
 
 demo-check:
 	$(MAKE) -C kernel demo-check
+
+keyboard-input-check:
+	$(MAKE) -C kernel keyboard-input-check
 
 test:
 	$(MAKE) -C tests test

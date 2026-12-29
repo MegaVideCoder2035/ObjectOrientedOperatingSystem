@@ -39,9 +39,12 @@ libc smoke application reads that file through VFS and starts it with the
 ring-3 `ProcessCreate` syscall; the child writes through VTerm to VGA text
 mode, then sleeps for three seconds so the output stays visible. Run
 `make demo-check` for a headless boot that verifies the child exits
-successfully after the VTerm write and delay. The interactive demo has a QEMU
-monitor on the terminal; enter `quit` and press Enter to stop it. The demo disk
-and logs are under `build/kernel/`. The bootstrap currently establishes identity-mapped
+successfully after the VTerm write and delay. `make keyboard-input-check`
+boots a second disk image containing a `fgets` smoke application, injects
+`keys` and Enter through the QEMU monitor, and checks that the disk-loaded
+process receives the exact line through VTerm and libc `stdin`. The interactive
+demo has a QEMU monitor on the terminal; enter `quit` and press Enter to stop
+it. The demo disk and logs are under `build/kernel/`. The bootstrap currently establishes identity-mapped
 2 MiB pages and enters long mode before calling `kmain`; this is deliberately a
 small foundation for adding interrupts, memory management, and drivers.
 

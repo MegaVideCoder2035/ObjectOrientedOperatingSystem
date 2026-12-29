@@ -66,9 +66,10 @@ overflow. `atoi`, `abs`, and `labs` also saturate and set `ERANGE` when their
 result type cannot represent the mathematical result. Exit status is passed
 to syscall 7
 and included in private process-exit events, though no parent-facing wait API
-exists yet. Terminal input is deferred until keyboard service support. Other
-kernel startup smoke processes still use hand-written machine code; migrating
-those is separate from the libc smoke application.
+exists yet. A QEMU monitor-driven test exercises canonical keyboard input by
+loading a small `fgets` program from OOFS. Other kernel startup smoke processes
+still use hand-written machine code; migrating those is separate from the libc
+smoke application.
 
 The application runtime exposes `ooos::userspace::CreateProcess`, backed by
 native syscall 21. The caller first reads an ELF through VFS, then passes the

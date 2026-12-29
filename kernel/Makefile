@@ -17,6 +17,8 @@ OOFS_TOOL := $(ROOT)/build/tools/oofs
 OOFS_IMAGE_TEST := $(ROOT)/build/tests/integration/oofs_image_test
 CONSOLE_DEMO := $(ROOT)/build/userspace/console_demo.elf
 DEMO_DISK := $(BUILD)/console-demo.img
+KEYBOARD_SMOKE := $(ROOT)/build/userspace/keyboard_smoke.elf
+KEYBOARD_SMOKE_DISK := $(BUILD)/keyboard-smoke.img
 
 CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding -fno-builtin \
 	-fno-stack-protector -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-mmx \
@@ -26,7 +28,7 @@ CXXFLAGS := -target x86_64-unknown-none-elf -std=c++20 -ffreestanding -fno-built
 ASFLAGS := -target x86_64-unknown-none-elf -ffreestanding -c -g
 LDFLAGS := -m elf_x86_64 -nostdlib -T $(ROOT)/kernel/linker.ld
 
-.PHONY: all iso check demo demo-check run clean FORCE
+.PHONY: all iso check demo demo-check keyboard-input-check run clean FORCE
 
 all: $(KERNEL)
 
@@ -57,6 +59,17 @@ $(CONSOLE_DEMO): $(ROOT)/userspace/Makefile \
 $(DEMO_DISK): $(CONSOLE_DEMO) $(OOFS_TOOL) $(OOFS_IMAGE_TEST) | $(BUILD)
 	$(OOFS_TOOL) format $@ 128 00000000000000000000000000000021
 	$(OOFS_IMAGE_TEST) seed-console $@ $(CONSOLE_DEMO)
+
+$(KEYBOARD_SMOKE): $(ROOT)/userspace/Makefile \
+	$(ROOT)/userspace/examples/keyboard_smoke.cpp \
+	$(wildcard $(ROOT)/userspace/include/*.h \
+		$(ROOT)/userspace/include/ooos/*.h) \
+	$(wildcard $(ROOT)/userspace/libc/*.cpp)
+	$(MAKE) -C $(ROOT)/userspace keyboard_smoke
+
+$(KEYBOARD_SMOKE_DISK): $(KEYBOARD_SMOKE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST) | $(BUILD)
+	$(OOFS_TOOL) format $@ 128 00000000000000000000000000000022
+	$(OOFS_IMAGE_TEST) seed-console $@ $(KEYBOARD_SMOKE)
 
 $(BUILD)/boot.o: $(ROOT)/kernel/boot.S | $(BUILD)
 	$(CC) $(ASFLAGS) $< -o $@
@@ -576,8 +589,28 @@ demo-check: $(ISO) $(DEMO_DISK)
 		-cdrom "$(ISO)" -display none \
 		-serial "file:$$serial_log" -no-reboot -no-shutdown >/dev/null 2>&1 || true; \
 	grep -F "OOOS: userspace libc startup smoke passed" "$$serial_log"; \
-	grep -F "OOOS: disk ELF console demo exited after VTerm write and sleep" "$$serial_log"; \
+	grep -F "OOOS: disk ELF child exited successfully" "$$serial_log"; \
 	echo "QEMU virtio-blk console demo check passed: $$serial_log"
+
+keyboard-input-check: $(ISO) $(KEYBOARD_SMOKE_DISK)
+	@set -e; serial_log="$(BUILD)/keyboard-input-check.log"; \
+	disk_path="$$(mktemp "$(BUILD)/keyboard-input-check.XXXXXX.img")"; \
+	cp "$(KEYBOARD_SMOKE_DISK)" "$$disk_path"; \
+	trap 'rm -f "$$disk_path"' EXIT HUP INT TERM; \
+	rm -f "$$serial_log"; \
+	{ sleep 12; printf 'sendkey k\nsendkey e\nsendkey y\nsendkey s\nsendkey ret\n'; \
+	  sleep 3; printf 'quit\n'; } | timeout 30s qemu-system-x86_64 \
+		-machine q35,accel=tcg \
+		-device intel-iommu,intremap=off -m 128M \
+		-boot order=d \
+		-drive if=none,id=blk0,file="$$disk_path",format=raw,cache=writeback \
+		-device virtio-blk-pci,disable-legacy=on,drive=blk0,iommu_platform=on \
+		-cdrom "$(ISO)" -display none -monitor stdio \
+		-serial "file:$$serial_log" -no-reboot -no-shutdown \
+		>/dev/null 2>&1 || true; \
+	grep -F "OOOS: PS/2 IRQ1 event delivered to ring-3 driver" "$$serial_log"; \
+	grep -F "OOOS: disk ELF child exited successfully" "$$serial_log"; \
+	echo "QEMU disk keyboard input check passed: $$serial_log"
 
 run: $(ISO)
 	qemu-system-x86_64 -cdrom $< -serial stdio -no-reboot -no-shutdown

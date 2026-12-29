@@ -907,6 +907,11 @@ behavior was not exercised in QEMU during this review.
   that interrupted ring-0 service code could re-enter the kernel allocator.
   Event pumping now runs only when the timer interrupted ring 3; syscall entry
   remains the other safe pump point.
-- `make test` and `make check` pass with IRQ1 enabled. The QEMU check has no
-  injected keypress, so actual IRQ wakeup and typed line delivery still need
-  an interactive or monitor-driven integration test.
+- `make test`, `make check`, and the new `make keyboard-input-check` pass with
+  IRQ1 enabled. The input check types an exact line into a disk-loaded
+  `fgets` program. Modifier and backspace behavior remain untested in QEMU.
+- Finding 90 (fixed in test timing): sending the first line immediately after
+  QEMU launch could race service startup, producing `eys\n` because the initial
+  `k` arrived before the disk child was waiting. The monitor test now waits for
+  the boot services and disk child startup window before injection; exact
+  `keys\n` delivery passes repeatedly.

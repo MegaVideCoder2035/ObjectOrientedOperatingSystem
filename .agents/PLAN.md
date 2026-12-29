@@ -12,7 +12,9 @@ Current priority: finish keyboard input integration. Ring-3 PS/2 and keyboard
 modules now load from EROFS; the keyboard service loads QWERTY through VFS and
 publishes translated events. VTerm now consumes key events and libc `stdin`
 provides canonical line reads. IRQ1 uses the private kernel event framework;
-interactive QEMU input coverage and generalization to other IRQ lines remain.
+`make keyboard-input-check` verifies a disk-loaded program receives the exact
+typed line. Modifier/editing coverage and generalization to other IRQ lines
+remain.
 Continue libc work in
 parallel where it does not depend on keyboard input. The persistent-disk path
 is demonstrated end to end; continue its remaining transaction, namespace,
@@ -38,7 +40,7 @@ bugs before adding dependent features.
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
 | Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent counts and split the extent B+ tree; grow bitmap indexes and groups on demand; implement transaction/receipt semantics and remove/move; validate interrupted writes through a device with suitable flush guarantees |
-| Drivers/windowing | Ring-3 VGA text and VTerm launch from EROFS. The kernel routes IRQ1 through a private device-interrupt event; the PS/2 module reads via its bounded port capability and sends scan bytes to the logical keyboard service; the service reads QWERTY through VFS and publishes translated events. VTerm consumes events for canonical stdin. | `module/services/ps2_keyboard.cpp`, `module/services/keyboard.cpp`, `module/services/virtual_terminal.cpp`, `module/keyboard_layout.cpp`, `docs/protocols/keyboard.md`, `docs/protocols/process_events.md` | Interactive QEMU coverage, generalize IRQ subscription to more devices, additional disk layouts, display recovery, framebuffer, and windowing |
+| Drivers/windowing | Ring-3 VGA text and VTerm launch from EROFS. The kernel routes IRQ1 through a private device-interrupt event; the PS/2 module reads via its bounded port capability and sends scan bytes to the logical keyboard service; the service reads QWERTY through VFS and publishes translated events. VTerm consumes events for canonical stdin; a QEMU test types an exact line into a disk-loaded application. | `module/services/ps2_keyboard.cpp`, `module/services/keyboard.cpp`, `module/services/virtual_terminal.cpp`, `userspace/examples/keyboard_smoke.cpp`, `docs/protocols/keyboard.md`, `docs/protocols/process_events.md` | Modifier/backspace input tests, generalize IRQ subscription to more devices, additional disk layouts, display recovery, framebuffer, and windowing |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 | Userspace runtime | Static `libooos_userspace.a` adds `CreateProcess`, `SleepForMilliseconds`, VTerm-backed stdout/stderr, and canonical VTerm-backed stdin; the disk demo reads a repository-built ELF through VFS/OOFS/virtio-blk, starts it as a ring-3 child, writes via VTerm to VGA text mode, and waits three seconds before exit | `userspace/libc/terminal.cpp`, `userspace/libc/file_descriptor.cpp`, `userspace/examples/`, `kernel/Makefile`, `README.md`, QEMU `make demo-check` | Parent wait/join, broader libc conformance, Windows enumeration adapters, and standard-stream smoke coverage |
 
@@ -564,8 +566,9 @@ the native filesystem.
    VTerm implements bounded canonical line buffering, ASCII echo, Enter, and
    backspace, checking one event per request so an idle reader does not hold
    the VTerm loop. Keep raw key events available to window focus/input routing.
-   Add QEMU input injection and test typed characters, modifiers, key-up,
-   extended keys, and disconnect/driver failure.
+   `make keyboard-input-check` injects `keys` and Enter from QEMU's monitor and
+   verifies that a disk-loaded `fgets` program receives `keys\n`. Add tests for
+   modifiers, backspace, extended keys, and disconnect/driver failure.
 8. Load additional layouts from writable filesystems through VFS, retain the
    EROFS QWERTY fallback, and define how selected layout identity is persisted.
    Add further concrete keyboard drivers as modules behind the same physical
