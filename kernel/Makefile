@@ -311,6 +311,8 @@ $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 	$(ROOT)/build/module/ram_block.elf $(ROOT)/build/module/virtio_blk.elf \
 	$(ROOT)/build/module/oofs.elf $(ROOT)/build/module/vga_text.elf \
 	$(ROOT)/build/module/virtual_terminal.elf \
+	$(ROOT)/build/module/keyboard.elf \
+	$(ROOT)/build/module/ps2_keyboard.elf \
 	$(ROOT)/build/userspace/libc_smoke.elf \
 	$(ROOT)/boot/etc/input/layouts/us-qwerty.kbd
 	$(BUILD)/mkerois --output $@ --file \
@@ -324,6 +326,8 @@ $(BUILD)/boot.erofs: $(BUILD)/mkerois $(ROOT)/boot/etc/boot.conf \
 		boot/oofs.elf=$(ROOT)/build/module/oofs.elf --file \
 		boot/vga_text.elf=$(ROOT)/build/module/vga_text.elf --file \
 		boot/virtual_terminal.elf=$(ROOT)/build/module/virtual_terminal.elf --file \
+		boot/keyboard.elf=$(ROOT)/build/module/keyboard.elf --file \
+		boot/ps2_keyboard.elf=$(ROOT)/build/module/ps2_keyboard.elf --file \
 		etc/input/layouts/us-qwerty.kbd=$(ROOT)/boot/etc/input/layouts/us-qwerty.kbd --file \
 		boot/libc_smoke.elf=$(ROOT)/build/userspace/libc_smoke.elf
 
@@ -503,6 +507,9 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	grep -F "OOOS: module ABI smoke process exited" "$$serial_log"; \
 	grep -F "OOOS: userspace libc startup smoke passed" "$$serial_log"; \
 	grep -F "OOOS: ring-3 module echo passed" "$$serial_log"; \
+	grep -F "OOOS: ring-3 keyboard and PS/2 modules launched" "$$serial_log"; \
+	! grep -F "OOOS: ring-3 keyboard service exited; input unavailable" "$$serial_log"; \
+	! grep -F "OOOS: ring-3 PS/2 driver exited; input unavailable" "$$serial_log"; \
 	grep -F "OOOS: ring-3 boot image capability read passed" "$$serial_log"; \
 	grep -F "OOOS: boot service smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: service process smoke test passed" "$$serial_log"; \

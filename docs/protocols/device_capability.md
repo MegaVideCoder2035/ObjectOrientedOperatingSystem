@@ -22,9 +22,9 @@ capability.
 Legacy device ports use the same per-process handle boundary. Syscalls 23 and
 24 dispatch byte or word-sized port requests through the assigned capability's
 adapter. The initial PS/2 adapter permits byte reads and writes only at ports
-`0x60` and `0x64`; it does not grant general user I/O privilege. PS/2 IRQ1
-delivery is still future work, so the current boundary can be exercised before
-the driver is launched but cannot yet provide live input.
+`0x60` and `0x64`; it does not grant general user I/O privilege. The PS/2
+module receives the handle at launch and polls the controller. IRQ1 delivery
+is still future work.
 
 The kernel assigns a device capability when it launches the driver and places
 it in the process's ordered initial handle list. Device handles are opaque,

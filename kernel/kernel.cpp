@@ -64,6 +64,8 @@ ProcessId g_virtio_block_process = 0;
 ProcessId g_oofs_process = 0;
 ProcessId g_vga_text_process = 0;
 ProcessId g_virtual_terminal_process = 0;
+ProcessId g_keyboard_process = 0;
+ProcessId g_ps2_keyboard_process = 0;
 EndpointId g_vga_text_kernel_endpoint = 0;
 uint64_t g_next_filesystem_binding_id = 1;
 uint64_t g_next_block_service_binding_id = 1;
@@ -3121,6 +3123,27 @@ bool LaunchBootErofsProcess(const char* path, uint32_t discovery_endpoint,
   return launched;
 }
 
+bool LaunchKeyboardServices() {
+  const uint32_t discovery_endpoint = g_boot_services.DiscoveryEndpoint();
+  if (discovery_endpoint == 0 ||
+      g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
+                         &g_keyboard_process) != ProcessStatus::kOk ||
+      g_processes.Create(g_processes.RootProcess(), Privilege::kUser,
+                         &g_ps2_keyboard_process) != ProcessStatus::kOk ||
+      !LaunchBootErofsProcess("boot/keyboard.elf", discovery_endpoint,
+                              &g_keyboard_process, g_keyboard_process, 0, 0,
+                              nullptr, 0, g_ps2_keyboard_process) ||
+      !LaunchBootErofsProcess("boot/ps2_keyboard.elf", discovery_endpoint,
+                              &g_ps2_keyboard_process,
+                              g_ps2_keyboard_process, 0,
+                              kPs2DeviceCapabilityId, nullptr, 0,
+                              g_keyboard_process)) {
+    return false;
+  }
+  WriteSerialLine("OOOS: ring-3 keyboard and PS/2 modules launched");
+  return true;
+}
+
 void LaunchLibcSmokeApplication() {
   if (g_libc_smoke_process != 0)
     Panic("userspace libc application was already launched");
@@ -4490,6 +4513,14 @@ void ReportLibcSmokeExit(ProcessId process_id, uint32_t exit_status) {
 
 void ExitUserProcess(uint64_t* registers, uint64_t* frame,
                      ProcessId process_id) {
+  if (process_id == g_keyboard_process) {
+    WriteSerialLine("OOOS: ring-3 keyboard service exited; input unavailable");
+    g_keyboard_process = 0;
+  }
+  if (process_id == g_ps2_keyboard_process) {
+    WriteSerialLine("OOOS: ring-3 PS/2 driver exited; input unavailable");
+    g_ps2_keyboard_process = 0;
+  }
   (void)g_sleep_queue.Remove(process_id);
   const uint32_t exit_status = static_cast<uint32_t>(registers[8]);
   if (g_processes.SetExitStatus(process_id, exit_status) != ProcessStatus::kOk)
@@ -4533,6 +4564,8 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
       WriteSerialLine("OOOS: process exit notification sent to discovery");
       WriteSerialLine("OOOS: module ABI smoke process exited");
       g_module_smoke_process = 0;
+      if (!LaunchKeyboardServices())
+        Panic("unable to launch ring-3 keyboard services");
       LaunchLibcSmokeApplication();
     } else {
       if (process_id == g_module_echo_client) {
@@ -4560,6 +4593,8 @@ void ExitUserProcess(uint64_t* registers, uint64_t* frame,
     WriteSerialLine("OOOS: process exit notification sent to discovery");
     WriteSerialLine("OOOS: module ABI smoke process exited");
     g_module_smoke_process = 0;
+    if (!LaunchKeyboardServices())
+      Panic("unable to launch ring-3 keyboard services");
     LaunchLibcSmokeApplication();
   } else {
     if (process_id == g_module_echo_client) {

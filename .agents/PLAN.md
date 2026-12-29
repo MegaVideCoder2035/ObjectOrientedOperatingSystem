@@ -8,10 +8,10 @@ the work required to make it a real, isolated operating system.
 Each milestone has a concrete implementation path, an explicit boundary for
 what is not yet complete, and a reviewable completion condition.
 
-Current priority: make keyboard input a ring-3 service path, starting with the
-PS/2 device and filesystem-loaded layouts. The layout decoder and the default
-QWERTY layout are now implemented and packaged; general IRQ routing, the PS/2
-driver, keyboard service, and terminal input remain. Continue libc work in
+Current priority: finish keyboard input integration. Ring-3 PS/2 and keyboard
+modules now load from EROFS; the keyboard service loads QWERTY through VFS and
+publishes translated events. General IRQ routing and VTerm/libc `stdin`
+consumption remain. Continue libc work in
 parallel where it does not depend on keyboard input. The persistent-disk path
 is demonstrated end to end; continue its remaining transaction, namespace,
 and hardware-failure milestones after establishing the application ABI.
@@ -36,7 +36,7 @@ bugs before adding dependent features.
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
 | Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; journal/read scratch is caller-allocated to keep large block buffers off the service stack; host integration covers 64 KiB persistence, a 128 MiB cross-extent write and shrink across restart, group-1 allocation, no-space preservation, and interrupted journal recovery | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Generalize extent counts and split the extent B+ tree; grow bitmap indexes and groups on demand; implement transaction/receipt semantics and remove/move; validate interrupted writes through a device with suitable flush guarantees |
-| Drivers/windowing | Ring-3 VGA text and VTerm services launch from EROFS; libc stdout/stderr use VTerm. A bounded layout decoder and Set 1 state machine support Shift, Caps Lock, key-up, and extended prefixes; the QWERTY file is embedded in EROFS. No live keyboard input path exists yet. | `module/keyboard_layout.cpp`, `boot/etc/input/layouts/us-qwerty.kbd`, `module/services/vga_text.cpp`, `module/services/virtual_terminal.cpp`, `docs/protocols/keyboard.md` | General IRQ routing, bounded PS/2 capability, PS/2 driver and logical keyboard service; then VTerm/stdin input, more layouts, display recovery, framebuffer, windowing |
+| Drivers/windowing | Ring-3 VGA text and VTerm launch from EROFS. The ring-3 PS/2 module polls through its assigned bounded port capability and sends scan bytes to the logical keyboard service; the service reads QWERTY through VFS and publishes Set 1 translated key events. No VTerm or libc `stdin` consumer exists. | `module/services/ps2_keyboard.cpp`, `module/services/keyboard.cpp`, `module/keyboard_layout.cpp`, `boot/etc/input/layouts/us-qwerty.kbd`, `docs/protocols/keyboard.md` | General IRQ1 delivery, VTerm/stdin input, additional disk layouts, display recovery, framebuffer, and windowing |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 | Userspace runtime | Static `libooos_userspace.a` adds `CreateProcess` and `SleepForMilliseconds`; the disk demo reads a repository-built ELF through VFS/OOFS/virtio-blk, starts it as a ring-3 child, writes via VTerm to VGA text mode, and waits three seconds before exit | `userspace/libc/process.cpp`, `userspace/libc/sleep.cpp`, `userspace/examples/`, `kernel/Makefile`, `README.md`, QEMU `make demo-check` | Parent wait/join, broader libc conformance, Windows enumeration adapters, keyboard input, and standard-stream smoke coverage |
 
@@ -541,23 +541,24 @@ the native filesystem.
    not yet connected to hardware or VFS.
 4. [partial] Add process-scoped port-read and port-write syscalls. The PS/2
    capability adapter permits only byte accesses to ports 0x60 and 0x64; host
-   tests cover handle ownership, argument ranges, and output memory. Assign
-   the capability to the driver at launch, then add generic IRQ routing for
-   IRQ1. The kernel acknowledges and routes hardware interrupts and validates
+   tests cover handle ownership, argument ranges, and output memory. The
+   kernel assigns this capability at launch. Add generic IRQ routing for IRQ1.
+   The kernel acknowledges and routes hardware interrupts and validates
    capability ranges; it does not
    parse scan codes, choose a layout, or emit text. Extend the private kernel
    event/binding mechanism so a trusted driver can receive interrupt
    notifications without making a public endpoint per key.
-5. Implement `module/services/ps2_keyboard.cpp` as the concrete ring-3 PS/2
-   driver. It owns controller initialization, response filtering, scan-byte
-   acquisition, and device failure reporting. Define a versioned bounded
-   driver-to-keyboard protocol carrying physical make/break transitions.
-6. Implement `module/services/keyboard.cpp` as one logical ring-3 service.
-   It loads the selected layout through VFS into service-owned memory, decodes
-   physical transitions, publishes sender-checked key events, and falls back
-   to the embedded QWERTY file if selection or disk loading fails. Keep the
-   layout parser and translator in the module/shared core boundary, never the
-   kernel.
+5. [partial] `module/services/ps2_keyboard.cpp` is a concrete ring-3 PS/2
+   driver. It receives its device handle at launch, configures controller
+   translation, filters auxiliary/parity/timeout bytes, polls at 100 Hz, and
+   sends raw Set 1 bytes through the bounded driver protocol. Add IRQ1-driven
+   wakeups and device hot-unplug recovery.
+6. [partial] `module/services/keyboard.cpp` is one logical ring-3 service. It
+   loads `us-qwerty.kbd` through VFS into service-owned memory, decodes physical
+   transitions, and publishes sender-checked key events. Its 64-event queue
+   drops newest input on overflow. Load selected alternate layouts through VFS
+   and define how selection is persisted. Keep layout parsing and translation
+   out of the kernel.
 7. Connect VTerm and libc `stdin` to the logical keyboard service. Add terminal
    line buffering and editing above key events; keep raw key events available
    to window focus/input routing. Test typed characters, modifiers, key-up,

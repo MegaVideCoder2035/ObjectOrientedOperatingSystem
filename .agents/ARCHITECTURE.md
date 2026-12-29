@@ -515,10 +515,10 @@ the early diagnostic path. Keyboard input uses a ring-3 concrete device driver
 (initially PS/2), a logical ring-3 keyboard service that loads layouts through
 VFS and translates physical transitions to key events, and consumers such as
 VTerm and window services. The kernel owns IRQ routing and capability checks,
-not scan-code or layout policy. A bounded Set 1 decoder and strict layout-file
-parser exist under `module/`, and `/etc/input/layouts/us-qwerty.kbd` is
-embedded in EROFS. They are not yet connected to live input: IRQ1 dispatch,
-bounded PS/2 port capability, driver binding, and the service protocol remain.
+not scan-code or layout policy. The PS/2 driver currently polls through its
+assigned bounded port capability; general IRQ1 delivery remains. The keyboard
+service loads `/etc/input/layouts/us-qwerty.kbd` from EROFS through VFS and
+publishes translated events. VTerm and libc `stdin` do not consume them yet.
 libc exposes `stdout` and `stderr` on descriptors 1 and 2 and sends their
 output through VTerm. `stdin` is defined, but reads report `ENOSYS` until a
 keyboard input service exists.

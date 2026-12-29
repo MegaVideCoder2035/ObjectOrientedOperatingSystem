@@ -62,7 +62,27 @@ for key-down events. Unknown and extended keys remain observable even when
 they have no layout codepoint. The driver must filter controller responses,
 timeouts, and parity errors before forwarding scan bytes.
 
-The actual PS/2 service path still needs kernel IRQ1 dispatch, a bounded
-capability for controller status/data/command ports, driver startup binding,
-and a driver-to-keyboard message protocol. Until then the decoder and default
-layout are host-testable foundations, not live terminal input.
+## Keyboard service protocol v1
+
+The public `keyboard` endpoint accepts a 12-byte request header: version u8,
+operation u8, request ID u32, reply endpoint u32, payload length u16, then the
+payload. `SubmitSet1Byte` (operation 1) carries exactly one raw scan byte and
+is accepted only from the kernel-bound PS/2 driver process. `ReadEvent`
+(operation 2) carries no payload and returns one queued event or `NoEvent`.
+Replies have a 9-byte header: version u8, status u8, request ID u32, payload
+length u16, reserved zero u8. An event payload is seven bytes: scan code u8,
+flags u8 (bit 0 extended, bit 1 pressed), and codepoint u32. The service
+checks the reply endpoint owner against the actual request sender.
+
+The first PS/2 module polls the controller at 100 Hz through a process-scoped
+device handle. It configures controller translation to Set 1, filters mouse,
+parity, and timeout bytes, and submits keyboard bytes to the logical service.
+Polling is used while generic IRQ1 delivery is pending. The logical service
+loads `us-qwerty.kbd` through VFS into its own memory before registering
+`keyboard`. Its event queue holds 64 entries; when full it drops the newest
+event and continues acknowledging device input. Driver or service exit makes
+the endpoint unavailable and does not stop the kernel.
+
+VTerm and libc `stdin` do not consume key events yet. Input is live at the
+keyboard service boundary, but terminal line editing and client stream support
+remain future integration work.

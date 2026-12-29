@@ -18,6 +18,7 @@ all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/erofs.elf $(BUILD)/ram_block.elf $(BUILD)/virtio_blk.elf \
 	$(BUILD)/oofs.elf $(BUILD)/vga_text.elf \
 	$(BUILD)/virtual_terminal.elf \
+	$(BUILD)/keyboard.elf $(BUILD)/ps2_keyboard.elf \
 	$(BUILD)/filesystem_protocol.o $(BUILD)/vfs_file_protocol.o \
 	$(BUILD)/vfs_object_protocol.o $(BUILD)/vfs_object_operations.o \
 	$(BUILD)/vfs_object_dispatcher.o \
@@ -29,6 +30,7 @@ all: $(BUILD)/abi_smoke.elf $(BUILD)/discovery.elf $(BUILD)/vfs.elf \
 	$(BUILD)/vga_text_protocol.o \
 	$(BUILD)/virtual_terminal_protocol.o \
 	$(BUILD)/keyboard_layout.o \
+	$(BUILD)/keyboard_protocol.o \
 	$(BUILD)/process_create_protocol.o \
 	$(BUILD)/block_protocol.o
 
@@ -52,6 +54,41 @@ $(BUILD)/virtual_terminal_protocol.o: \
 $(BUILD)/keyboard_layout.o: $(ROOT)/module/keyboard_layout.cpp \
 	$(ROOT)/module/include/ooos/keyboard_layout.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/keyboard_protocol.o: $(ROOT)/module/keyboard_protocol.cpp \
+	$(ROOT)/module/include/ooos/keyboard_protocol.h \
+	$(ROOT)/module/include/ooos/keyboard_layout.h \
+	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/keyboard.o: $(ROOT)/module/services/keyboard.cpp \
+	$(ROOT)/module/include/ooos/keyboard_protocol.h \
+	$(ROOT)/module/include/ooos/vfs_file_protocol.h \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/keyboard.elf: $(BUILD)/keyboard.o $(BUILD)/keyboard_layout.o \
+	$(BUILD)/keyboard_protocol.o $(BUILD)/vfs_file_protocol.o \
+	$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o \
+	$(ROOT)/module/module.ld
+	$(LD) $(LDFLAGS) $(BUILD)/keyboard.o $(BUILD)/keyboard_layout.o \
+		$(BUILD)/keyboard_protocol.o $(BUILD)/vfs_file_protocol.o \
+		$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o -o $@
+	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
+
+$(BUILD)/ps2_keyboard.o: $(ROOT)/module/services/ps2_keyboard.cpp \
+	$(ROOT)/module/include/ooos/keyboard_protocol.h \
+	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
+	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/ps2_keyboard.elf: $(BUILD)/ps2_keyboard.o \
+	$(BUILD)/keyboard_protocol.o $(BUILD)/discovery_protocol.o \
+	$(BUILD)/erofs_runtime.o $(ROOT)/module/module.ld
+	$(LD) $(LDFLAGS) $< $(BUILD)/keyboard_protocol.o \
+		$(BUILD)/discovery_protocol.o $(BUILD)/erofs_runtime.o -o $@
+	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 
 $(BUILD)/vga_text.o: $(ROOT)/module/services/vga_text.cpp \
 	$(ROOT)/module/include/ooos/vga_text_protocol.h \

@@ -869,3 +869,18 @@ behavior was not exercised in QEMU during this review.
 - Live keyboard input is not present yet. IRQ1 dispatch, a bounded PS/2
   capability, the driver-to-keyboard protocol, and VFS-backed layout selection
   remain the next implementation work.
+
+## PS/2 service path review (2026-12-29)
+
+- Added a ring-3 PS/2 polling module and logical keyboard service. The driver
+  configures controller translation, reads status/data only through its
+  assigned port capability, and submits scan bytes to the trusted keyboard
+  peer. The keyboard service loads its layout through VFS and provides a
+  bounded event queue. QEMU verifies module launch and that neither service
+  exits during the boot check; IRQ delivery and VTerm/stdin consumption remain.
+- Finding 87 (fixed): starting the two keyboard processes alongside the boot
+  smoke processes exhausted the fixed process table before those smokes could
+  launch. Keyboard startup now follows completion of the ABI smoke, after its
+  temporary processes have exited.
+- Driver/service exit is reported as input unavailable. The kernel keeps
+  running and discovery removes the exited service registration.
