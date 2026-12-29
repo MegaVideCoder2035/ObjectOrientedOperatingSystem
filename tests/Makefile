@@ -8,7 +8,8 @@ HOST_CXXFLAGS ?= -std=c++20 -Wall -Wextra -Werror -O2 -fno-builtin \
 SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/serialization.o $(BUILD)/folder_protocol.o \
 	$(BUILD)/file_protocol.o $(BUILD)/discovery_protocol.o \
-	$(BUILD)/discovery_service.o $(BUILD)/object.o $(BUILD)/message.o \
+	$(BUILD)/discovery_service.o $(BUILD)/object.o \
+	$(BUILD)/permissions.o $(BUILD)/message.o \
 	$(BUILD)/handle.o $(BUILD)/native_messages.o $(BUILD)/process.o \
 	$(BUILD)/process_launch.o $(BUILD)/syscall_handler.o \
 	$(BUILD)/sleep_queue.o \
@@ -213,6 +214,10 @@ $(BUILD)/file_protocol.o: $(ROOT)/kernel/file_protocol.cpp \
 
 $(BUILD)/object.o: $(ROOT)/core/object.cpp \
 	$(ROOT)/core/include/ooos/object.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/permissions.o: $(ROOT)/core/permissions.cpp \
+	$(ROOT)/core/include/ooos/permissions.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/message.o: $(ROOT)/kernel/message.cpp \
