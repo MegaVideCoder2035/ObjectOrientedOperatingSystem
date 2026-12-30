@@ -1,5 +1,6 @@
 #include <cstdint>
 
+#include "ooos/vfs_authorization.h"
 #include "ooos/vfs_object_dispatcher.h"
 #include "ooos/vfs_object_operations.h"
 #include "test_harness.h"
@@ -337,6 +338,22 @@ int BackendCanRejectStaleToken() {
   return 0;
 }
 
+int OperationPermissionMapping() {
+  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kLookup) ==
+             kVfsNeedsExecute);
+  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kList) ==
+             (kVfsNeedsRead | kVfsNeedsExecute));
+  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kReadRange) ==
+             kVfsNeedsRead);
+  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kCreateFile) ==
+             (kVfsNeedsWrite | kVfsNeedsExecute));
+  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kRemove) ==
+             (kVfsNeedsWrite | kVfsNeedsExecute));
+  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kClose) ==
+             kVfsNeedsNoPermission);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -352,6 +369,7 @@ int main() {
       {"vfs_object.dispatch_sender_and_request_ids",
        DispatcherScopesSenderAndRequestIds},
       {"vfs_object.backend_stale_token", BackendCanRejectStaleToken},
+      {"vfs_object.operation_permissions", OperationPermissionMapping},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

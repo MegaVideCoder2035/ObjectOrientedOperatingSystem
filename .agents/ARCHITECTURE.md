@@ -351,13 +351,15 @@ bound to the kernel sender and carries the immutable user and process token
 sets; process-exit delivery removes the cached snapshot. VFS has not yet
 connected these snapshots to READ/WRITE/EXECUTE request enforcement.
 
-The initial policy is now fixed: an object without explicit persisted grants
-uses the configured weakest token as its implicit grant. Directory EXECUTE is
-checked for each traversed component; READ governs directory enumeration and
-file contents. Mutations require WRITE on their containing directory and the
-applicable target policy. These rules still need to be enforced by VFS; the
-default does not make an untrusted sender trusted or bypass either the
-process-token or user-token check.
+The initial policy is now fixed and VFS enforces its operation mapping: an
+object without explicit persisted grants uses the configured weakest token as
+its implicit grant. Directory EXECUTE gates lookup and traversal; listing
+requires both EXECUTE and READ. File reads require READ. Creation, removal,
+move, and content mutation require WRITE and directory EXECUTE. The evaluator
+checks both trusted user and process snapshots. VFS does not yet load
+per-object grant fields from OOFS, so every object currently uses the implicit
+grant; persistent grants and exact parent/target resource checks remain the
+next permission increment.
 
 Services, modules, and drivers run at ring 3 with separate address spaces.
 They request hardware operations from the kernel through per-device capability

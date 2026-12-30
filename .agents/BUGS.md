@@ -1164,3 +1164,15 @@ behavior was not exercised in QEMU during this review.
   full host suite and `make -C kernel demo-check` pass. VFS path removal still
   has a lookup/remove race; a future atomic expected-kind field would be a
   protocol decision and is not introduced here.
+
+## VFS permission mapping review (2026-12-30)
+
+- Finding 103 (covered): trusted credential snapshots were checked for
+  presence, but the VFS did not call the shared effective-permission evaluator.
+  Added one operation-to-right map and checks against attached-user and process
+  token sets. Close and close-list remain available to their token owners for
+  cleanup. Missing per-object grants use the configured weakest token as
+  selected; object-specific disk policy is still not implemented.
+- Unit coverage pins lookup/open to EXECUTE, list to READ+EXECUTE, file content
+  reads to READ, mutations to WRITE+EXECUTE, and close to no resource grant.
+  Full kernel check passes with the live VFS and persistent two-volume boot.

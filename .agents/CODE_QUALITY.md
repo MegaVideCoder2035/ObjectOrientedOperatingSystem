@@ -606,3 +606,13 @@ ABI smoke: separate 128-block storage and configuration ranges in one 1 MiB
 image. The host seed helper mounts the first volume rather than assuming the
 whole disk is one filesystem. Keep `demo-check` at 45 seconds because TCG boot,
 OOFS seeding, and the child sleep can exceed the earlier 20-second limit.
+
+## 2026-12-30 VFS permission mapping
+
+Keep protocol-operation-to-right mapping in the small
+`vfs_authorization.h` helper and cover it with a table-style unit test. VFS
+uses the shared effective-permission evaluator for both trusted user and
+process snapshots. Close operations remain possible for an owned token so
+clients can release capabilities. The current implicit weakest-token grants
+are a deliberate bootstrap stage; do not claim per-object isolation until VFS
+loads and checks persisted grant fields.

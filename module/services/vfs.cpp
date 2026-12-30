@@ -9,6 +9,7 @@
 #include "ooos/permissions.h"
 #include "ooos/serialization.h"
 #include "ooos/user_database.h"
+#include "ooos/vfs_authorization.h"
 #include "ooos/vfs_file_protocol.h"
 #include "ooos/vfs_object_dispatcher.h"
 #include "ooos/vfs_object_operations.h"
@@ -518,6 +519,48 @@ ooos::module::VfsObjectStatus MapFilesystemV2Status(
   return VfsStatus::kIoError;
 }
 
+bool HasEffectiveVfsPermission(uint64_t sender,
+                               ooos::PermissionKind permission) {
+  if (!g_permission_policy_loaded ||
+      (permission != ooos::PermissionKind::kRead &&
+       permission != ooos::PermissionKind::kWrite &&
+       permission != ooos::PermissionKind::kExecute)) {
+    return false;
+  }
+  const auto* credentials = g_process_credentials.Find(sender);
+  if (credentials == nullptr) return false;
+  const ooos::PermissionTokenId implicit_grant =
+      g_permission_policy.order.Weakest();
+  const ooos::PermissionTokenId* grant = &implicit_grant;
+  return ooos::HasEffectivePermission(
+      g_permission_policy.order, credentials->user_tokens,
+      credentials->user_token_count, credentials->process_tokens,
+      credentials->process_token_count, grant, 1);
+}
+
+bool HasEffectiveVfsPermissions(uint64_t sender, uint8_t required) {
+  return ((required & ooos::module::kVfsNeedsRead) == 0 ||
+          HasEffectiveVfsPermission(sender, ooos::PermissionKind::kRead)) &&
+         ((required & ooos::module::kVfsNeedsWrite) == 0 ||
+          HasEffectiveVfsPermission(sender, ooos::PermissionKind::kWrite)) &&
+         ((required & ooos::module::kVfsNeedsExecute) == 0 ||
+          HasEffectiveVfsPermission(sender, ooos::PermissionKind::kExecute));
+}
+
+uint8_t RequiredFolderPermissions(ooos::FolderRequest request) {
+  switch (request) {
+    case ooos::FolderRequest::kCreate:
+      return ooos::module::kVfsNeedsWrite | ooos::module::kVfsNeedsExecute;
+    case ooos::FolderRequest::kLookup:
+    case ooos::FolderRequest::kLookupPath:
+      return ooos::module::kVfsNeedsExecute;
+    case ooos::FolderRequest::kMount:
+      return ooos::module::kVfsNeedsWrite | ooos::module::kVfsNeedsExecute;
+  }
+  return ooos::module::kVfsNeedsRead | ooos::module::kVfsNeedsWrite |
+         ooos::module::kVfsNeedsExecute;
+}
+
 bool HandleRequest(const uint8_t* input, uint32_t input_length,
                    uint8_t* output, uint32_t output_capacity,
                    uint32_t* output_length, ooos::ObjectId sender) {
@@ -548,7 +591,10 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
       request.request == ooos::FolderRequest::kLookupPath;
   if (g_process_credentials.Find(sender) == nullptr ||
       ((!g_permission_policy_loaded || !g_user_database_loaded) &&
-       !policy_independent_namespace_request)) {
+       !policy_independent_namespace_request) ||
+      (g_permission_policy_loaded &&
+       !HasEffectiveVfsPermissions(
+           sender, RequiredFolderPermissions(request.request)))) {
     reply.status = ooos::ServiceStatus::kPermissionDenied;
   } else {
     switch (request.request) {
@@ -753,12 +799,13 @@ bool HandleFileRequest(const uint8_t* input, uint32_t input_length,
   reply.version = ooos::module::kVfsFileProtocolVersion;
   reply.request_id = request.request_id;
   reply.status = !g_permission_policy_loaded || !g_user_database_loaded ||
-                         g_process_credentials.Find(sender) == nullptr
+                         !HasEffectiveVfsPermissions(
+                             sender, ooos::module::kVfsNeedsRead |
+                                         ooos::module::kVfsNeedsExecute)
                      ? ooos::module::FilesystemStatus::kPermissionDenied
                      : ooos::module::FilesystemStatus::kNotFound;
   ooos::FolderId folder = 0;
-  if (g_permission_policy_loaded && g_user_database_loaded &&
-      g_process_credentials.Find(sender) != nullptr &&
+  if (reply.status == ooos::module::FilesystemStatus::kNotFound &&
       ResolvePath(g_vfs.folders.Root(), request.path, &folder, nullptr) ==
       ooos::ServiceStatus::kOk) {
     ooos::MountInfo mount{};
@@ -2394,7 +2441,9 @@ bool HandleObjectRequest(const uint8_t* input, uint32_t input_length,
   ooos::module::VfsObjectDispatchStatus dispatch =
       ooos::module::VfsObjectDispatchStatus::kOk;
   if (!g_permission_policy_loaded || !g_user_database_loaded ||
-      g_process_credentials.Find(sender) == nullptr) {
+      g_process_credentials.Find(sender) == nullptr ||
+      !HasEffectiveVfsPermissions(
+          sender, ooos::module::RequiredPermissions(request.operation))) {
     reply.version = ooos::module::kVfsObjectProtocolVersion;
     reply.request_id = request.request_id;
     reply.status = ooos::module::VfsObjectStatus::kPermissionDenied;
