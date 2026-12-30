@@ -114,6 +114,8 @@ struct FilesystemV2DirectoryEntryView {
 };
 
 struct FilesystemV2MoveRequest {
+  const uint8_t* source_name;
+  uint8_t source_name_length;
   uint64_t destination_parent_id;
   const uint8_t* name;
   uint8_t name_length;
@@ -192,8 +194,10 @@ FilesystemV2CodecStatus EncodeFilesystemV2ResizeLength(
 FilesystemV2CodecStatus DecodeFilesystemV2ResizeLength(
     const uint8_t* payload, uint16_t length, uint64_t* requested_size);
 FilesystemV2CodecStatus EncodeFilesystemV2MovePayload(
-    uint64_t destination_parent_id, const uint8_t* name, uint8_t name_length,
-    uint8_t* output, uint32_t capacity, uint16_t* length);
+    const uint8_t* source_name, uint8_t source_name_length,
+    uint64_t destination_parent_id, const uint8_t* destination_name,
+    uint8_t destination_name_length, uint8_t* output, uint32_t capacity,
+    uint16_t* length);
 FilesystemV2CodecStatus DecodeFilesystemV2MovePayload(
     const uint8_t* payload, uint16_t length,
     FilesystemV2MoveRequest* request);

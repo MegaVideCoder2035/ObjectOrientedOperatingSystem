@@ -663,18 +663,30 @@ FilesystemV2CodecStatus DecodeFilesystemV2ResizeLength(
 }
 
 FilesystemV2CodecStatus EncodeFilesystemV2MovePayload(
-    uint64_t destination_parent_id, const uint8_t* name, uint8_t name_length,
-    uint8_t* output, uint32_t capacity, uint16_t* length) {
-  if (destination_parent_id == 0 || !ValidComponent(name, name_length) ||
+    const uint8_t* source_name, uint8_t source_name_length,
+    uint64_t destination_parent_id, const uint8_t* destination_name,
+    uint8_t destination_name_length, uint8_t* output, uint32_t capacity,
+    uint16_t* length) {
+  if (!ValidComponent(source_name, source_name_length) ||
+      destination_parent_id == 0 ||
+      !ValidComponent(destination_name, destination_name_length) ||
       output == nullptr || length == nullptr) {
     return FilesystemV2CodecStatus::kInvalidFrame;
   }
-  const uint32_t payload_length = sizeof(uint64_t) + sizeof(uint8_t) + name_length;
+  const uint32_t payload_length = sizeof(uint8_t) + source_name_length +
+                                  sizeof(uint64_t) + sizeof(uint8_t) +
+                                  destination_name_length;
   if (capacity < payload_length) return FilesystemV2CodecStatus::kBufferTooSmall;
-  wire::Write64(output, destination_parent_id);
-  output[sizeof(uint64_t)] = name_length;
-  for (uint32_t index = 0; index < name_length; ++index)
-    output[sizeof(uint64_t) + sizeof(uint8_t) + index] = name[index];
+  output[0] = source_name_length;
+  for (uint32_t index = 0; index < source_name_length; ++index)
+    output[1 + index] = source_name[index];
+  const uint32_t destination_parent_offset = 1 + source_name_length;
+  wire::Write64(output + destination_parent_offset, destination_parent_id);
+  output[destination_parent_offset + sizeof(uint64_t)] =
+      destination_name_length;
+  for (uint32_t index = 0; index < destination_name_length; ++index)
+    output[destination_parent_offset + sizeof(uint64_t) + sizeof(uint8_t) +
+           index] = destination_name[index];
   *length = static_cast<uint16_t>(payload_length);
   return FilesystemV2CodecStatus::kOk;
 }
@@ -682,18 +694,30 @@ FilesystemV2CodecStatus EncodeFilesystemV2MovePayload(
 FilesystemV2CodecStatus DecodeFilesystemV2MovePayload(
     const uint8_t* payload, uint16_t length,
     FilesystemV2MoveRequest* request) {
-  if (payload == nullptr || request == nullptr ||
-      length < sizeof(uint64_t) + sizeof(uint8_t)) {
+  if (payload == nullptr || request == nullptr || length < 11) {
     return FilesystemV2CodecStatus::kMalformed;
   }
-  const uint64_t destination_parent_id = wire::Read64(payload);
-  const uint8_t name_length = payload[sizeof(uint64_t)];
-  const uint8_t* name = payload + sizeof(uint64_t) + sizeof(uint8_t);
+  const uint8_t source_name_length = payload[0];
+  const uint32_t destination_parent_offset = 1 + source_name_length;
+  if (source_name_length == 0 || source_name_length > 31 ||
+      destination_parent_offset + sizeof(uint64_t) + sizeof(uint8_t) > length ||
+      !ValidComponent(payload + 1, source_name_length)) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  const uint64_t destination_parent_id =
+      wire::Read64(payload + destination_parent_offset);
+  const uint8_t name_length =
+      payload[destination_parent_offset + sizeof(uint64_t)];
+  const uint8_t* name = payload + destination_parent_offset +
+                        sizeof(uint64_t) + sizeof(uint8_t);
   if (destination_parent_id == 0 ||
-      length != sizeof(uint64_t) + sizeof(uint8_t) + name_length ||
+      length != destination_parent_offset + sizeof(uint64_t) +
+                    sizeof(uint8_t) + name_length ||
       !ValidComponent(name, name_length)) {
     return FilesystemV2CodecStatus::kMalformed;
   }
+  request->source_name = payload + 1;
+  request->source_name_length = source_name_length;
   request->destination_parent_id = destination_parent_id;
   request->name = name;
   request->name_length = name_length;

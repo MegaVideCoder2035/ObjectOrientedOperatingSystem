@@ -94,6 +94,11 @@ test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	$(OOFS_IMAGE_TEST) multi-shrink $(BUILD)/oofs-multi-extent.img; \
 	$(OOFS_IMAGE_TEST) multi-verify $(BUILD)/oofs-multi-extent.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-multi-extent.img; \
+	$(OOFS_TOOL) format $(BUILD)/oofs-move.img 128 \
+		00000000000000000000000000000008; \
+	$(OOFS_IMAGE_TEST) move-write $(BUILD)/oofs-move.img; \
+	$(OOFS_IMAGE_TEST) move-verify $(BUILD)/oofs-move.img; \
+	$(OOFS_TOOL) check $(BUILD)/oofs-move.img; \
 	$(OOFS_TOOL) format-eager $(BUILD)/oofs-bitmap-index.img \
 		$$((($(OOFS_BITMAP_INDEX_LEAF_CAPACITY) + 1) * \
 		$(OOFS_BITMAP_GROUP_BLOCKS) + 10)) \

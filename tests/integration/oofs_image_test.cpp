@@ -192,6 +192,127 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  if (mode == "move-write") {
+    constexpr uint8_t kSourceName[] = {'s', 'o', 'u', 'r', 'c', 'e'};
+    constexpr uint8_t kDestinationName[] = {'d', 'e', 's', 't'};
+    constexpr uint8_t kChildName[] = {'c', 'h', 'i', 'l', 'd'};
+    constexpr uint8_t kOldFileName[] = {'o', 'l', 'd'};
+    constexpr uint8_t kNewFileName[] = {'n', 'e', 'w'};
+    uint64_t source_id = 0;
+    uint64_t destination_id = 0;
+    uint64_t child_id = 0;
+    uint64_t file_id = 0;
+    uint64_t directory_revision = 0;
+    uint64_t file_revision = 0;
+    uint64_t moved_revision = 0;
+    const auto source_create = volume.CreateDirectory(
+        1, kSourceName, sizeof(kSourceName), &source_id, &directory_revision);
+    if (!Check(source_create == ooos::module::OofsVolumeStatus::kOk,
+               ("move source directory create failed status=" +
+                std::to_string(static_cast<uint32_t>(source_create))).c_str()) ||
+        !Check(volume.CreateDirectory(1, kDestinationName,
+                                      sizeof(kDestinationName), &destination_id,
+                                      &directory_revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "move destination directory create failed") ||
+        !Check(volume.CreateDirectory(source_id, kChildName, sizeof(kChildName),
+                                      &child_id, &directory_revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "move child directory create failed") ||
+        !Check(volume.CreateFile(source_id, kOldFileName, sizeof(kOldFileName),
+                                 &file_id, &file_revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "move source file create failed")) {
+      return 1;
+    }
+    const auto cycle_status = volume.Move(
+        1, kSourceName, sizeof(kSourceName), child_id, kSourceName,
+        sizeof(kSourceName), source_id, directory_revision, &moved_revision);
+    uint64_t file_moved_revision = 0;
+    const auto file_move_status = volume.Move(
+        source_id, kOldFileName, sizeof(kOldFileName), destination_id,
+        kNewFileName, sizeof(kNewFileName), file_id, file_revision,
+        &file_moved_revision);
+    uint64_t directory_moved_revision = 0;
+    const auto directory_move_status = volume.Move(
+        1, kSourceName, sizeof(kSourceName), 1,
+        reinterpret_cast<const uint8_t*>("renamed-source"),
+        sizeof("renamed-source") - 1, source_id, directory_revision,
+        &directory_moved_revision);
+    if (!Check(cycle_status ==
+                   ooos::module::OofsVolumeStatus::kInvalidArgument,
+               "directory cycle was not rejected") ||
+        !Check(file_move_status ==
+                   ooos::module::OofsVolumeStatus::kOk &&
+                   file_moved_revision == file_revision + 1,
+               "file move failed") ||
+        !Check(directory_move_status == ooos::module::OofsVolumeStatus::kOk,
+               ("directory move failed status=" +
+                std::to_string(static_cast<uint32_t>(directory_move_status)))
+                   .c_str())) {
+      return 1;
+    }
+    constexpr uint8_t kMovedDirectoryName[] = {
+        'm', 'o', 'v', 'e', 'd', '-', 's', 'o', 'u', 'r', 'c', 'e'};
+    uint64_t nested_directory_revision = 0;
+    const auto nested_directory_status = volume.Move(
+        1, reinterpret_cast<const uint8_t*>("renamed-source"),
+        sizeof("renamed-source") - 1, destination_id, kMovedDirectoryName,
+        sizeof(kMovedDirectoryName), source_id, directory_moved_revision,
+        &nested_directory_revision);
+    if (!Check(nested_directory_status ==
+                   ooos::module::OofsVolumeStatus::kOk &&
+                   nested_directory_revision == directory_moved_revision + 1,
+               ("nested directory move failed status=" +
+                std::to_string(static_cast<uint32_t>(nested_directory_status)))
+                   .c_str())) {
+      return 1;
+    }
+    std::cout << "PASS oofs.journaled_file_and_directory_move\n";
+    return 0;
+  }
+
+  if (mode == "move-verify") {
+    constexpr uint8_t kSourceName[] = {'s', 'o', 'u', 'r', 'c', 'e'};
+    constexpr uint8_t kRenamedSourceName[] = {
+        'r', 'e', 'n', 'a', 'm', 'e', 'd', '-', 's', 'o', 'u', 'r', 'c', 'e'};
+    constexpr uint8_t kDestinationName[] = {'d', 'e', 's', 't'};
+    constexpr uint8_t kNewFileName[] = {'n', 'e', 'w'};
+    constexpr uint8_t kMovedDirectoryName[] = {
+        'm', 'o', 'v', 'e', 'd', '-', 's', 'o', 'u', 'r', 'c', 'e'};
+    ooos::module::OofsReadOnlyEntry source{};
+    ooos::module::OofsReadOnlyEntry destination{};
+    ooos::module::OofsReadOnlyEntry moved_file{};
+    ooos::module::OofsReadOnlyEntry moved_directory{};
+    if (!Check(volume.Lookup(1, kSourceName, sizeof(kSourceName), &source) ==
+                   ooos::module::OofsVolumeStatus::kNotFound,
+               "old source path survived move") ||
+        !Check(volume.Lookup(1, kRenamedSourceName,
+                             sizeof(kRenamedSourceName), &source) ==
+                   ooos::module::OofsVolumeStatus::kNotFound,
+               "old directory path survived nested move") ||
+        !Check(volume.Lookup(1, kDestinationName, sizeof(kDestinationName),
+                             &destination) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "destination directory did not persist") ||
+        !Check(volume.Lookup(destination.object_id, kNewFileName,
+                             sizeof(kNewFileName), &moved_file) ==
+                   ooos::module::OofsVolumeStatus::kOk &&
+                   moved_file.kind == 2 && moved_file.revision == 2,
+               "moved file did not persist")) {
+      return 1;
+    }
+    if (!Check(volume.Lookup(destination.object_id, kMovedDirectoryName,
+                             sizeof(kMovedDirectoryName), &moved_directory) ==
+                   ooos::module::OofsVolumeStatus::kOk &&
+                   moved_directory.kind == 1 && moved_directory.revision == 3,
+               "nested directory did not persist")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.journaled_move_restart\n";
+    return 0;
+  }
+
   if (mode == "verify-persistent") {
     constexpr uint8_t kProofName[] = {'p', 'r', 'o', 'o', 'f'};
     constexpr char kProofContents[] = "OOOS disk survived restart\n";

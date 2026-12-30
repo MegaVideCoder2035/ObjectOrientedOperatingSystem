@@ -229,8 +229,9 @@ Namespace and range payloads are also encoded:
   byte offset are in the common header. `WriteRange` carries 1–12 KiB of raw
   bytes in its payload with object and offset in the header.
 - `Resize` carries the requested logical size u64.
-- `Move` carries destination parent ID u64, component length u8, and the new
-  component bytes. Source parent and object IDs are in the common header.
+- `Move` carries source component length u8 and bytes, destination parent ID
+  u64, destination component length u8, and new component bytes. Source parent,
+  object ID, and expected object revision are in the common header.
 - `Begin` and `QuerySave` carry the client-generated save ID as 16 opaque
   bytes. Begin has no transaction ID; its successful reply returns the
   transaction ID. Commit and Abort carry no payload and identify that

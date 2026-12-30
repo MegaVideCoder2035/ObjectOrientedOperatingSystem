@@ -494,8 +494,15 @@ other mounted filesystems. Application and library sources belong in
    survives a complete guest restart through the VFS-to-OOFS path. Device-level
    interrupted-write validation against a real device or faithful device
    fault model remains outstanding.
-   VFS v4 now routes create-file, write-range, and resize using sender-bound
-   tokens and expected revisions. OOFS streams copy-on-write through one 4 KiB
+   VFS v4 routes create-file, write-range, resize, and same-volume Move.
+   Move names source and destination parents/components at the VFS boundary;
+   VFS resolves the source revision and stages folder identity changes until
+   OOFS confirms its journaled update. OOFS rejects cycles, name conflicts,
+   cross-volume moves, and moves that carry mounted subtrees. Host image tests
+   cover file moves, root renames, nested directory moves, cycle rejection,
+   remount persistence, and structural checking. Directory-index leaf splits
+   remain pending. These mutations use expected object revisions. OOFS streams
+   copy-on-write through one 4 KiB
    buffer; exact-sized extent descriptors and per-mutation bitmap images use
    the service's core allocator and are freed after each operation. Host
    integration persists three extents across restart and then shrinks and
@@ -505,9 +512,10 @@ other mounted filesystems. Application and library sources belong in
    catalog are admitted as one journal plan. A mutation that cannot fit the
    14-image journal remains rejected intact. Splits that would divide one
    object's extent records across leaves remain unsupported. Remaining storage
-   milestones: (a) atomic remove and move through VFS; (b) multi-object
-   transaction admission and durable save receipts; (d) end-to-end VFS tests
-   for conflicts, failures, and restart; and (e) device-level fault-point
+   milestones: (a) atomic Remove through VFS and directory-index split
+   propagation; (b) multi-object transaction admission and durable save
+   receipts; (c) end-to-end VFS tests for conflicts, failures, and restart;
+   and (d) device-level fault-point
    validation with suitable flush guarantees. The persistent virtio restart path is demonstrated by
    `make -C kernel check`; this is a first persistent-disk demonstration, not
    completion of the permanent-storage milestone.

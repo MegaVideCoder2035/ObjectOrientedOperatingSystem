@@ -854,6 +854,35 @@ int FindFreeListCursor() {
   return -1;
 }
 
+bool HasMountedDescendant(ooos::FolderId folder) {
+  ooos::FolderId pending[ooos::FolderTree::kMaximumFolders]{};
+  uint32_t pending_count = 1;
+  pending[0] = folder;
+  while (pending_count != 0) {
+    const ooos::FolderId current = pending[--pending_count];
+    ooos::MountInfo mount{};
+    if (g_vfs.mounts.GetMountInfo(current, &mount) ==
+        ooos::ServiceStatus::kOk) {
+      return true;
+    }
+    for (uint32_t index = 0; index < ooos::FolderTree::kMaximumChildren;
+         ++index) {
+      ooos::FolderId child = 0;
+      char name[ooos::kMaximumFolderName + 1]{};
+      uint32_t name_length = 0;
+      const ooos::ServiceStatus status = g_vfs.folders.ChildAt(
+          current, index, &child, name, sizeof(name), &name_length);
+      if (status == ooos::ServiceStatus::kNotFound) continue;
+      if (status != ooos::ServiceStatus::kOk ||
+          pending_count >= ooos::FolderTree::kMaximumFolders) {
+        return true;
+      }
+      pending[pending_count++] = child;
+    }
+  }
+  return false;
+}
+
 ooos::module::VfsObjectStatus HandleObjectLookup(
     uint64_t, const ooos::module::VfsObjectRequest& request,
     ooos::module::VfsObjectReply* reply) {
@@ -1568,6 +1597,178 @@ ooos::module::VfsObjectStatus HandleObjectReadRange(
   return ooos::module::VfsObjectStatus::kOk;
 }
 
+ooos::module::VfsObjectStatus HandleObjectMove(
+    const ooos::module::VfsObjectRequest& request,
+    ooos::module::VfsObjectReply*) {
+  ooos::module::VfsObjectMoveRequest move{};
+  ooos::module::VfsObjectStatus status =
+      ooos::module::DecodeVfsObjectMoveRequest(
+          request.payload, request.payload_length, &move);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
+  if (!g_vfs.folders.IsValid(move.source_folder_id) ||
+      !g_vfs.folders.IsValid(move.destination_folder_id)) {
+    return ooos::module::VfsObjectStatus::kNotFound;
+  }
+
+  char source_name[ooos::module::kVfsObjectMaximumComponentBytes + 1]{};
+  char destination_name[ooos::module::kVfsObjectMaximumComponentBytes + 1]{};
+  for (uint32_t index = 0; index < move.source_name_length; ++index)
+    source_name[index] = move.source_name[index];
+  for (uint32_t index = 0; index < move.destination_name_length; ++index)
+    destination_name[index] = move.destination_name[index];
+
+  ooos::MountInfo source_mount{};
+  ooos::MountInfo destination_mount{};
+  const ooos::ServiceStatus source_route =
+      FindMount(move.source_folder_id, &source_mount);
+  const ooos::ServiceStatus destination_route =
+      FindMount(move.destination_folder_id, &destination_mount);
+  if (source_route == ooos::ServiceStatus::kInvalidMount ||
+      destination_route == ooos::ServiceStatus::kInvalidMount) {
+    return ooos::module::VfsObjectStatus::kInvalidMount;
+  }
+
+  if (source_route == ooos::ServiceStatus::kNotFound &&
+      destination_route == ooos::ServiceStatus::kNotFound) {
+    ooos::FolderId child = 0;
+    const ooos::ServiceStatus found =
+        g_vfs.folders.Lookup(move.source_folder_id, source_name, &child);
+    if (found != ooos::ServiceStatus::kOk)
+      return MapFolderStatus(found);
+    g_vfs.staged_folders = g_vfs.folders;
+    const ooos::ServiceStatus moved = g_vfs.staged_folders.Move(
+        child, move.destination_folder_id, destination_name);
+    if (moved != ooos::ServiceStatus::kOk) return MapFolderStatus(moved);
+    g_vfs.folders = g_vfs.staged_folders;
+    return ooos::module::VfsObjectStatus::kOk;
+  }
+  if (source_route != ooos::ServiceStatus::kOk ||
+      destination_route != ooos::ServiceStatus::kOk ||
+      source_mount.filesystem_service != destination_mount.filesystem_service ||
+      source_mount.instance_id != destination_mount.instance_id) {
+    return ooos::module::VfsObjectStatus::kInvalidMount;
+  }
+  if (source_mount.protocol_version != ooos::kFilesystemProtocolVersion2)
+    return ooos::module::VfsObjectStatus::kReadOnly;
+
+  uint64_t source_parent = 0;
+  uint64_t destination_parent = 0;
+  if (!GetV2FolderObject(source_mount, move.source_folder_id,
+                         &source_parent) ||
+      !GetV2FolderObject(source_mount, move.destination_folder_id,
+                         &destination_parent)) {
+    return ooos::module::VfsObjectStatus::kInvalidMount;
+  }
+
+  uint8_t source_payload[ooos::module::kFilesystemV2MaximumComponentBytes + 1]{};
+  uint16_t source_payload_length = 0;
+  if (ooos::module::EncodeFilesystemV2ComponentPayload(
+          reinterpret_cast<const uint8_t*>(move.source_name),
+          move.source_name_length, source_payload, sizeof(source_payload),
+          &source_payload_length) !=
+      ooos::module::FilesystemV2CodecStatus::kOk) {
+    return ooos::module::VfsObjectStatus::kInvalidRequest;
+  }
+  ooos::module::FilesystemV2Request lookup{};
+  lookup.request_id = request.request_id;
+  lookup.operation = ooos::module::FilesystemV2Operation::kLookup;
+  lookup.mount_instance = source_mount.instance_id;
+  lookup.parent_id = source_parent;
+  lookup.payload = source_payload;
+  lookup.payload_length = source_payload_length;
+  ooos::module::FilesystemV2Reply found{};
+  if (!FilesystemV2Call(source_mount.filesystem_service, lookup, &found)) {
+    (void)g_vfs.mounts.SetMountAvailable(source_mount.filesystem_service,
+                                         false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  if (found.status != ooos::module::FilesystemV2Status::kOk)
+    return MapFilesystemV2Status(found.status);
+  if (found.object_id == 0 || found.revision == 0 ||
+      found.entry_type == ooos::module::FilesystemV2EntryType::kNone) {
+    (void)g_vfs.mounts.SetMountAvailable(source_mount.filesystem_service,
+                                         false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+
+  g_vfs.staged_folders = g_vfs.folders;
+  ooos::FolderId child = 0;
+  bool needs_identity = false;
+  ooos::ServiceStatus cached =
+      g_vfs.staged_folders.Lookup(move.source_folder_id, source_name, &child);
+  if (found.entry_type == ooos::module::FilesystemV2EntryType::kDirectory) {
+    if (cached == ooos::ServiceStatus::kNotFound) {
+      if (!HasFreeV2FolderIdentitySlot())
+        return ooos::module::VfsObjectStatus::kTableFull;
+      const ooos::ServiceStatus created = g_vfs.staged_folders.Create(
+          move.source_folder_id, source_name, &child);
+      if (created != ooos::ServiceStatus::kOk) return MapFolderStatus(created);
+      needs_identity = true;
+    } else if (cached != ooos::ServiceStatus::kOk) {
+      return MapFolderStatus(cached);
+    }
+    if (HasMountedDescendant(child))
+      return ooos::module::VfsObjectStatus::kInvalidMount;
+    const ooos::ServiceStatus staged = g_vfs.staged_folders.Move(
+        child, move.destination_folder_id, destination_name);
+    if (staged != ooos::ServiceStatus::kOk) return MapFolderStatus(staged);
+  } else if (cached == ooos::ServiceStatus::kOk) {
+    return ooos::module::VfsObjectStatus::kConflict;
+  }
+
+  uint8_t move_payload[2 * (ooos::module::kFilesystemV2MaximumComponentBytes +
+                             1) + sizeof(uint64_t)]{};
+  uint16_t move_payload_length = 0;
+  if (ooos::module::EncodeFilesystemV2MovePayload(
+          reinterpret_cast<const uint8_t*>(move.source_name),
+          move.source_name_length, destination_parent,
+          reinterpret_cast<const uint8_t*>(move.destination_name),
+          move.destination_name_length, move_payload, sizeof(move_payload),
+          &move_payload_length) !=
+      ooos::module::FilesystemV2CodecStatus::kOk) {
+    return ooos::module::VfsObjectStatus::kInvalidRequest;
+  }
+  ooos::module::FilesystemV2Request mutation{};
+  mutation.request_id = request.request_id;
+  mutation.operation = ooos::module::FilesystemV2Operation::kMove;
+  mutation.mount_instance = source_mount.instance_id;
+  mutation.object_id = found.object_id;
+  mutation.parent_id = source_parent;
+  mutation.expected_revision = found.revision;
+  mutation.payload = move_payload;
+  mutation.payload_length = move_payload_length;
+  ooos::module::FilesystemV2Reply result{};
+  if (!FilesystemV2Call(source_mount.filesystem_service, mutation, &result)) {
+    (void)g_vfs.mounts.SetMountAvailable(source_mount.filesystem_service,
+                                         false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  status = MapFilesystemV2Status(result.status);
+  if (status != ooos::module::VfsObjectStatus::kOk) {
+    if (status == ooos::module::VfsObjectStatus::kOutcomeUnknown ||
+        status == ooos::module::VfsObjectStatus::kIoError) {
+      (void)g_vfs.mounts.SetMountAvailable(source_mount.filesystem_service,
+                                           false);
+    }
+    return status;
+  }
+  if (result.object_id != found.object_id || result.revision < found.revision) {
+    (void)g_vfs.mounts.SetMountAvailable(source_mount.filesystem_service,
+                                         false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  if (found.entry_type == ooos::module::FilesystemV2EntryType::kDirectory) {
+    if (needs_identity &&
+        !SetV2FolderIdentity(source_mount, child, found.object_id)) {
+      (void)g_vfs.mounts.SetMountAvailable(source_mount.filesystem_service,
+                                           false);
+      return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+    }
+    g_vfs.folders = g_vfs.staged_folders;
+  }
+  return ooos::module::VfsObjectStatus::kOk;
+}
+
 ooos::module::VfsObjectStatus HandleObjectClose(
     uint64_t sender, const ooos::module::VfsObjectRequest& request) {
   ooos::module::VfsObjectTokenRequest token_request{};
@@ -1870,6 +2071,8 @@ ooos::module::VfsObjectStatus HandleObjectOperation(
     case ooos::module::VfsObjectOperation::kWriteRange:
     case ooos::module::VfsObjectOperation::kResize:
       return HandleObjectMutation(sender, request, reply);
+    case ooos::module::VfsObjectOperation::kMove:
+      return HandleObjectMove(request, reply);
     case ooos::module::VfsObjectOperation::kClose:
       return HandleObjectClose(sender, request);
     case ooos::module::VfsObjectOperation::kCloseList:

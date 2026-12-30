@@ -500,6 +500,30 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
       }
     }
   } else if (request.operation ==
+             ooos::module::FilesystemV2Operation::kMove) {
+    const int slot = FindMount(request.mount_instance);
+    ooos::module::FilesystemV2MoveRequest move{};
+    if (slot < 0) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
+    } else if (ooos::module::DecodeFilesystemV2MovePayload(
+                   request.payload, request.payload_length, &move) !=
+               ooos::module::FilesystemV2CodecStatus::kOk) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
+    } else {
+      uint64_t revision = 0;
+      const ooos::module::OofsVolumeStatus status =
+          g_mounts[slot].volume.Move(
+              request.parent_id, move.source_name,
+              move.source_name_length, move.destination_parent_id,
+              move.name, move.name_length, request.object_id,
+              request.expected_revision, &revision);
+      reply.status = MapReadStatus(status);
+      if (status == ooos::module::OofsVolumeStatus::kOk) {
+        reply.object_id = request.object_id;
+        reply.revision = revision;
+      }
+    }
+  } else if (request.operation ==
                  ooos::module::FilesystemV2Operation::kWriteRange ||
              request.operation ==
                  ooos::module::FilesystemV2Operation::kResize) {

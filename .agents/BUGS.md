@@ -125,6 +125,45 @@ Status: findings 8-12 are fixed on 2026-12-24.
 - Strong areas: explicit wire formats (`kernel/include/ooos/wire.h`, protocol codecs), bounded serialization, handle-right checks, endpoint generation IDs, and a growing host-test surface (`tests/unit/` covers core, object policy, handles/messages/native messages, scheduler/process launch, services/protocols/VFS).
 - Main cleanliness issue: `kernel/kernel.cpp` is a very large mixed-responsibility file (boot, adapters, kernel-global state, many smoke tests, syscall dispatch, process switching, and a full embedded user-mode smoke program). This makes audit/maintenance harder and blurs “kernel mechanism” vs. test harness.
 
+## Move and allocator review — 2026-12-30
+
+### Findings fixed
+
+- **OOFS Move supplied undersized block buffers.** The mutation workspace
+  buffers were initialized for one byte while `ReadVolumeBlock` writes a full
+  4 KiB image. Initialize all four staging buffers to the filesystem block
+  size. The move integration case now exercises the operation under the normal
+  host suite.
+- **Same-leaf move journaled only the removal image.** When old and new
+  directory keys route to one leaf, the plan must contain the image after both
+  removing the old entry and inserting the new one. The integration test moves
+  a file between directories sharing a leaf and checks the image after remount.
+- **Directory cycle validation rejected valid nested moves.** The previous
+  tortoise-and-hare walk treated simultaneous arrival at the root as a cycle.
+  A bounded ancestor walk now terminates at parent ID zero or a self-parented
+  root and separately rejects reaching the moved object. Tests cover both a
+  rejected cycle and a valid directory move into a non-root parent.
+- **Root rename tests missed nested directory persistence.** Extend the image
+  integration sequence to rename a directory, then move it under another
+  directory and check the resulting tree after a fresh mount.
+
+### Verification
+
+- `make -C tests test` passed, including the OOFS image move/remount/check
+  sequence and the filesystem v2 Move payload codec round-trip.
+- `make -C kernel check` passed, including module builds and the QEMU boot and
+  persistent-disk proof.
+
+### Remaining coverage
+
+- The ring-3 VFS-to-OOFS Move request is built and compiled, but the host
+  integration test invokes `OofsVolume` directly. Add an end-to-end service
+  request test for equal client request IDs, stale source revisions, route
+  invalidation, and folder identity publication.
+- Directory index splits on a full destination leaf remain unsupported and
+  should be implemented with parent-propagating B+ tree splits before claiming
+  unrestricted directory growth.
+
 ## Findings (prioritized)
 
 ### 1. High: blocked-process wakeups can be silently dropped

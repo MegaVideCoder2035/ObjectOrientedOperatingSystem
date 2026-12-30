@@ -157,10 +157,10 @@ unsupported operations remain reserved in the envelope.
 The envelope codec assigns operation byte values in the order shown below.
 Operation-specific payloads and VFS dispatch are implemented for Lookup, List,
 CreateDirectory, CreateFile, Open, Describe, ReadRange, WriteRange, Resize,
-Close, and CloseList. Native mutations route through filesystem v2; EROFS reads
-retain their v1 compatibility path. Move and Remove payloads are now specified
-and validated by the client codec, while their VFS dispatch remains pending.
-Get, Set, Patch, and transaction operations remain unsupported or incomplete.
+Move, Close, and CloseList. Native mutations route through filesystem v2;
+EROFS reads retain their v1 compatibility path. Remove payloads are specified
+and validated but removal dispatch remains pending. Get, Set, Patch, and
+transaction operations remain unsupported or incomplete.
 
 Move and Remove use namespace names rather than exposing driver-local object
 IDs. Remove uses the existing component payload: parent global folder ID u32,
@@ -169,6 +169,18 @@ ID u32, source component length u8 and bytes, destination parent global folder
 ID u32, destination component length u8 and bytes. The VFS resolves both
 parents through its current mount table, then translates the request to local
 object IDs. Both names use the existing 1–31 byte component validation.
+
+The filesystem v2 Move request places the source parent, object ID, and
+expected object revision in the common header. Its payload is source-name
+length u8 and bytes, destination parent ID u64, destination-name length u8 and
+bytes. VFS looks up the source to obtain its local object ID and current
+revision. OOFS validates both directory parents, rejects destination conflicts
+and directory cycles, and journals the object-parent update with removal and
+insertion of directory index entries. VFS stages folder-tree reparenting and
+publishes it only after the driver confirms the durable move. Cross-volume
+moves and moves that carry a mounted subtree are rejected. A destination leaf
+that cannot accept the new entry is currently reported as no space; B+ tree
+split propagation for directory indexes remains future work.
 
 | Value | Operation |
 |---:|---|

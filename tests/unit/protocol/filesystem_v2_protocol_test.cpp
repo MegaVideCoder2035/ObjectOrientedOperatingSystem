@@ -81,6 +81,28 @@ int ReadRangeLengthUsesItsDeclaredWireWidth() {
   return 0;
 }
 
+int MovePayloadCarriesBothNamesAndDestinationParent() {
+  constexpr uint8_t kSource[] = {'o', 'l', 'd'};
+  constexpr uint8_t kDestination[] = {'n', 'e', 'w'};
+  uint8_t payload[64]{};
+  uint16_t length = 0;
+  OOOS_CHECK(EncodeFilesystemV2MovePayload(
+                 kSource, sizeof(kSource), 0x1234, kDestination,
+                 sizeof(kDestination), payload, sizeof(payload), &length) ==
+             FilesystemV2CodecStatus::kOk);
+  FilesystemV2MoveRequest decoded{};
+  OOOS_CHECK(DecodeFilesystemV2MovePayload(payload, length, &decoded) ==
+             FilesystemV2CodecStatus::kOk);
+  OOOS_CHECK(decoded.source_name_length == sizeof(kSource) &&
+             decoded.destination_parent_id == 0x1234 &&
+             decoded.name_length == sizeof(kDestination));
+  for (uint32_t index = 0; index < sizeof(kSource); ++index)
+    OOOS_CHECK(decoded.source_name[index] == kSource[index]);
+  for (uint32_t index = 0; index < sizeof(kDestination); ++index)
+    OOOS_CHECK(decoded.name[index] == kDestination[index]);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -91,6 +113,8 @@ int main() {
        CreateStillAcceptsExpectedParentRevision},
       {"filesystem_v2.read_range_length_uses_declared_width",
        ReadRangeLengthUsesItsDeclaredWireWidth},
+      {"filesystem_v2.move_payload_carries_source_and_destination",
+       MovePayloadCarriesBothNamesAndDestinationParent},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

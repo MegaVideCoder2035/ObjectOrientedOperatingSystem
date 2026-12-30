@@ -63,6 +63,18 @@ This file tracks concrete readability and maintenance work. It complements
 - `OofsMetadataPlan` counts distinct metadata home blocks and borrows 4 KiB
   images until reset. Journal writers must not release or mutate staged images
   between admission and durable installation.
+- OOFS Move stages the object record and directory index changes in one journal
+  plan. If source and destination keys share a leaf, the committed replacement
+  must be the image after both removal and insertion. Keep the same-leaf case
+  explicit in staging so it cannot regress to a valid-looking but unlinked
+  object. Directory ancestry checks must treat parent ID 0 as the root sentinel
+  and be bounded by the format's maximum tree depth.
+- The VFS Move adapter keeps namespace names at the client boundary and
+  resolves object IDs/revisions only inside the trusted filesystem route. It
+  stages FolderTree changes before sending the durable request, rejects mount
+  crossings and mounted descendants, and publishes the staged tree only after
+  a confirmed successful reply. Keep uncertain replies fail-closed by fencing
+  the affected mount.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,

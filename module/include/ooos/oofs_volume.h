@@ -96,6 +96,12 @@ class OofsVolume {
                           uint64_t expected_revision,
                           uint64_t* new_revision,
                           uint64_t* committed_size);
+  OofsVolumeStatus Move(uint64_t source_parent_id, const uint8_t* source_name,
+                        uint8_t source_name_length,
+                        uint64_t destination_parent_id,
+                        const uint8_t* destination_name,
+                        uint8_t destination_name_length, uint64_t object_id,
+                        uint64_t expected_revision, uint64_t* new_revision);
   void SetMutationWorkspace(OofsMutationWorkspace* workspace) {
     workspace_ = workspace;
   }
