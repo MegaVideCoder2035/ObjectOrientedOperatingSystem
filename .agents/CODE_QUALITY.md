@@ -610,7 +610,8 @@ OOFS seeding, and the child sleep can exceed the earlier 20-second limit.
 ## 2026-12-30 VFS permission mapping
 
 Keep protocol-operation-to-right mapping in the small
-`vfs_authorization.h` helper and cover it with a table-style unit test. VFS
+`vfs_authorization.h` helper and cover every protocol operation plus an
+unknown-value fail-closed case with a table-style unit test. VFS
 uses the shared effective-permission evaluator for both trusted user and
 process snapshots. Close operations remain possible for an owned token so
 clients can release capabilities. The current implicit weakest-token grants

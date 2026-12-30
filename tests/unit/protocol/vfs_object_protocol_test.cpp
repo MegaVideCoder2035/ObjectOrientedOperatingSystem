@@ -339,18 +339,43 @@ int BackendCanRejectStaleToken() {
 }
 
 int OperationPermissionMapping() {
-  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kLookup) ==
-             kVfsNeedsExecute);
-  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kList) ==
-             (kVfsNeedsRead | kVfsNeedsExecute));
-  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kReadRange) ==
-             kVfsNeedsRead);
-  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kCreateFile) ==
-             (kVfsNeedsWrite | kVfsNeedsExecute));
-  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kRemove) ==
-             (kVfsNeedsWrite | kVfsNeedsExecute));
-  OOOS_CHECK(RequiredPermissions(VfsObjectOperation::kClose) ==
-             kVfsNeedsNoPermission);
+  struct Case {
+    VfsObjectOperation operation;
+    uint8_t required;
+  };
+  constexpr Case cases[] = {
+      {VfsObjectOperation::kLookup, kVfsNeedsExecute},
+      {VfsObjectOperation::kList, kVfsNeedsRead | kVfsNeedsExecute},
+      {VfsObjectOperation::kCreateDirectory,
+       kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kCreateFile,
+       kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kOpen, kVfsNeedsExecute},
+      {VfsObjectOperation::kDescribe, kVfsNeedsRead},
+      {VfsObjectOperation::kGet, kVfsNeedsRead},
+      {VfsObjectOperation::kReadRange, kVfsNeedsRead},
+      {VfsObjectOperation::kSet, kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kPatch, kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kWriteRange,
+       kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kResize, kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kMove, kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kRemove, kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kBegin, kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kCommit, kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kAbort, kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kQuerySave,
+       kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kSync, kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kMount, kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kUnmount, kVfsNeedsWrite | kVfsNeedsExecute},
+      {VfsObjectOperation::kClose, kVfsNeedsNoPermission},
+      {VfsObjectOperation::kCloseList, kVfsNeedsNoPermission},
+  };
+  for (const Case& test : cases)
+    OOOS_CHECK(RequiredPermissions(test.operation) == test.required);
+  OOOS_CHECK(RequiredPermissions(static_cast<VfsObjectOperation>(0xFF)) ==
+             (kVfsNeedsRead | kVfsNeedsWrite | kVfsNeedsExecute));
   return 0;
 }
 

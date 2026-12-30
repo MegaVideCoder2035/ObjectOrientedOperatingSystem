@@ -1173,6 +1173,6 @@ behavior was not exercised in QEMU during this review.
   token sets. Close and close-list remain available to their token owners for
   cleanup. Missing per-object grants use the configured weakest token as
   selected; object-specific disk policy is still not implemented.
-- Unit coverage pins lookup/open to EXECUTE, list to READ+EXECUTE, file content
-  reads to READ, mutations to WRITE+EXECUTE, and close to no resource grant.
-  Full kernel check passes with the live VFS and persistent two-volume boot.
+- Unit coverage pins the required rights for every v4 operation and checks
+  unknown operation values fail closed. Full kernel check passes with the live
+  VFS and persistent two-volume boot.
