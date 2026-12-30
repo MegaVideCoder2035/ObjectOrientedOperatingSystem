@@ -53,6 +53,15 @@ struct VfsObjectComponentRequest {
   const char* component;
 };
 
+struct VfsObjectMoveRequest {
+  uint32_t source_folder_id;
+  uint8_t source_name_length;
+  const char* source_name;
+  uint32_t destination_folder_id;
+  uint8_t destination_name_length;
+  const char* destination_name;
+};
+
 struct VfsObjectListRequest {
   uint32_t folder_id;
   uint64_t cursor_token;
@@ -75,6 +84,9 @@ struct VfsObjectListResult {
 VfsObjectStatus DecodeVfsObjectComponentRequest(
     const uint8_t* payload, uint32_t length,
     VfsObjectComponentRequest* request);
+VfsObjectStatus DecodeVfsObjectMoveRequest(const uint8_t* payload,
+                                           uint32_t length,
+                                           VfsObjectMoveRequest* request);
 VfsObjectStatus DecodeVfsObjectListRequest(const uint8_t* payload,
                                            uint32_t length,
                                            VfsObjectListRequest* request);

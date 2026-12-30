@@ -557,3 +557,11 @@ allocations even when callers request odd byte counts. Keep the recorded
 requested size unchanged so `Free` still validates the caller's exact size.
 UBSan caught the old misaligned header access; a regression test and the full
 ASan/UBSan host suite now cover allocation, release, and reuse of odd sizes.
+
+## 2026-12-30 VFS Move/Remove payloads
+
+Keep application namespace payloads expressed in global folder IDs and names;
+translate them to volume-local IDs only inside VFS. Decode Move with explicit
+component offsets and validate both names before any mount lookup. Remove uses
+the shared component payload. This keeps local storage IDs out of client frames
+and makes malformed lengths fail at the protocol boundary.

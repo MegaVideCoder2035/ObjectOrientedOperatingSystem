@@ -42,6 +42,34 @@ int ComponentAndListPayloads() {
   return 0;
 }
 
+int MovePayloadUsesFolderIdsAndNames() {
+  const uint8_t payload[] = {17, 0, 0, 0, 4, 'm', 'a', 'p', 's',
+                             23, 0, 0, 0, 3, 'o', 'u', 't'};
+  VfsObjectMoveRequest move{};
+  OOOS_CHECK(DecodeVfsObjectMoveRequest(payload, sizeof(payload), &move) ==
+             VfsObjectStatus::kOk);
+  OOOS_CHECK(move.source_folder_id == 17 && move.source_name_length == 4 &&
+             move.source_name[0] == 'm' && move.source_name[3] == 's');
+  OOOS_CHECK(move.destination_folder_id == 23 &&
+             move.destination_name_length == 3 &&
+             move.destination_name[0] == 'o' &&
+             move.destination_name[2] == 't');
+
+  const uint8_t invalid_source[] = {17, 0, 0, 0, 2, '.', '.',
+                                    23, 0, 0, 0, 3, 'o', 'u', 't'};
+  OOOS_CHECK(DecodeVfsObjectMoveRequest(invalid_source,
+                                        sizeof(invalid_source), &move) ==
+             VfsObjectStatus::kInvalidRequest);
+  OOOS_CHECK(DecodeVfsObjectMoveRequest(payload, sizeof(payload) - 1, &move) ==
+             VfsObjectStatus::kInvalidRequest);
+  const uint8_t zero_destination[] = {17, 0, 0, 0, 1, 'a',
+                                      0, 0, 0, 0, 1, 'b'};
+  OOOS_CHECK(DecodeVfsObjectMoveRequest(zero_destination,
+                                        sizeof(zero_destination), &move) ==
+             VfsObjectStatus::kInvalidRequest);
+  return 0;
+}
+
 int EncodeOperationResults() {
   uint8_t output[32]{};
   uint32_t length = 0;
@@ -314,6 +342,8 @@ int BackendCanRejectStaleToken() {
 int main() {
   const TestCase tests[] = {
       {"vfs_object.component_and_list_payloads", ComponentAndListPayloads},
+      {"vfs_object.move_payload_folder_names",
+       MovePayloadUsesFolderIdsAndNames},
       {"vfs_object.encode_operation_results", EncodeOperationResults},
       {"vfs_object.mutation_payloads", DecodeMutationPayloads},
       {"vfs_object.request_reply_round_trip", RequestAndReplyRoundTrip},

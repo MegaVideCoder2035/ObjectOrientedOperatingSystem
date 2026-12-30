@@ -157,9 +157,18 @@ unsupported operations remain reserved in the envelope.
 The envelope codec assigns operation byte values in the order shown below.
 Operation-specific payloads and VFS dispatch are implemented for Lookup, List,
 CreateDirectory, CreateFile, Open, Describe, ReadRange, WriteRange, Resize,
-Close, and CloseList. Native mutations route through filesystem v2; EROFS reads retain
-their v1 compatibility path. Get, Set, Patch, Move, Remove, and transaction
-operations remain unsupported or incomplete.
+Close, and CloseList. Native mutations route through filesystem v2; EROFS reads
+retain their v1 compatibility path. Move and Remove payloads are now specified
+and validated by the client codec, while their VFS dispatch remains pending.
+Get, Set, Patch, and transaction operations remain unsupported or incomplete.
+
+Move and Remove use namespace names rather than exposing driver-local object
+IDs. Remove uses the existing component payload: parent global folder ID u32,
+component length u8, and component bytes. Move uses source parent global folder
+ID u32, source component length u8 and bytes, destination parent global folder
+ID u32, destination component length u8 and bytes. The VFS resolves both
+parents through its current mount table, then translates the request to local
+object IDs. Both names use the existing 1–31 byte component validation.
 
 | Value | Operation |
 |---:|---|

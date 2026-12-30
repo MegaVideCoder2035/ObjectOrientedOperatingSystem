@@ -38,6 +38,51 @@ VfsObjectStatus DecodeVfsObjectComponentRequest(
   return VfsObjectStatus::kOk;
 }
 
+VfsObjectStatus DecodeVfsObjectMoveRequest(
+    const uint8_t* payload, uint32_t length,
+    VfsObjectMoveRequest* request) {
+  constexpr uint32_t kComponentHeaderBytes = sizeof(uint32_t) + sizeof(uint8_t);
+  constexpr uint32_t kMinimumMovePayloadBytes =
+      2 * (kComponentHeaderBytes + 1);
+  if (payload == nullptr || request == nullptr ||
+      length < kMinimumMovePayloadBytes) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  const uint32_t source_folder_id = wire::Read32(payload);
+  const uint8_t source_name_length = payload[sizeof(uint32_t)];
+  const uint32_t source_name_offset = kComponentHeaderBytes;
+  const uint32_t destination_folder_offset =
+      source_name_offset + source_name_length;
+  if (source_folder_id == 0 || source_name_length == 0 ||
+      source_name_length > kVfsObjectMaximumComponentBytes ||
+      destination_folder_offset + kComponentHeaderBytes > length) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  const uint8_t* source_name = payload + source_name_offset;
+  const uint32_t destination_folder_id =
+      wire::Read32(payload + destination_folder_offset);
+  const uint8_t destination_name_length =
+      payload[destination_folder_offset + sizeof(uint32_t)];
+  const uint32_t destination_name_offset =
+      destination_folder_offset + kComponentHeaderBytes;
+  if (destination_folder_id == 0 || destination_name_length == 0 ||
+      destination_name_length > kVfsObjectMaximumComponentBytes ||
+      length != destination_name_offset + destination_name_length ||
+      !ValidComponent(source_name, source_name_length) ||
+      !ValidComponent(payload + destination_name_offset,
+                      destination_name_length)) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  request->source_folder_id = source_folder_id;
+  request->source_name_length = source_name_length;
+  request->source_name = reinterpret_cast<const char*>(source_name);
+  request->destination_folder_id = destination_folder_id;
+  request->destination_name_length = destination_name_length;
+  request->destination_name =
+      reinterpret_cast<const char*>(payload + destination_name_offset);
+  return VfsObjectStatus::kOk;
+}
+
 VfsObjectStatus DecodeVfsObjectListRequest(const uint8_t* payload,
                                            uint32_t length,
                                            VfsObjectListRequest* request) {
