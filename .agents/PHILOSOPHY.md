@@ -126,8 +126,11 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     Extent leaves split with separator propagation, including internal and
     root splits; split pages and ancestors are journaled with the mutation.
     The fixed 14-image journal bound still rejects oversized mutations, and
-    bitmap-index splits remain future work. OOFS has no build-time fixed
-    file-count limit.
+    Bitmap-index leaves and full parents split with the same propagation rule.
+    `oofs format-lazy` seeds group 0; a mutation can create one missing group
+    and journal its bitmap and index pages with file metadata. A mutation that
+    needs another new group exceeds the current staging bound. OOFS has no
+    build-time fixed file-count limit.
     The block-service endpoint is trusted only through a private kernel
     binding that includes its verified owner and the identity of the assigned
     device capability. VFS requires this binding for native mounts; discovery

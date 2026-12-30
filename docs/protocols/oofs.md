@@ -18,18 +18,24 @@ now split at object boundaries, propagate separators through internal pages,
 and split a full root by creating a new root. Tests cover insertion into a
 nonfull parent, a full-root cascade, and reads after remount. Splits that
 would divide one object's extent records across leaves remain unsupported.
-The formatter initializes one indexed bitmap block per allocation group, and
-allocation can cross groups.
+`oofs format` builds an initial bitmap tree and group for every volume group;
+`oofs format-lazy` seeds only group 0. A mutation can create one missing group
+by placing its bitmap page at the group's first block, then reserving any
+bitmap-index split pages in the same group. Leaf and internal bitmap-index
+splits propagate through full parents and grow a new root when needed. The
+bitmap page, index changes, allocation bits, and file metadata commit together.
+Mutations that need a second newly created group or exceed the 14-image journal
+bound fail intact.
 The journal admits at most 14 distinct replacement metadata blocks; the
 mutation reserves room for its catalog, object, and extent pages and reports
 `TransactionTooLarge` when the required bitmap or metadata images exceed that
-bound. Bitmap-index splits and on-demand group creation are not implemented.
+bound.
 Host callback and file-backed tests inject flush failures before and after the
 commit marker; separate processes verify old-view preservation and committed
 replay, and the image checker accepts both results. These tests do not
 establish power-loss behavior on a persistent QEMU disk. VFS v4 routes
 create-file, write-range, and resize through filesystem v2 with sender-bound
-tokens and revision checks. Bitmap B+ tree splits, remove/move,
+tokens and revision checks. Remove/move,
 multi-object transactions, and durable-device fault tests remain incomplete.
 The filesystem v2 common envelope and v4 dispatcher are implemented alongside
 their payload codecs. The design direction is approved: one ring-3 VFS process
@@ -419,7 +425,8 @@ The journal admission helper's reserved range continues to protect blocks
 pair, root catalog, journal overlay map, object values, directory keys, extent
 records, bitmap blocks, and v1 B+ tree page-local invariants. `tools/oofs.cpp`
 formats a zeroed volume with the root object, empty directory index, and an
-initial allocation bitmap. Its checker walks object, directory, extent, and
+initial bitmap tree. `format-lazy` seeds only group zero; ordinary `format`
+initializes all groups. Its checker walks object, directory, extent, and
 bitmap B+ tree graphs, checks leaf links and separators, validates namespace
 parentage and extent coverage/non-overlap, and reads a structurally valid
 committed journal through a read-only metadata overlay. It does not replay a

@@ -20,6 +20,7 @@ struct OofsMutationWorkspace {
   struct BitmapState {
     bool occupied;
     bool dirty;
+    bool pinned;
     uint64_t group;
     uint64_t block;
     uint8_t image[kOofsV1FilesystemBlockBytes];

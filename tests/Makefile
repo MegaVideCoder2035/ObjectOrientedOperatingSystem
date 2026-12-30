@@ -51,6 +51,8 @@ TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
 TEST_BINARIES := $(patsubst $(ROOT)/tests/unit/%.cpp,$(BUILD)/%,$(TEST_SOURCES))
 OOFS_TOOL := $(ROOT)/build/tools/oofs
 OOFS_IMAGE_TEST := $(BUILD)/integration/oofs_image_test
+OOFS_BITMAP_GROUP_BLOCKS := 32640
+OOFS_BITMAP_INDEX_LEAF_CAPACITY := 253
 
 .PHONY: test clean
 
@@ -81,7 +83,7 @@ test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	$(OOFS_IMAGE_TEST) large-write $(BUILD)/oofs-large.img; \
 	$(OOFS_IMAGE_TEST) large-verify $(BUILD)/oofs-large.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-large.img; \
-	$(OOFS_TOOL) format $(BUILD)/oofs-groups.img 65536 \
+	$(OOFS_TOOL) format-lazy $(BUILD)/oofs-groups.img 65536 \
 		00000000000000000000000000000005; \
 	$(OOFS_IMAGE_TEST) group-write $(BUILD)/oofs-groups.img; \
 	$(OOFS_IMAGE_TEST) group-verify $(BUILD)/oofs-groups.img; \
@@ -92,6 +94,11 @@ test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	$(OOFS_IMAGE_TEST) multi-shrink $(BUILD)/oofs-multi-extent.img; \
 	$(OOFS_IMAGE_TEST) multi-verify $(BUILD)/oofs-multi-extent.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-multi-extent.img; \
+	$(OOFS_TOOL) format $(BUILD)/oofs-bitmap-index.img \
+		$$((($(OOFS_BITMAP_INDEX_LEAF_CAPACITY) + 1) * \
+		$(OOFS_BITMAP_GROUP_BLOCKS) + 10)) \
+		00000000000000000000000000000007; \
+	$(OOFS_TOOL) check $(BUILD)/oofs-bitmap-index.img; \
 	echo "Host unit tests passed"
 
 $(OOFS_IMAGE_TEST): $(ROOT)/tests/integration/oofs_image_test.cpp \

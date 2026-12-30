@@ -20,6 +20,9 @@ constexpr uint32_t kOofsV1ExtentLeafCapacity =
     (kOofsV1ExtentKeyBytes + kOofsV1ExtentValueBytes);
 constexpr uint32_t kOofsV1BitmapKeyBytes = 8;
 constexpr uint32_t kOofsV1BitmapValueBytes = 8;
+constexpr uint32_t kOofsV1BitmapIndexCapacity =
+    (kOofsV1FilesystemBlockBytes - kOofsV1BtreePageHeaderBytes) /
+    (kOofsV1BitmapKeyBytes + kOofsV1BitmapValueBytes);
 constexpr uint32_t kOofsV1BitmapHeaderBytes = 16;
 constexpr uint32_t kOofsV1BitmapPayloadBytes =
     kOofsV1FilesystemBlockBytes - kOofsV1BitmapHeaderBytes;

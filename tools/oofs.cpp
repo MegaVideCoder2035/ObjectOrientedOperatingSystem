@@ -385,36 +385,107 @@ void BuildEmptyDirectoryPage(Block* block) {
   Write64(block->data() + 16, 1);
 }
 
-bool BuildInitialBitmapIndexPage(Block* block, uint64_t group_count) {
-  const uint64_t capacity =
-      (ooos::module::kOofsV1FilesystemBlockBytes -
-       ooos::module::kOofsV1BtreePageHeaderBytes) /
-      (ooos::module::kOofsV1BitmapKeyBytes +
-       ooos::module::kOofsV1BitmapValueBytes);
-  if (block == nullptr || group_count == 0 || group_count > capacity)
-    return false;
+struct InitialTreePage {
+  uint64_t block;
+  uint64_t first_key;
+  Block image;
+};
+
+void InitializeInitialTreePage(Block* block, uint8_t level,
+                               uint16_t entry_count, uint64_t first_child) {
   block->fill(0);
   (*block)[0] = 'O'; (*block)[1] = 'O'; (*block)[2] = 'B'; (*block)[3] = 'T';
   Write16(block->data() + 4, 1);
   (*block)[6] = static_cast<uint8_t>(ooos::module::OofsV1TreeKind::kBitmap);
-  Write16(block->data() + 8, static_cast<uint16_t>(group_count));
+  (*block)[7] = level;
+  Write16(block->data() + 8, entry_count);
   Write16(block->data() + 10, ooos::module::kOofsV1BitmapKeyBytes);
-  Write16(block->data() + 12, ooos::module::kOofsV1BitmapValueBytes);
+  Write16(block->data() + 12,
+          level == 0 ? ooos::module::kOofsV1BitmapValueBytes : 0);
   Write64(block->data() + 16, 1);
-  for (uint64_t group = 0; group < group_count; ++group) {
-    const uint64_t entry =
-        ooos::module::kOofsV1BtreePageHeaderBytes +
-        group * (ooos::module::kOofsV1BitmapKeyBytes +
-                 ooos::module::kOofsV1BitmapValueBytes);
-    Write64(block->data() + entry, group);
-    Write64(block->data() + entry + ooos::module::kOofsV1BitmapKeyBytes,
-            21 + group);
+  if (level != 0) Write64(block->data() + 32, first_child);
+}
+
+bool BuildInitialBitmapTree(
+    uint64_t group_count, uint64_t first_page_block, uint64_t* root_block,
+    std::vector<InitialTreePage>* pages) {
+  if (group_count == 0 || root_block == nullptr || pages == nullptr) return false;
+  constexpr uint64_t kCapacity =
+      ooos::module::kOofsV1BitmapIndexCapacity;
+  uint64_t leaf_count = 1 + (group_count - 1) / kCapacity;
+  if (leaf_count > std::numeric_limits<size_t>::max()) return false;
+  std::vector<InitialTreePage> level;
+  level.reserve(static_cast<size_t>(leaf_count));
+  uint64_t next_page = first_page_block;
+  for (uint64_t leaf_index = 0; leaf_index < leaf_count; ++leaf_index) {
+    const uint64_t first_group = leaf_index * kCapacity;
+    const uint64_t count =
+        group_count - first_group < kCapacity ? group_count - first_group
+                                               : kCapacity;
+    InitialTreePage page{};
+    page.block = next_page++;
+    page.first_key = first_group;
+    InitializeInitialTreePage(&page.image, 0, static_cast<uint16_t>(count), 0);
+    Write64(page.image.data() + 24,
+            leaf_index + 1 < leaf_count ? page.block + 1 : 0);
+    for (uint64_t index = 0; index < count; ++index) {
+      const uint64_t group = first_group + index;
+      const uint64_t entry =
+          ooos::module::kOofsV1BtreePageHeaderBytes +
+          index * (ooos::module::kOofsV1BitmapKeyBytes +
+                   ooos::module::kOofsV1BitmapValueBytes);
+      Write64(page.image.data() + entry, group);
+      Write64(page.image.data() + entry +
+                  ooos::module::kOofsV1BitmapKeyBytes,
+              21 + group);
+    }
+    pages->push_back(page);
+    level.push_back(page);
   }
+
+  uint8_t tree_level = 0;
+  while (level.size() > 1) {
+    if (tree_level >= ooos::module::kOofsV1MaximumTreeLevel) return false;
+    std::vector<InitialTreePage> parents;
+    const size_t max_children = static_cast<size_t>(kCapacity + 1);
+    const size_t parent_count = 1 + (level.size() - 1) / max_children;
+    const size_t base_child_count = level.size() / parent_count;
+    const size_t extra_children = level.size() % parent_count;
+    parents.reserve(parent_count);
+    size_t child_start = 0;
+    for (size_t parent_index = 0; parent_index < parent_count; ++parent_index) {
+      const size_t child_count =
+          base_child_count + (parent_index < extra_children ? 1 : 0);
+      InitialTreePage parent{};
+      parent.block = next_page++;
+      parent.first_key = level[child_start].first_key;
+      InitializeInitialTreePage(
+          &parent.image, tree_level + 1,
+          static_cast<uint16_t>(child_count - 1), level[child_start].block);
+      for (size_t index = 1; index < child_count; ++index) {
+        const uint64_t entry =
+            ooos::module::kOofsV1BtreePageHeaderBytes +
+            (index - 1) *
+                (ooos::module::kOofsV1BitmapKeyBytes + sizeof(uint64_t));
+        Write64(parent.image.data() + entry, level[child_start + index].first_key);
+        Write64(parent.image.data() + entry +
+                    ooos::module::kOofsV1BitmapKeyBytes,
+                level[child_start + index].block);
+      }
+      pages->push_back(parent);
+      parents.push_back(parent);
+      child_start += child_count;
+    }
+    level = std::move(parents);
+    ++tree_level;
+  }
+  *root_block = level[0].block;
   return true;
 }
 
 void BuildInitialBitmapBlock(Block* block, uint64_t group,
-                             uint64_t group_count, uint64_t index_block) {
+                             uint64_t group_count,
+                             const std::vector<InitialTreePage>& index_pages) {
   block->fill(0);
   (*block)[0] = 'O'; (*block)[1] = 'O'; (*block)[2] = 'B'; (*block)[3] = 'M';
   Write16(block->data() + 4, 1);
@@ -431,13 +502,13 @@ void BuildInitialBitmapBlock(Block* block, uint64_t group,
         static_cast<uint8_t>(1u << (bit % 8));
   };
   for (uint64_t reserved = 0; reserved <= 20; ++reserved) mark(reserved);
-  mark(index_block);
+  for (const InitialTreePage& page : index_pages) mark(page.block);
   for (uint64_t bitmap_group = 0; bitmap_group < group_count; ++bitmap_group)
     mark(21 + bitmap_group);
 }
 
-bool Format(const std::string& path, uint64_t block_count,
-            const uint8_t* uuid) {
+bool Format(const std::string& path, uint64_t block_count, const uint8_t* uuid,
+            bool initialize_all_bitmap_groups = true) {
   {
     std::ofstream create(path, std::ios::binary | std::ios::trunc);
     if (!create) {
@@ -466,29 +537,28 @@ bool Format(const std::string& path, uint64_t block_count,
     std::cerr << "oofs: volume block count is out of formatter range\n";
     return false;
   }
-  const uint64_t group_count =
+  const uint64_t volume_group_count =
       1 + (block_count - 1) / ooos::module::kOofsV1BitmapGroupBlocks;
-  const uint64_t bitmap_index_block = 21 + group_count;
-  const uint64_t bitmap_index_capacity =
-      (ooos::module::kOofsV1FilesystemBlockBytes -
-       ooos::module::kOofsV1BtreePageHeaderBytes) /
-      (ooos::module::kOofsV1BitmapKeyBytes +
-       ooos::module::kOofsV1BitmapValueBytes);
-  if (group_count == 0 || group_count > bitmap_index_capacity ||
-      bitmap_index_block >= block_count) {
+  const uint64_t indexed_group_count =
+      initialize_all_bitmap_groups || volume_group_count == 1
+          ? volume_group_count
+          : 1;
+  const uint64_t first_index_page = 21 + indexed_group_count;
+  uint64_t bitmap_index_root = 0;
+  std::vector<InitialTreePage> bitmap_index_pages;
+  if (!BuildInitialBitmapTree(indexed_group_count, first_index_page,
+                              &bitmap_index_root, &bitmap_index_pages) ||
+      bitmap_index_pages.empty() ||
+      bitmap_index_pages.back().block >= block_count) {
     std::cerr << "oofs: bitmap index exceeds formatter v1 limits\n";
     return false;
   }
   Block catalog{};
-  BuildRootCatalog(&catalog, bitmap_index_block);
+  BuildRootCatalog(&catalog, bitmap_index_root);
   Block object_root{};
   BuildObjectRootPage(&object_root);
   Block directory_root{};
   BuildEmptyDirectoryPage(&directory_root);
-  Block bitmap_index{};
-  if (!BuildInitialBitmapIndexPage(&bitmap_index, group_count)) {
-    return false;
-  }
   if (!WriteBlock(output, 0, superblock) ||
       !WriteBlock(output, 1, superblock) ||
       !WriteBlock(output, ooos::module::kOofsV1RootCatalogBlock, catalog) ||
@@ -497,17 +567,20 @@ bool Format(const std::string& path, uint64_t block_count,
     std::cerr << "oofs: failed while writing format metadata\n";
     return false;
   }
-  for (uint64_t group = 0; group < group_count; ++group) {
+  for (uint64_t group = 0; group < indexed_group_count; ++group) {
     Block bitmap{};
-    BuildInitialBitmapBlock(&bitmap, group, group_count, bitmap_index_block);
+    BuildInitialBitmapBlock(&bitmap, group, indexed_group_count,
+                            bitmap_index_pages);
     if (!WriteBlock(output, 21 + group, bitmap)) {
       std::cerr << "oofs: failed while writing allocation bitmap\n";
       return false;
     }
   }
-  if (!WriteBlock(output, bitmap_index_block, bitmap_index)) {
-    std::cerr << "oofs: failed while writing bitmap index\n";
-    return false;
+  for (const InitialTreePage& page : bitmap_index_pages) {
+    if (!WriteBlock(output, page.block, page.image)) {
+      std::cerr << "oofs: failed while writing bitmap index\n";
+      return false;
+    }
   }
   output.flush();
   if (!output.good()) {
@@ -815,6 +888,17 @@ int main(int argc, char** argv) {
     }
     return Format(argv[2], block_count, uuid) ? 0 : 1;
   }
+  if (argc == 5 && std::string(argv[1]) == "format-lazy") {
+    uint64_t block_count = 0;
+    uint8_t uuid[16]{};
+    if (!ParseBlockCount(argv[3], &block_count) ||
+        !ParseUuid(argv[4], uuid)) {
+      std::cerr << "usage: oofs format-lazy <image> <4KiB-block-count> "
+                   "<32-hex-uuid>\n";
+      return 2;
+    }
+    return Format(argv[2], block_count, uuid, false) ? 0 : 1;
+  }
   if (argc == 6 && std::string(argv[1]) == "format-range") {
     uint64_t first_block = 0;
     uint64_t block_count = 0;
@@ -832,6 +916,8 @@ int main(int argc, char** argv) {
     return Check(argv[2]) ? 0 : 1;
   std::cerr << "usage:\n"
             << "  oofs format <image> <4KiB-block-count> <32-hex-uuid>\n"
+            << "  oofs format-lazy <image> <4KiB-block-count> "
+               "<32-hex-uuid>\n"
             << "  oofs format-range <image> <first-4KiB-block> "
                "<4KiB-block-count> <32-hex-uuid>\n"
             << "  oofs check <image>\n";

@@ -1071,3 +1071,20 @@ behavior was not exercised in QEMU during this review.
   object metadata, and catalog root are all admitted to one redo plan. Failure
   to fit remains a pre-commit `TransactionTooLarge` result. No additional
   product defect was found in the new extent split paths.
+
+## OOFS bitmap-index growth review (2026-12-30)
+
+- Finding 99 (covered): group creation reserves the group's own bitmap block
+  and any bitmap-index split pages before the allocator selects payload blocks.
+  They are marked in the same new group bitmap and included with the index,
+  catalog, and file metadata in one journal plan. A second new group in the
+  same mutation returns `TransactionTooLarge` before payload writes or commit.
+- The sparse file-backed `format-lazy` integration test exercises group
+  creation, remount, and the checker. Sparse in-memory fixtures exercise a full
+  bitmap leaf split and a full internal-root split. No additional product bug
+  was found in the reviewed paths.
+- Finding 100 (fixed): the first freestanding QEMU pass faulted during
+  `ReplaceFileData` because the bitmap staging images raised its stack frame
+  beyond the ring-3 stack. The large page images now use the configured
+  allocator, and the short-lived sibling read uses the existing workspace
+  block. QEMU persistence checks pass with the smaller frame.

@@ -45,10 +45,11 @@ This file tracks concrete readability and maintenance work. It complements
   after durable completion. It streams copy-on-write data through a 4 KiB
   workspace. Extent descriptors and per-mutation bitmap images are allocated
   through the caller's allocator and freed after the operation; the bitmap
-  image count is bounded by the journal's 14-image budget. The extent and
-  bitmap indexes remain single-leaf trees, and the formatter establishes all
-  bitmap groups at format time. The OOFS service owns the allocator arena and
-  shares its mutation workspace across mounted volumes. A volume without
+  image count is bounded by the journal's 14-image budget. Extent and bitmap
+  indexes now propagate splits through full parents. `format-lazy` starts with
+  group 0; a mutation creates at most one missing group per journal plan. The
+  OOFS service owns the allocator arena and shares its mutation workspace
+  across mounted volumes. A volume without
   allocator callbacks rejects mutations. Preserve request serialization or
   add per-request workspaces before introducing concurrent dispatch. Do not
   duplicate disk parsing or allocation policy in the IPC service adapter.
@@ -533,5 +534,17 @@ Extent mutation now records the search path and stages leaf, parent, internal,
 and new-root pages with allocator-backed buffers. Keep the recorded child
 ordinal and separator ordering explicit. Journal admission remains the final
 bound on a split cascade. Tests exercise nonfull-parent insertion, full-root
-propagation, and reads after remount; bitmap-index splits still need their own
-implementation and fixtures.
+propagation, and reads after remount. Bitmap-index tests now cover leaf and
+full-parent splits plus remount.
+
+## 2026-12-30 OOFS bitmap-index growth
+
+The host formatter builds bitmap indexes at multiple levels, and the module
+uses the same separator propagation rules for group insertion. The insertion
+staging currently sits in a large lambda inside `ReplaceFileData`; extract it
+into a focused helper in a later readability increment, keeping allocation,
+index staging, and journal admission as visible separate steps. Keep the
+one-new-group transaction bound explicit until staging can safely overlay
+multiple pending index insertions. QEMU caught an oversized stack frame during
+the first freestanding pass; page images now use allocator-backed buffers, and
+the complete check passes with a roughly 2.6 KiB mutation frame.
