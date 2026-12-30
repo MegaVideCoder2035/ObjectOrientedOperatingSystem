@@ -199,6 +199,41 @@ void BuildImage(uint64_t block_count = kBlockCount) {
   }
 }
 
+void BuildTwoLevelObjectTree() {
+  uint8_t root_object[kOofsV1ObjectValueBytes + sizeof(uint64_t)]{};
+  uint8_t file_object[kOofsV1ObjectValueBytes + sizeof(uint64_t)]{};
+  const uint8_t* existing_entries =
+      g_image[19] + kOofsV1BtreePageHeaderBytes;
+  for (uint32_t byte = 0; byte < sizeof(root_object); ++byte) {
+    root_object[byte] = existing_entries[byte];
+    file_object[byte] = existing_entries[sizeof(root_object) + byte];
+  }
+
+  uint8_t* root = g_image[19];
+  for (uint32_t byte = 0; byte < kBlockBytes; ++byte) root[byte] = 0;
+  BuildPageHeader(root, OofsV1TreeKind::kObject, 1, sizeof(uint64_t), 0);
+  root[7] = 1;
+  ooos::wire::Write64(root + 32, 25);
+  uint8_t* separator = root + kOofsV1BtreePageHeaderBytes;
+  ooos::wire::Write64(separator, 2);
+  ooos::wire::Write64(separator + sizeof(uint64_t), 26);
+
+  uint8_t* left = g_image[25];
+  BuildPageHeader(left, OofsV1TreeKind::kObject, 1, sizeof(uint64_t),
+                  kOofsV1ObjectValueBytes);
+  ooos::wire::Write64(left + 24, 26);
+  uint8_t* left_entry = left + kOofsV1BtreePageHeaderBytes;
+  for (uint32_t byte = 0; byte < sizeof(root_object); ++byte)
+    left_entry[byte] = root_object[byte];
+
+  uint8_t* right = g_image[26];
+  BuildPageHeader(right, OofsV1TreeKind::kObject, 1, sizeof(uint64_t),
+                  kOofsV1ObjectValueBytes);
+  uint8_t* right_entry = right + kOofsV1BtreePageHeaderBytes;
+  for (uint32_t byte = 0; byte < sizeof(file_object); ++byte)
+    right_entry[byte] = file_object[byte];
+}
+
 int ReadFileFromFormattedImage() {
   BuildImage();
   OofsReadOnlyVolume volume;
@@ -228,6 +263,27 @@ int ReadFileFromFormattedImage() {
   OOOS_CHECK(count == 1 && cursor == 1 && entries[0].object_id == 2);
   OOOS_CHECK(volume.Enumerate(1, cursor, 1, entries, 1, &count, &cursor) ==
              OofsReadOnlyStatus::kEnd);
+  return 0;
+}
+
+int ReadFileThroughInternalObjectIndex() {
+  BuildImage();
+  BuildTwoLevelObjectTree();
+  OofsReadOnlyVolume volume;
+  volume.SetMountScratch(&g_mutation_workspace.readonly_mount);
+  OOOS_CHECK(volume.Mount(ReadImage, nullptr, 0, kBlockCount, kBlockBytes, 0,
+                          kBlockCount) == OofsReadOnlyStatus::kOk);
+  const uint8_t name[] = {'n', 'o', 't', 'e'};
+  OofsReadOnlyEntry entry{};
+  OOOS_CHECK(volume.Lookup(1, name, sizeof(name), &entry) ==
+             OofsReadOnlyStatus::kOk);
+  OOOS_CHECK(entry.object_id == 2 && entry.logical_size == 10);
+  uint8_t contents[10]{};
+  uint32_t bytes_read = 0;
+  OOOS_CHECK(volume.ReadRange(entry.object_id, 0, contents, sizeof(contents),
+                              &bytes_read) == OofsReadOnlyStatus::kOk);
+  OOOS_CHECK(bytes_read == sizeof(contents));
+  OOOS_CHECK(contents[0] == 'h' && contents[9] == 'S');
   return 0;
 }
 
@@ -483,6 +539,8 @@ int JournalRecoveryAtCommitFlushBoundaries() {
 int main() {
   const TestCase tests[] = {
       {"oofs.read_file_from_formatted_image", ReadFileFromFormattedImage},
+      {"oofs.read_file_through_internal_object_index",
+       ReadFileThroughInternalObjectIndex},
       {"oofs.create_records_survive_remount",
        CreateDirectoryAndFileSurviveRemount},
       {"oofs.write_resize_and_reopen_file", WriteResizeAndReopenFile},
