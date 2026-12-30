@@ -483,12 +483,14 @@ operations, and VFS mutation routing are implemented. Writes stage
 copy-on-write data through one 4 KiB buffer. The service uses `core::Allocator`
 for exact-sized extent descriptors and per-mutation bitmap images, then frees
 those buffers after the request. A file-backed integration test verifies three
-extents across restart and a later shrink. The extent index still uses one
-leaf with 126 records. At most 14 distinct metadata images can be journaled;
-a mutation that exceeds that bound returns `TransactionTooLarge`. Extent and
-bitmap B+ tree splits, on-demand bitmap group creation, remove/move,
-multi-object transactions, and device-level power-loss validation remain
-incomplete.
+extents across restart and a later shrink. Extent leaves now split and
+propagate separators through internal pages; a full root grows by one level.
+Split pages, changed ancestors, bitmap allocations, object state, and catalog
+roots are admitted in one journal plan. At most 14 distinct metadata images
+can be journaled; a mutation that exceeds that bound returns
+`TransactionTooLarge`. Bitmap B+ tree splits, on-demand bitmap group
+creation, remove/move, multi-object transactions, and device-level power-loss
+validation remain incomplete.
 The current fixed namespace and eager mount
 enumeration are prototype behavior; native mounts are planned to load the root
 and page children on demand.

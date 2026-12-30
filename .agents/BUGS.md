@@ -1059,3 +1059,15 @@ behavior was not exercised in QEMU during this review.
   mount, seed/read, and restart checks; the configuration volume retains both
   seeded account files and a VFS-created proof file, and the storage volume
   retains its VFS-created proof file.
+
+## OOFS extent-tree split review (2026-12-30)
+
+- Finding 98 (fixed in test fixture): internal-root split tests stored synthetic
+  pages 30 onward in an auxiliary map, while the block callback reads blocks
+  below 32 from the fixed image array. The tree walk therefore saw zeroed
+  pages. Moved the fixture subtree past the fixed image boundary and added
+  reopen/read checks for parent insertion and full-root propagation.
+- Review of mutation planning: split pages, modified ancestors, bitmap images,
+  object metadata, and catalog root are all admitted to one redo plan. Failure
+  to fit remains a pre-commit `TransactionTooLarge` result. No additional
+  product defect was found in the new extent split paths.

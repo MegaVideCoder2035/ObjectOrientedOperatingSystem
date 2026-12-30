@@ -111,7 +111,11 @@ class OofsVolume {
   bool WriteVolumeBlock(uint64_t block, const uint8_t* input);
   bool FindLeaf(uint64_t root, OofsV1TreeKind kind, const uint8_t* key,
                 uint16_t key_bytes, uint64_t* leaf_block,
-                uint8_t* leaf_image);
+                uint8_t* leaf_image,
+                uint64_t* path_blocks = nullptr,
+                uint16_t* path_children = nullptr,
+                uint32_t path_capacity = 0,
+                uint32_t* path_count = nullptr);
   OofsVolumeStatus CreateObject(uint64_t parent_id, const uint8_t* name,
                                 uint8_t name_length, uint8_t kind,
                                 uint64_t* object_id, uint64_t* revision);

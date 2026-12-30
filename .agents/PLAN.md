@@ -494,11 +494,14 @@ other mounted filesystems. Application and library sources belong in
    buffer; exact-sized extent descriptors and per-mutation bitmap images use
    the service's core allocator and are freed after each operation. Host
    integration persists three extents across restart and then shrinks and
-   verifies the file. The v1 extent index still uses one leaf (126 records);
-   tree splits are not implemented. Changes exceeding the 14 metadata-image
-   journal admission bound return `TransactionTooLarge`. Remaining storage
-   milestones: (a) extent and bitmap B+ tree splits plus on-demand group
-   creation; (b) atomic remove and move through VFS; (c) multi-object
+   verifies the file. Extent leaves now split and propagate separators through
+   internal pages, including splitting a full root and creating a new root.
+   New and changed tree pages, bitmap allocations, object state, and the root
+   catalog are admitted as one journal plan. A mutation that cannot fit the
+   14-image journal remains rejected intact. Splits that would divide one
+   object's extent records across leaves remain unsupported. Remaining storage
+   milestones: (a) bitmap-index splits and on-demand group creation; (b) atomic
+   remove and move through VFS; (c) multi-object
    transaction admission and durable save receipts; (d) end-to-end VFS tests
    for conflicts, failures, and restart; and (e) device-level fault-point
    validation with suitable flush guarantees. The persistent virtio restart path is demonstrated by

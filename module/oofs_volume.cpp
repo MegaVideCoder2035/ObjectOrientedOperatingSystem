@@ -5,6 +5,11 @@
 namespace ooos::module {
 namespace {
 
+struct StagedTreePage {
+  uint64_t block;
+  uint8_t image[kOofsV1FilesystemBlockBytes];
+};
+
 template <typename T>
 class MutationBuffer {
  public:
@@ -147,6 +152,66 @@ bool InsertLeaf(uint8_t* block, uint64_t block_number,
   return true;
 }
 
+void InitializeBtreePage(uint8_t* block, OofsV1TreeKind kind, uint8_t level,
+                         uint16_t entry_count, uint16_t key_bytes,
+                         uint16_t value_bytes, uint64_t generation,
+                         uint64_t right_sibling, uint64_t first_child) {
+  for (uint32_t byte = 0; byte < kOofsV1FilesystemBlockBytes; ++byte)
+    block[byte] = 0;
+  block[0] = 'O';
+  block[1] = 'O';
+  block[2] = 'B';
+  block[3] = 'T';
+  ooos::wire::Write16(block + 4, 1);
+  block[6] = static_cast<uint8_t>(kind);
+  block[7] = level;
+  ooos::wire::Write16(block + 8, entry_count);
+  ooos::wire::Write16(block + 10, key_bytes);
+  ooos::wire::Write16(block + 12, value_bytes);
+  ooos::wire::Write64(block + 16, generation);
+  ooos::wire::Write64(block + 24, right_sibling);
+  ooos::wire::Write64(block + 32, first_child);
+}
+
+bool InsertInternal(uint8_t* block, uint64_t block_number,
+                    uint64_t volume_block_count, uint64_t old_generation,
+                    uint64_t new_generation, OofsV1TreeKind kind,
+                    uint16_t child_index, const uint8_t* separator_key,
+                    uint64_t right_child) {
+  OofsV1BtreePageView page{};
+  if (DecodeOofsV1BtreePage(block, block_number, volume_block_count,
+                            old_generation, kind, &page) !=
+          OofsDiskStatus::kOk ||
+      page.level == 0 || separator_key == nullptr || right_child == 0 ||
+      child_index > page.entry_count) {
+    return false;
+  }
+  const uint32_t stride = page.key_bytes + sizeof(uint64_t);
+  const uint32_t capacity =
+      (kOofsV1FilesystemBlockBytes - kOofsV1BtreePageHeaderBytes) / stride;
+  if (page.entry_count >= capacity) return false;
+  uint8_t* entries = block + kOofsV1BtreePageHeaderBytes;
+  if ((child_index != 0 &&
+       CompareKey(kind, entries + (child_index - 1) * stride,
+                  separator_key) >= 0) ||
+      (child_index < page.entry_count &&
+       CompareKey(kind, separator_key,
+                  entries + child_index * stride) >= 0)) {
+    return false;
+  }
+  for (uint32_t index = page.entry_count; index > child_index; --index) {
+    for (uint32_t byte = 0; byte < stride; ++byte)
+      entries[index * stride + byte] = entries[(index - 1) * stride + byte];
+  }
+  uint8_t* inserted = entries + child_index * stride;
+  for (uint32_t byte = 0; byte < page.key_bytes; ++byte)
+    inserted[byte] = separator_key[byte];
+  ooos::wire::Write64(inserted + page.key_bytes, right_child);
+  ooos::wire::Write16(block + 8, page.entry_count + 1);
+  ooos::wire::Write64(block + 16, new_generation);
+  return true;
+}
+
 OofsVolumeStatus MapJournalStatus(OofsJournalStatus status) {
   switch (status) {
     case OofsJournalStatus::kOk: return OofsVolumeStatus::kOk;
@@ -270,32 +335,55 @@ bool OofsVolume::WriteVolumeBlock(uint64_t block, const uint8_t* input) {
 
 bool OofsVolume::FindLeaf(uint64_t root, OofsV1TreeKind kind,
                           const uint8_t* key, uint16_t key_bytes,
-                          uint64_t* leaf_block, uint8_t* leaf_image) {
+                          uint64_t* leaf_block, uint8_t* leaf_image,
+                          uint64_t* path_blocks, uint16_t* path_children,
+                          uint32_t path_capacity, uint32_t* path_count) {
   if (root < kOofsV1FirstTreePageBlock || key == nullptr ||
       leaf_block == nullptr || leaf_image == nullptr) {
     return false;
   }
+  if (path_count != nullptr) {
+    *path_count = 0;
+    if (path_blocks == nullptr || path_children == nullptr ||
+        path_capacity == 0) {
+      return false;
+    }
+  }
   uint64_t current = root;
-  for (uint32_t depth = 0; depth <= 63; ++depth) {
-    if (!ReadVolumeBlock(current, scratch_)) return false;
+  for (uint32_t depth = 0; depth < kOofsV1MaximumTreeDepth; ++depth) {
+    if (path_count != nullptr && depth >= path_capacity) {
+      return false;
+    }
+    if (!ReadVolumeBlock(current, scratch_)) {
+      return false;
+    }
     OofsV1BtreePageView page{};
-    if (DecodeOofsV1BtreePage(scratch_, current, volume_block_count_,
-                              UINT64_MAX, kind, &page) !=
-            OofsDiskStatus::kOk ||
-        page.key_bytes != key_bytes) {
+    const OofsDiskStatus decode_status = DecodeOofsV1BtreePage(
+        scratch_, current, volume_block_count_, UINT64_MAX, kind, &page);
+    if (decode_status != OofsDiskStatus::kOk || page.key_bytes != key_bytes) {
       return false;
     }
     if (page.level == 0) {
       *leaf_block = current;
       for (uint32_t byte = 0; byte < kOofsV1FilesystemBlockBytes; ++byte)
         leaf_image[byte] = scratch_[byte];
+      if (path_count != nullptr) {
+        path_blocks[depth] = current;
+        *path_count = depth + 1;
+      }
       return true;
     }
     uint64_t child = page.first_child;
+    uint16_t child_index = 0;
     for (uint32_t index = 0; index < page.entry_count; ++index) {
       const uint8_t* entry = page.entries + index * page.entry_stride;
       if (CompareKey(kind, key, entry) < 0) break;
       child = ooos::wire::Read64(entry + page.key_bytes);
+      child_index = static_cast<uint16_t>(index + 1);
+    }
+    if (path_count != nullptr) {
+      path_blocks[depth] = current;
+      path_children[depth] = child_index;
     }
     current = child;
   }
@@ -467,12 +555,17 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   uint32_t old_extent_count = 0;
   uint64_t old_logical_bytes = 0;
   uint64_t extent_leaf = 0;
+  uint64_t extent_path_blocks[kOofsV1MaximumTreeDepth]{};
+  uint16_t extent_path_children[kOofsV1MaximumTreeDepth]{};
+  uint32_t extent_path_count = 0;
   uint8_t extent_image[kOofsV1FilesystemBlockBytes]{};
   uint8_t extent_key[kOofsV1ExtentKeyBytes]{};
   ooos::wire::Write64(extent_key, object_id);
   if (catalog.extent_root != 0) {
     if (!FindLeaf(catalog.extent_root, OofsV1TreeKind::kExtent, extent_key,
-                  sizeof(extent_key), &extent_leaf, extent_image)) {
+                  sizeof(extent_key), &extent_leaf, extent_image,
+                  extent_path_blocks, extent_path_children,
+                  kOofsV1MaximumTreeDepth, &extent_path_count)) {
       return OofsVolumeStatus::kMalformed;
     }
     OofsV1BtreePageView extent_page{};
@@ -512,14 +605,27 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
                           (extent_page.entry_count - 1) *
                               extent_page.entry_stride) == object_id &&
         extent_page.right_sibling != 0) {
-      return OofsVolumeStatus::kUnsupported;
+      uint8_t sibling_image[kOofsV1FilesystemBlockBytes]{};
+      if (!ReadVolumeBlock(extent_page.right_sibling, sibling_image))
+        return OofsVolumeStatus::kIoError;
+      OofsV1BtreePageView sibling_page{};
+      if (DecodeOofsV1BtreePage(
+              sibling_image, extent_page.right_sibling, volume_block_count_,
+              catalog.generation, OofsV1TreeKind::kExtent, &sibling_page) !=
+              OofsDiskStatus::kOk ||
+          sibling_page.entry_count == 0) {
+        return OofsVolumeStatus::kMalformed;
+      }
+      if (ooos::wire::Read64(sibling_page.entries) == object_id)
+        return OofsVolumeStatus::kUnsupported;
     }
   } else if (!old_extents.Initialize(0)) {
     return OofsVolumeStatus::kNoSpace;
   }
   if (old_logical_bytes != object.logical_size ||
-      (object.logical_size == 0) != (old_extent_count == 0))
+      (object.logical_size == 0) != (old_extent_count == 0)) {
     return OofsVolumeStatus::kMalformed;
+  }
 
   if (catalog.allocation_bitmap_root == 0)
     return OofsVolumeStatus::kUnsupported;
@@ -764,19 +870,39 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   uint8_t updated_extent_image[kOofsV1FilesystemBlockBytes]{};
   uint64_t updated_extent_leaf = extent_leaf;
   bool has_extent_update = false;
+  bool modified_parent[kOofsV1MaximumTreeDepth]{};
+  MutationBuffer<uint8_t> parent_images(workspace_);
+  MutationBuffer<StagedTreePage> staged_tree_pages(workspace_);
+  uint32_t staged_tree_page_count = 0;
+
   if (catalog.extent_root == 0 && new_size != 0) {
     if (!allocate_run(1, &updated_extent_leaf)) return bitmap_status;
     if (updated_extent_leaf == 0) return OofsVolumeStatus::kNoSpace;
-    updated_extent_image[0] = 'O';
-    updated_extent_image[1] = 'O';
-    updated_extent_image[2] = 'B';
-    updated_extent_image[3] = 'T';
-    ooos::wire::Write16(updated_extent_image + 4, 1);
-    updated_extent_image[6] = static_cast<uint8_t>(OofsV1TreeKind::kExtent);
-    ooos::wire::Write16(updated_extent_image + 10, kOofsV1ExtentKeyBytes);
-    ooos::wire::Write16(updated_extent_image + 12, kOofsV1ExtentValueBytes);
-    ooos::wire::Write64(updated_extent_image + 16, catalog.generation);
+    InitializeBtreePage(updated_extent_image, OofsV1TreeKind::kExtent, 0, 0,
+                        kOofsV1ExtentKeyBytes, kOofsV1ExtentValueBytes,
+                        generation, 0, 0);
+    for (uint32_t index = 0; index < new_extent_count; ++index) {
+      const NewDataExtent& extent = new_extents[index];
+      uint8_t key[kOofsV1ExtentKeyBytes]{};
+      uint8_t value[kOofsV1ExtentValueBytes]{};
+      ooos::wire::Write64(key, object_id);
+      ooos::wire::Write64(key + 8, extent.logical_offset);
+      ooos::wire::Write64(value, extent.physical_start_block);
+      ooos::wire::Write32(value + 8, extent.block_count);
+      ooos::wire::Write32(
+          value + 12,
+          static_cast<uint32_t>(extent.logical_bytes -
+                                static_cast<uint64_t>(extent.block_count - 1) *
+                                    kOofsV1FilesystemBlockBytes));
+      if (!InsertLeaf(updated_extent_image, updated_extent_leaf,
+                      volume_block_count_, generation, generation,
+                      OofsV1TreeKind::kExtent, key, sizeof(key), value,
+                      sizeof(value))) {
+        return OofsVolumeStatus::kMalformed;
+      }
+    }
     catalog.extent_root = updated_extent_leaf;
+    has_extent_update = true;
   } else if (catalog.extent_root != 0) {
     for (uint32_t index = 0; index < kOofsV1FilesystemBlockBytes; ++index)
       updated_extent_image[index] = extent_image[index];
@@ -789,9 +915,9 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
     }
     const uint32_t stride = extent_page.entry_stride;
     uint8_t* entries = updated_extent_image + kOofsV1BtreePageHeaderBytes;
-    uint32_t index = 0;
     uint32_t entry_count = extent_page.entry_count;
     bool removed_extent = false;
+    uint32_t index = 0;
     while (index < entry_count) {
       uint8_t* item = entries + index * stride;
       if (ooos::wire::Read64(item) != object_id) {
@@ -808,37 +934,286 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
       for (uint32_t byte = 0; byte < stride; ++byte)
         entries[entry_count * stride + byte] = 0;
     }
-    if (removed_extent) {
-      ooos::wire::Write16(updated_extent_image + 8,
-                          static_cast<uint16_t>(entry_count));
-      ooos::wire::Write64(updated_extent_image + 16, catalog.generation);
-      has_extent_update = true;
-    }
-  }
-  if (new_size != 0) {
-    uint64_t page_generation = catalog.generation;
-    for (uint32_t index = 0; index < new_extent_count; ++index) {
-      const NewDataExtent& extent = new_extents[index];
-      uint8_t key[kOofsV1ExtentKeyBytes]{};
-      uint8_t value[kOofsV1ExtentValueBytes]{};
-      ooos::wire::Write64(key, object_id);
-      ooos::wire::Write64(key + 8, extent.logical_offset);
-      ooos::wire::Write64(value, extent.physical_start_block);
-      ooos::wire::Write32(value + 8, extent.block_count);
+    ooos::wire::Write16(updated_extent_image + 8,
+                        static_cast<uint16_t>(entry_count));
+    ooos::wire::Write64(updated_extent_image + 16, catalog.generation);
+    const uint32_t final_entry_count = entry_count + new_extent_count;
+    has_extent_update = removed_extent || new_extent_count != 0;
+
+    auto WriteExtentEntry = [&](uint8_t* destination,
+                                const NewDataExtent& extent) {
+      ooos::wire::Write64(destination, object_id);
+      ooos::wire::Write64(destination + 8, extent.logical_offset);
+      ooos::wire::Write64(destination + kOofsV1ExtentKeyBytes,
+                          extent.physical_start_block);
+      ooos::wire::Write32(destination + kOofsV1ExtentKeyBytes + 8,
+                          extent.block_count);
       ooos::wire::Write32(
-          value + 12,
+          destination + kOofsV1ExtentKeyBytes + 12,
           static_cast<uint32_t>(extent.logical_bytes -
                                 static_cast<uint64_t>(extent.block_count - 1) *
                                     kOofsV1FilesystemBlockBytes));
-      if (!InsertLeaf(updated_extent_image, updated_extent_leaf,
-                      volume_block_count_, page_generation, generation,
-                      OofsV1TreeKind::kExtent, key, sizeof(key), value,
-                      sizeof(value))) {
+    };
+
+    if (final_entry_count <= kOofsV1ExtentLeafCapacity) {
+      uint64_t page_generation = catalog.generation;
+      for (uint32_t new_index = 0; new_index < new_extent_count; ++new_index) {
+        const NewDataExtent& extent = new_extents[new_index];
+        uint8_t key[kOofsV1ExtentKeyBytes]{};
+        uint8_t value[kOofsV1ExtentValueBytes]{};
+        uint8_t entry[kOofsV1ExtentKeyBytes + kOofsV1ExtentValueBytes]{};
+        WriteExtentEntry(entry, extent);
+        for (uint32_t byte = 0; byte < sizeof(key); ++byte)
+          key[byte] = entry[byte];
+        for (uint32_t byte = 0; byte < sizeof(value); ++byte)
+          value[byte] = entry[sizeof(key) + byte];
+        if (!InsertLeaf(updated_extent_image, updated_extent_leaf,
+                        volume_block_count_, page_generation, generation,
+                        OofsV1TreeKind::kExtent, key, sizeof(key), value,
+                        sizeof(value))) {
+          return OofsVolumeStatus::kMalformed;
+        }
+        page_generation = generation;
+      }
+    } else {
+      if (extent_path_count == 0 ||
+          final_entry_count > 2 * kOofsV1ExtentLeafCapacity) {
+        return OofsVolumeStatus::kTransactionTooLarge;
+      }
+      const uint32_t merged_bytes =
+          final_entry_count * (kOofsV1ExtentKeyBytes +
+                               kOofsV1ExtentValueBytes);
+      MutationBuffer<uint8_t> merged_entries(workspace_);
+      if (!merged_entries.Initialize(merged_bytes))
+        return OofsVolumeStatus::kNoSpace;
+      const uint8_t* old_entries =
+          updated_extent_image + kOofsV1BtreePageHeaderBytes;
+      uint32_t old_index = 0;
+      uint32_t new_index = 0;
+      uint32_t output_index = 0;
+      while (old_index < entry_count || new_index < new_extent_count) {
+        uint8_t new_entry[kOofsV1ExtentKeyBytes + kOofsV1ExtentValueBytes]{};
+        if (new_index < new_extent_count)
+          WriteExtentEntry(new_entry, new_extents[new_index]);
+        const bool take_new =
+            old_index == entry_count ||
+            (new_index < new_extent_count &&
+             CompareKey(OofsV1TreeKind::kExtent,
+                        new_entry,
+                        old_entries + old_index * stride) < 0);
+        uint8_t* destination = merged_entries.begin() +
+                               output_index * stride;
+        if (take_new) {
+          for (uint32_t byte = 0; byte < stride; ++byte)
+            destination[byte] = new_entry[byte];
+          ++new_index;
+        } else {
+          if (new_index < new_extent_count &&
+              CompareKey(OofsV1TreeKind::kExtent, new_entry,
+                         old_entries + old_index * stride) == 0) {
+            return OofsVolumeStatus::kMalformed;
+          }
+          for (uint32_t byte = 0; byte < stride; ++byte)
+            destination[byte] = old_entries[old_index * stride + byte];
+          ++old_index;
+        }
+        ++output_index;
+      }
+      if (output_index != final_entry_count)
+      if (output_index != final_entry_count)
+        return OofsVolumeStatus::kMalformed;
+
+      const uint32_t minimum_left =
+          final_entry_count - kOofsV1ExtentLeafCapacity;
+      const uint32_t maximum_left = kOofsV1ExtentLeafCapacity;
+      const uint32_t middle = final_entry_count / 2;
+      uint32_t split_index = 0;
+      uint32_t best_distance = UINT32_MAX;
+      for (uint32_t candidate = minimum_left; candidate <= maximum_left;
+           ++candidate) {
+        const uint8_t* left_key =
+            merged_entries.begin() + (candidate - 1) * stride;
+        const uint8_t* right_key = merged_entries.begin() + candidate * stride;
+        if (ooos::wire::Read64(left_key) == ooos::wire::Read64(right_key))
+          continue;
+        const uint32_t distance = candidate > middle ? candidate - middle
+                                                       : middle - candidate;
+        if (distance < best_distance) {
+          split_index = candidate;
+          best_distance = distance;
+        }
+      }
+      if (split_index == 0) return OofsVolumeStatus::kTransactionTooLarge;
+      if (!staged_tree_pages.Initialize(extent_path_count + 1))
+        return OofsVolumeStatus::kNoSpace;
+      uint64_t right_leaf_block = 0;
+      if (!allocate_run(1, &right_leaf_block)) return bitmap_status;
+      if (right_leaf_block == 0) return OofsVolumeStatus::kNoSpace;
+      const uint64_t old_right_sibling = extent_page.right_sibling;
+      InitializeBtreePage(
+          updated_extent_image, OofsV1TreeKind::kExtent, 0,
+          static_cast<uint16_t>(split_index), kOofsV1ExtentKeyBytes,
+          kOofsV1ExtentValueBytes, generation, right_leaf_block, 0);
+      for (uint32_t byte = 0; byte < split_index * stride; ++byte)
+        updated_extent_image[kOofsV1BtreePageHeaderBytes + byte] =
+            merged_entries[byte];
+      StagedTreePage& right_leaf =
+          staged_tree_pages[staged_tree_page_count++];
+      right_leaf.block = right_leaf_block;
+      const uint32_t right_count = final_entry_count - split_index;
+      InitializeBtreePage(right_leaf.image, OofsV1TreeKind::kExtent, 0,
+                          static_cast<uint16_t>(right_count),
+                          kOofsV1ExtentKeyBytes, kOofsV1ExtentValueBytes,
+                          generation, old_right_sibling, 0);
+      for (uint32_t byte = 0; byte < right_count * stride; ++byte)
+        right_leaf.image[kOofsV1BtreePageHeaderBytes + byte] =
+            merged_entries[split_index * stride + byte];
+
+      const uint32_t parent_count = extent_path_count - 1;
+      if (!parent_images.Initialize(
+              static_cast<uint64_t>(parent_count) *
+              kOofsV1FilesystemBlockBytes)) {
         return OofsVolumeStatus::kNoSpace;
       }
-      page_generation = generation;
+      for (uint32_t parent_index = 0; parent_index < parent_count;
+           ++parent_index) {
+        uint8_t* parent_image =
+            parent_images.begin() +
+            static_cast<uint64_t>(parent_index) *
+                kOofsV1FilesystemBlockBytes;
+        if (!ReadVolumeBlock(extent_path_blocks[parent_index], parent_image))
+          return OofsVolumeStatus::kIoError;
+      }
+
+      uint8_t separator_key[kOofsV1ExtentKeyBytes]{};
+      const uint8_t* first_right_key =
+          merged_entries.begin() + split_index * stride;
+      for (uint32_t byte = 0; byte < sizeof(separator_key); ++byte)
+        separator_key[byte] = first_right_key[byte];
+      uint64_t split_right_child = right_leaf_block;
+      bool propagate_split = true;
+      for (int32_t parent_index = static_cast<int32_t>(parent_count) - 1;
+           parent_index >= 0 && propagate_split; --parent_index) {
+        uint8_t* parent_image =
+            parent_images.begin() +
+            static_cast<uint64_t>(parent_index) *
+                kOofsV1FilesystemBlockBytes;
+        OofsV1BtreePageView parent_page{};
+        if (DecodeOofsV1BtreePage(
+                parent_image, extent_path_blocks[parent_index],
+                volume_block_count_, catalog.generation,
+                OofsV1TreeKind::kExtent, &parent_page) !=
+            OofsDiskStatus::kOk) {
+          return OofsVolumeStatus::kMalformed;
+        }
+        const uint16_t child_index = extent_path_children[parent_index];
+        if (child_index > parent_page.entry_count) {
+          return OofsVolumeStatus::kMalformed;
+        }
+        const uint32_t internal_stride =
+            parent_page.key_bytes + sizeof(uint64_t);
+        const uint32_t internal_capacity =
+            (kOofsV1FilesystemBlockBytes - kOofsV1BtreePageHeaderBytes) /
+            internal_stride;
+        if (parent_page.entry_count < internal_capacity) {
+          if (!InsertInternal(
+                  parent_image, extent_path_blocks[parent_index],
+                  volume_block_count_, catalog.generation, generation,
+                  OofsV1TreeKind::kExtent, child_index, separator_key,
+                  split_right_child)) {
+            return OofsVolumeStatus::kMalformed;
+          }
+          modified_parent[parent_index] = true;
+          propagate_split = false;
+          break;
+        }
+
+        MutationBuffer<uint8_t> combined_internal(workspace_);
+        const uint32_t combined_count = parent_page.entry_count + 1;
+        if (!combined_internal.Initialize(
+                static_cast<uint64_t>(combined_count) * internal_stride)) {
+          return OofsVolumeStatus::kNoSpace;
+        }
+        const uint8_t* old_internal_entries = parent_page.entries;
+        uint32_t old_internal_index = 0;
+        for (uint32_t combined_index = 0; combined_index < combined_count;
+             ++combined_index) {
+          uint8_t* destination =
+              combined_internal.begin() + combined_index * internal_stride;
+          if (combined_index == child_index) {
+            for (uint32_t byte = 0; byte < parent_page.key_bytes; ++byte)
+              destination[byte] = separator_key[byte];
+            ooos::wire::Write64(destination + parent_page.key_bytes,
+                                split_right_child);
+          } else {
+            const uint8_t* source =
+                old_internal_entries + old_internal_index * internal_stride;
+            for (uint32_t byte = 0; byte < internal_stride; ++byte)
+              destination[byte] = source[byte];
+            ++old_internal_index;
+          }
+        }
+        const uint32_t promote_index = combined_count / 2;
+        const uint8_t* promoted =
+            combined_internal.begin() + promote_index * internal_stride;
+        for (uint32_t byte = 0; byte < sizeof(separator_key); ++byte)
+          separator_key[byte] = promoted[byte];
+        const uint64_t right_first_child =
+            ooos::wire::Read64(promoted + parent_page.key_bytes);
+        uint64_t right_internal_block = 0;
+        if (!allocate_run(1, &right_internal_block)) return bitmap_status;
+        if (right_internal_block == 0) return OofsVolumeStatus::kNoSpace;
+
+        InitializeBtreePage(
+            parent_image, OofsV1TreeKind::kExtent, parent_page.level,
+            static_cast<uint16_t>(promote_index), parent_page.key_bytes, 0,
+            generation, 0, parent_page.first_child);
+        for (uint32_t byte = 0; byte < promote_index * internal_stride; ++byte)
+          parent_image[kOofsV1BtreePageHeaderBytes + byte] =
+              combined_internal[byte];
+        StagedTreePage& right_internal =
+            staged_tree_pages[staged_tree_page_count++];
+        right_internal.block = right_internal_block;
+        const uint32_t right_internal_count =
+            combined_count - promote_index - 1;
+        InitializeBtreePage(
+            right_internal.image, OofsV1TreeKind::kExtent,
+            parent_page.level, static_cast<uint16_t>(right_internal_count),
+            parent_page.key_bytes, 0, generation, 0, right_first_child);
+        for (uint32_t byte = 0;
+             byte < right_internal_count * internal_stride; ++byte) {
+          right_internal.image[kOofsV1BtreePageHeaderBytes + byte] =
+              combined_internal[(promote_index + 1) * internal_stride + byte];
+        }
+        split_right_child = right_internal_block;
+        modified_parent[parent_index] = true;
+      }
+
+      if (propagate_split) {
+        const uint8_t root_level =
+            parent_count == 0
+                ? 0
+                : parent_images.begin()[7];
+        if (root_level >= kOofsV1MaximumTreeLevel)
+          return OofsVolumeStatus::kTransactionTooLarge;
+        uint64_t new_root_block = 0;
+        if (!allocate_run(1, &new_root_block)) return bitmap_status;
+        if (new_root_block == 0) return OofsVolumeStatus::kNoSpace;
+        StagedTreePage& new_root =
+            staged_tree_pages[staged_tree_page_count++];
+        new_root.block = new_root_block;
+        InitializeBtreePage(new_root.image, OofsV1TreeKind::kExtent,
+                            root_level + 1, 1, kOofsV1ExtentKeyBytes, 0,
+                            generation, 0, extent_path_blocks[0]);
+        uint8_t* root_entry =
+            new_root.image + kOofsV1BtreePageHeaderBytes;
+        for (uint32_t byte = 0; byte < sizeof(separator_key); ++byte)
+          root_entry[byte] = separator_key[byte];
+        ooos::wire::Write64(root_entry + sizeof(separator_key),
+                            split_right_child);
+        catalog.extent_root = new_root_block;
+      }
     }
-    has_extent_update = true;
   }
   uint8_t* object_record = object_image + kOofsV1BtreePageHeaderBytes +
                            object_index * object_page.entry_stride +
@@ -854,11 +1229,35 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
       plan.AddReplacement(kOofsV1RootCatalogBlock, catalog_image) !=
           OofsMetadataPlanStatus::kOk ||
       plan.AddReplacement(object_leaf, object_image) !=
-          OofsMetadataPlanStatus::kOk ||
-      (has_extent_update &&
-       plan.AddReplacement(updated_extent_leaf, updated_extent_image) !=
-           OofsMetadataPlanStatus::kOk)) {
+          OofsMetadataPlanStatus::kOk) {
     return OofsVolumeStatus::kTransactionTooLarge;
+  }
+  if (has_extent_update &&
+      plan.AddReplacement(updated_extent_leaf, updated_extent_image) !=
+          OofsMetadataPlanStatus::kOk) {
+    return OofsVolumeStatus::kTransactionTooLarge;
+  }
+  const uint32_t extent_parent_count =
+      extent_path_count == 0 ? 0 : extent_path_count - 1;
+  for (uint32_t parent_index = 0; parent_index < extent_parent_count;
+       ++parent_index) {
+    if (!modified_parent[parent_index]) continue;
+    const uint8_t* parent_image =
+        parent_images.begin() +
+        static_cast<uint64_t>(parent_index) *
+            kOofsV1FilesystemBlockBytes;
+    if (plan.AddReplacement(extent_path_blocks[parent_index], parent_image) !=
+        OofsMetadataPlanStatus::kOk) {
+      return OofsVolumeStatus::kTransactionTooLarge;
+    }
+  }
+  for (uint32_t page_index = 0; page_index < staged_tree_page_count;
+       ++page_index) {
+    if (plan.AddReplacement(staged_tree_pages[page_index].block,
+                            staged_tree_pages[page_index].image) !=
+        OofsMetadataPlanStatus::kOk) {
+      return OofsVolumeStatus::kTransactionTooLarge;
+    }
   }
   for (const OofsMutationWorkspace::BitmapState& state : bitmap_states) {
     if (state.occupied && state.dirty &&

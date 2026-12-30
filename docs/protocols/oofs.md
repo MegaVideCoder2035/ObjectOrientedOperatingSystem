@@ -13,10 +13,13 @@ span multiple bitmap groups. Exact-sized extent descriptors and a bounded set
 of bitmap images are allocated through the OOFS service's `core::Allocator`
 for each mutation, then freed when the operation ends. The file-backed
 integration writes across two logical group boundaries, verifies three
-extents after restart, shrinks the file, and checks the result. The extent
-index still fits in one leaf; a v1 leaf holds 126 extent records, and an update
-that requires a B+ tree split is rejected. The formatter initializes one
-indexed bitmap block per allocation group, and allocation can cross groups.
+extents after restart, shrinks the file, and checks the result. Extent leaves
+now split at object boundaries, propagate separators through internal pages,
+and split a full root by creating a new root. Tests cover insertion into a
+nonfull parent, a full-root cascade, and reads after remount. Splits that
+would divide one object's extent records across leaves remain unsupported.
+The formatter initializes one indexed bitmap block per allocation group, and
+allocation can cross groups.
 The journal admits at most 14 distinct replacement metadata blocks; the
 mutation reserves room for its catalog, object, and extent pages and reports
 `TransactionTooLarge` when the required bitmap or metadata images exceed that
@@ -26,7 +29,7 @@ commit marker; separate processes verify old-view preservation and committed
 replay, and the image checker accepts both results. These tests do not
 establish power-loss behavior on a persistent QEMU disk. VFS v4 routes
 create-file, write-range, and resize through filesystem v2 with sender-bound
-tokens and revision checks. Extent and bitmap B+ tree splits, remove/move,
+tokens and revision checks. Bitmap B+ tree splits, remove/move,
 multi-object transactions, and durable-device fault tests remain incomplete.
 The filesystem v2 common envelope and v4 dispatcher are implemented alongside
 their payload codecs. The design direction is approved: one ring-3 VFS process
@@ -459,7 +462,12 @@ unused bytes at the end are zero. Leaf sibling links point to the next leaf in
 strict key order and are zero only at the final leaf. Traversal is bounded by
 the volume block count; cycles and repeated child pointers are invalid. An
 empty tree uses a zero-entry root leaf with no sibling; non-root pages are
-never empty.
+never empty. Extent writes split a full leaf and propagate its first-right-key
+separator up the recorded search path. A full internal page is split around a
+promoted separator; a full root grows by one level. New pages and every changed
+ancestor are part of the same redo-journal plan as bitmap and object changes.
+The 14-image admission limit still applies, and a split that cannot fit is
+rejected before commit.
 
 The first tree shapes are:
 

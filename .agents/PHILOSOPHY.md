@@ -123,8 +123,11 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     descriptors and per-mutation bitmap images come from `core::Allocator`
     and are freed after each request. The fixed redo journal admits at most 14
     distinct metadata images; larger mutations return `TransactionTooLarge`.
-    The current extent index has one leaf and does not split. OOFS has no
-    build-time fixed file-count limit.
+    Extent leaves split with separator propagation, including internal and
+    root splits; split pages and ancestors are journaled with the mutation.
+    The fixed 14-image journal bound still rejects oversized mutations, and
+    bitmap-index splits remain future work. OOFS has no build-time fixed
+    file-count limit.
     The block-service endpoint is trusted only through a private kernel
     binding that includes its verified owner and the identity of the assigned
     device capability. VFS requires this binding for native mounts; discovery

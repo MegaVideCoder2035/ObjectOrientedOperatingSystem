@@ -31,6 +31,8 @@ constexpr uint64_t kOofsV1MaximumMutableFileBlocks =
 constexpr uint64_t kOofsV1MaximumMutableFileBytes =
     kOofsV1MaximumMutableFileBlocks * kOofsV1FilesystemBlockBytes;
 constexpr uint32_t kOofsV1JournalMaximumImages = 14;
+constexpr uint32_t kOofsV1MaximumTreeLevel = 63;
+constexpr uint32_t kOofsV1MaximumTreeDepth = kOofsV1MaximumTreeLevel + 1;
 
 enum class OofsV1TreeKind : uint8_t {
   kObject = 1,

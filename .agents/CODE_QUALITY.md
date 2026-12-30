@@ -523,5 +523,15 @@ entry. Validate the mounted values before publishing the configuration mount;
 any validation failure must leave VFS user-facing filesystem requests closed.
 The current mount hook performs these filesystem calls synchronously while
 handling the mount request, and the two-file seed is not an atomic transaction.
-The second-volume smoke attempt stalled, so do not treat this path as verified
-until mount stages and restart persistence have explicit QEMU evidence.
+The configuration and storage volumes now mount, seed, and retain proof files
+across the QEMU restart check. Keep the synchronous seeding limitation visible
+until mount work is moved out of the request handler or made asynchronous.
+
+## 2026-12-30 OOFS extent-tree splits
+
+Extent mutation now records the search path and stages leaf, parent, internal,
+and new-root pages with allocator-backed buffers. Keep the recorded child
+ordinal and separator ordering explicit. Journal admission remains the final
+bound on a split cascade. Tests exercise nonfull-parent insertion, full-root
+propagation, and reads after remount; bitmap-index splits still need their own
+implementation and fixtures.
