@@ -290,7 +290,9 @@ Example: file contents and size are mutable fields, driver's type - an immutable
 49. Static linking of libraries is prefered over dynamic whenever possible. This allows to avoid "dll hell". Larger sizes of executables are okay for modern computers.
 
 50. User and permission configuration is public and stored under `/configuration`,
-    using the same filesystem source as other system configuration. Account
+    using a writable OOFS mount seeded from embedded EROFS on first mount.
+    EROFS is the trusted bootstrap source; once mounted, OOFS is the live
+    source and existing files must never be replaced by the seed. Account
     records may store password hashes only; plaintext passwords are never
     persisted. Password hash selection must be specified before authentication
     is implemented. The account database is separate

@@ -1,17 +1,21 @@
 # Public user account database (version 1)
 
-Status: the public file and record shape are implemented and validated at boot
-and by VFS. Account creation, durable edits, non-root session assignment, and
-password verification are not implemented.
+Status: the public file and record shape are implemented. Kernel validates the
+EROFS bootstrap seed; VFS seeds missing files into a writable OOFS
+`/configuration` mount and validates the persistent account list there.
+Account creation, durable edits, non-root session assignment, and password
+verification are not implemented.
 
 ## Source and root record
 
 The database is one serialized core `Value` at
 `/configuration/users.oov`, separate from `/configuration/permissions.oov`.
-The kernel validates it during boot. VFS reads the same file through the
-mounted EROFS filesystem protocol and keeps the decoded document for its
-lifetime. Malformed data prevents boot; VFS keeps file and object requests
-closed if either public user or permission configuration fails validation.
+The kernel validates the EROFS copy during boot. VFS reads both EROFS seed
+files through the filesystem protocol, then copies each file that is missing
+from the writable OOFS mount at global `/configuration`. Existing files are
+preserved across restart and become the live VFS configuration. VFS keeps file
+and object requests closed if either persistent file fails validation. The
+real VFS mount and restart path remains to be exercised.
 
 The root map has exactly three fields:
 
@@ -59,16 +63,17 @@ the file format must never be used to store plaintext credentials.
 
 ## Default image and implementation
 
-The generated boot database contains only root ID 1 and sets `next_user_id`
-to 2. `tools/mkusers.cpp` emits it into EROFS. `core/user_database.cpp`
+The generated bootstrap database contains only root ID 1 and sets
+`next_user_id` to 2. `tools/mkusers.cpp` emits it into EROFS. VFS copies it
+into OOFS only when `/configuration/users.oov` is absent. `core/user_database.cpp`
 validates the public shape, hierarchy, token normalization, and delegation.
 The generic value document must stay alive while a consumer borrows any value
 storage. The current validator borrows no fields after returning, but VFS
 retains the decoded document for the future account/session work.
 
 - Kernel boot validation: `kernel/kernel.cpp`.
-- VFS EROFS loading: `module/services/vfs.cpp`.
+- VFS seed, persistent loading, and validation: `module/services/vfs.cpp`.
 - Host coverage: `tests/unit/object/user_database_test.cpp`.
 - Next: account creation and updates through VFS/OOFS, persistent ID
-  allocation, and a trusted session-binding flow. Password hashing and
-  verification remain a separately specified step.
+  allocation, boot-time volume selection, and a trusted session-binding flow.
+  Password hashing and verification remain a separately specified step.

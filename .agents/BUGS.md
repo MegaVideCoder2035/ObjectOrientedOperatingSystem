@@ -1030,3 +1030,15 @@ behavior was not exercised in QEMU during this review.
   high-bit u64 user IDs remain valid. Focused tests cover them, delegation,
   root shape, stale next-ID, and rejecting a string-typed password field.
   Full host tests and the QEMU check pass.
+
+## Writable configuration mount review (2026-12-30)
+
+- Finding 97 (open): an attempted ABI smoke mount of a second OOFS volume at
+  `/configuration` did not return a folder reply before the 15-second QEMU
+  check ended. No kernel exception was logged. The attempted smoke case was
+  removed from the passing boot check; the VFS seed/load hook remains
+  unverified end to end.
+- Next: isolate whether the stall is in the VFS mount dispatch, the OOFS
+  second-volume mount, or the seed's nested filesystem calls. Add stage-level
+  completion evidence, then restore a restart test proving the seed is copied
+  once and existing account data survives.

@@ -312,19 +312,24 @@ helper fails closed on an empty grant. Object policy is not yet serialized in
 OOFS or consulted by VFS. The build embeds the serialized
 `/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before
-launching the first ring-3 process. VFS independently reads the same
-`configuration/permissions.oov` file through the mounted EROFS filesystem
-protocol and retains the decoded document; file and v4 object requests fail
-closed if that load fails. Credentialed namespace setup remains available so
-the EROFS mount can be established. All user and permission configuration is
-public under `/configuration`, and account records may store password hashes
-only. Account data is separate from permission policy:
+launching the first ring-3 process. VFS reads EROFS as the bootstrap source,
+then uses the writable OOFS `/configuration` mount as its live source and
+retains the decoded documents; file and v4 object requests fail closed if
+either persistent file fails validation. Credentialed namespace setup remains
+available so the EROFS mount can be established. All user and permission
+configuration is public under `/configuration`, and account records may store
+password hashes only. The build embeds the bootstrap seed in EROFS. VFS has a
+mount hook that copies missing seed files into a writable OOFS volume mounted at global
+`/configuration`, preserves existing files, and validates the persistent
+values. End-to-end mount and restart verification is still pending.
+Account data is separate from permission policy:
 `/configuration/users.oov` stores versioned user records, and
 `/configuration/permissions.oov` stores token order and permission policy.
 Core validates the account-list shape, parent tree, token normalization, and
-delegation; kernel boot and VFS both validate the public EROFS file. Account
-creation, database updates, session assignment, and password verification are
-not implemented.
+delegation; kernel validates the EROFS bootstrap seed, and VFS validates the
+OOFS configuration files after seeding. Account creation, database updates,
+session assignment, and password verification are not implemented. Boot-time
+mount policy still needs to supply a persistent configuration volume.
 `ProcessTable`
 initializes the kernel root
 with the configured strongest token and stores bounded normalized token sets

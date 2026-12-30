@@ -1,6 +1,7 @@
 #include <array>
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -66,6 +67,20 @@ bool ParseBlockCount(const std::string& text, uint64_t* count) {
     return false;
   }
   *count = value;
+  return true;
+}
+
+bool ParseBlockOffset(const std::string& text, uint64_t* offset) {
+  if (text.empty() || offset == nullptr) return false;
+  uint64_t value = 0;
+  for (char digit : text) {
+    if (digit < '0' || digit > '9') return false;
+    const uint32_t numeric = static_cast<uint32_t>(digit - '0');
+    if (value > (std::numeric_limits<uint64_t>::max() - numeric) / 10)
+      return false;
+    value = value * 10 + numeric;
+  }
+  *offset = value;
   return true;
 }
 
@@ -504,6 +519,59 @@ bool Format(const std::string& path, uint64_t block_count,
   return true;
 }
 
+bool FormatRange(const std::string& path, uint64_t first_block,
+                 uint64_t block_count, const uint8_t* uuid) {
+  if (first_block > std::numeric_limits<uint64_t>::max() - block_count ||
+      first_block + block_count >
+          static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max()) /
+              kBlockBytes) {
+    std::cerr << "oofs: volume range is out of formatter range\n";
+    return false;
+  }
+  const std::string temporary_path = path + ".oofs-format.tmp";
+  std::ifstream existing(path, std::ios::binary | std::ios::ate);
+  if (!existing || existing.tellg() < 0 ||
+      static_cast<uint64_t>(existing.tellg()) <
+          (first_block + block_count) * kBlockBytes) {
+    std::cerr << "oofs: image is too small for requested volume range\n";
+    return false;
+  }
+  existing.close();
+  std::remove(temporary_path.c_str());
+  if (!Format(temporary_path, block_count, uuid)) {
+    std::remove(temporary_path.c_str());
+    return false;
+  }
+  std::ifstream source(temporary_path, std::ios::binary);
+  std::fstream destination(path, std::ios::binary | std::ios::in |
+                                    std::ios::out);
+  if (!source || !destination) {
+    std::remove(temporary_path.c_str());
+    std::cerr << "oofs: cannot open image for range formatting\n";
+    return false;
+  }
+  destination.seekp(static_cast<std::streamoff>(first_block * kBlockBytes));
+  std::array<char, 64 * 1024> buffer{};
+  while (source && destination) {
+    source.read(buffer.data(), buffer.size());
+    const std::streamsize count = source.gcount();
+    if (count > 0) destination.write(buffer.data(), count);
+  }
+  const bool copied = source.eof() && destination.good();
+  destination.flush();
+  const bool flushed = destination.good();
+  source.close();
+  destination.close();
+  std::remove(temporary_path.c_str());
+  if (!copied || !flushed) {
+    std::cerr << "oofs: failed while writing formatted volume range\n";
+    return false;
+  }
+  std::cout << "formatted OOFS range at block " << first_block << " ("
+            << block_count << " blocks)\n";
+  return true;
+}
+
 bool Check(const std::string& path) {
   std::ifstream input(path, std::ios::binary);
   if (!input) {
@@ -747,10 +815,25 @@ int main(int argc, char** argv) {
     }
     return Format(argv[2], block_count, uuid) ? 0 : 1;
   }
+  if (argc == 6 && std::string(argv[1]) == "format-range") {
+    uint64_t first_block = 0;
+    uint64_t block_count = 0;
+    uint8_t uuid[16]{};
+    if (!ParseBlockOffset(argv[3], &first_block) ||
+        !ParseBlockCount(argv[4], &block_count) ||
+        !ParseUuid(argv[5], uuid)) {
+      std::cerr << "usage: oofs format-range <image> <first-4KiB-block> "
+                   "<4KiB-block-count> <32-hex-uuid>\n";
+      return 2;
+    }
+    return FormatRange(argv[2], first_block, block_count, uuid) ? 0 : 1;
+  }
   if (argc == 3 && std::string(argv[1]) == "check")
     return Check(argv[2]) ? 0 : 1;
   std::cerr << "usage:\n"
             << "  oofs format <image> <4KiB-block-count> <32-hex-uuid>\n"
+            << "  oofs format-range <image> <first-4KiB-block> "
+               "<4KiB-block-count> <32-hex-uuid>\n"
             << "  oofs check <image>\n";
   return 2;
 }

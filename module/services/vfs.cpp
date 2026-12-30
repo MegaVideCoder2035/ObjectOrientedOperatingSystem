@@ -153,6 +153,8 @@ uint64_t g_next_list_token = 1;
 uint64_t g_next_open_token = 1;
 uint64_t g_next_file_identity = 1;
 uint32_t g_next_internal_request_id = 0x80000000u;
+ooos::ServiceId g_boot_erofs_service = 0;
+uint32_t g_boot_erofs_instance = 0;
 ooos::PermissionPolicy g_permission_policy{};
 ooos::ValueDocument g_permission_document{};
 bool g_permission_policy_loaded = false;
@@ -425,6 +427,8 @@ bool LoadPermissionPolicyFromMount(ooos::ServiceId service_endpoint,
                                    uint32_t mount_instance);
 bool LoadUserDatabaseFromMount(ooos::ServiceId service_endpoint,
                                uint32_t mount_instance);
+bool SeedWritableConfigurationMount(ooos::ServiceId service_endpoint,
+                                    uint32_t mount_instance);
 bool ReadConfigurationFileFromMount(ooos::ServiceId service_endpoint,
                                     uint32_t mount_instance,
                                     const char* name, uint32_t name_length,
@@ -640,10 +644,39 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
               mount_path_length == 5 && mount_path[0] == 'e' &&
               mount_path[1] == 'r' && mount_path[2] == 'o' &&
               mount_path[3] == 'f' && mount_path[4] == 's';
-          if (is_boot_mount &&
-              (!LoadPermissionPolicyFromMount(request.service, instance) ||
-               !LoadUserDatabaseFromMount(request.service, instance)))
+          if (is_boot_mount) {
+            mounted =
+                LoadPermissionPolicyFromMount(request.service, instance) &&
+                LoadUserDatabaseFromMount(request.service, instance);
+            if (mounted) {
+              g_boot_erofs_service = request.service;
+              g_boot_erofs_instance = instance;
+            }
+          }
+        } else if (mounted && binding->protocol_version ==
+                                  ooos::kFilesystemProtocolVersion2) {
+          char mount_path[ooos::module::kFilesystemMaximumPath + 1]{};
+          uint32_t mount_path_length = 0;
+          const bool is_configuration_mount =
+              g_vfs.folders.RelativePath(
+                  g_vfs.folders.Root(), request.folder, mount_path,
+                  sizeof(mount_path), &mount_path_length) ==
+                  ooos::ServiceStatus::kOk &&
+              mount_path_length == 13 &&
+              mount_path[0] == 'c' && mount_path[1] == 'o' &&
+              mount_path[2] == 'n' && mount_path[3] == 'f' &&
+              mount_path[4] == 'i' && mount_path[5] == 'g' &&
+              mount_path[6] == 'u' && mount_path[7] == 'r' &&
+              mount_path[8] == 'a' && mount_path[9] == 't' &&
+              mount_path[10] == 'i' && mount_path[11] == 'o' &&
+              mount_path[12] == 'n';
+          if (is_configuration_mount &&
+              (g_boot_erofs_service == 0 ||
+               !SeedWritableConfigurationMount(request.service, instance))) {
             mounted = false;
+            g_permission_policy_loaded = false;
+            g_user_database_loaded = false;
+          }
         }
         if (!mounted) {
           if (binding->protocol_version ==
@@ -2189,6 +2222,215 @@ bool LoadPermissionPolicyFromMount(ooos::ServiceId service_endpoint,
   g_permission_document = document;
   g_permission_policy = policy;
   g_permission_policy_loaded = true;
+  return true;
+}
+
+bool LookupConfigurationEntryFromV2Mount(
+    ooos::ServiceId service_endpoint, uint32_t mount_instance,
+    const char* name, uint32_t name_length,
+    ooos::module::FilesystemV2Reply* reply) {
+  if (name == nullptr || name_length == 0 || reply == nullptr ||
+      name_length > ooos::module::kFilesystemV2MaximumComponentBytes)
+    return false;
+  uint8_t component[ooos::module::kFilesystemV2MaximumComponentBytes + 1]{};
+  uint16_t component_length = 0;
+  if (ooos::module::EncodeFilesystemV2ComponentPayload(
+          reinterpret_cast<const uint8_t*>(name),
+          static_cast<uint8_t>(name_length), component, sizeof(component),
+          &component_length) != ooos::module::FilesystemV2CodecStatus::kOk)
+    return false;
+  ooos::module::FilesystemV2Request lookup{};
+  lookup.request_id = NextInternalRequestId();
+  lookup.operation = ooos::module::FilesystemV2Operation::kLookup;
+  lookup.mount_instance = mount_instance;
+  lookup.parent_id = 1;
+  lookup.payload = component;
+  lookup.payload_length = component_length;
+  ooos::module::FilesystemV2Reply found{};
+  if (lookup.request_id == 0 ||
+      !FilesystemV2Call(service_endpoint, lookup, &found))
+    return false;
+  *reply = found;
+  return true;
+}
+
+bool ReadConfigurationFileFromV2Mount(ooos::ServiceId service_endpoint,
+                                      uint32_t mount_instance,
+                                      const char* name, uint32_t name_length,
+                                      uint8_t** output_bytes,
+                                      uint32_t* output_length) {
+  if (output_bytes == nullptr || output_length == nullptr) return false;
+  ooos::module::FilesystemV2Reply found{};
+  if (!LookupConfigurationEntryFromV2Mount(
+          service_endpoint, mount_instance, name, name_length, &found) ||
+      found.status != ooos::module::FilesystemV2Status::kOk ||
+      found.entry_type != ooos::module::FilesystemV2EntryType::kFile ||
+      found.object_id == 0 || found.logical_size == 0 ||
+      found.logical_size > kMaximumConfigurationFileBytes)
+    return false;
+
+  uint64_t file_address = 0;
+  if (Call(kHeapExpand, found.logical_size,
+           reinterpret_cast<uint64_t>(&file_address)) != 0 ||
+      file_address == 0)
+    return false;
+  auto* bytes = reinterpret_cast<uint8_t*>(file_address);
+  uint32_t offset = 0;
+  while (offset < found.logical_size) {
+    const uint32_t remaining =
+        static_cast<uint32_t>(found.logical_size - offset);
+    const uint32_t requested =
+        remaining < ooos::module::kFilesystemV2MaximumRangeBytes
+            ? remaining
+            : ooos::module::kFilesystemV2MaximumRangeBytes;
+    uint8_t length_payload[2]{};
+    uint16_t length_payload_size = 0;
+    if (ooos::module::EncodeFilesystemV2ReadRangeLength(
+            requested, length_payload, sizeof(length_payload),
+            &length_payload_size) !=
+        ooos::module::FilesystemV2CodecStatus::kOk)
+      return false;
+    ooos::module::FilesystemV2Request read{};
+    read.request_id = NextInternalRequestId();
+    read.operation = ooos::module::FilesystemV2Operation::kReadRange;
+    read.mount_instance = mount_instance;
+    read.object_id = found.object_id;
+    read.offset = offset;
+    read.payload = length_payload;
+    read.payload_length = length_payload_size;
+    ooos::module::FilesystemV2Reply part{};
+    if (read.request_id == 0 ||
+        !FilesystemV2Call(service_endpoint, read, &part) ||
+        part.status != ooos::module::FilesystemV2Status::kOk ||
+        part.payload == nullptr || part.payload_length == 0 ||
+        part.payload_length > requested ||
+        part.payload_length > found.logical_size - offset)
+      return false;
+    for (uint32_t index = 0; index < part.payload_length; ++index)
+      bytes[offset + index] = part.payload[index];
+    offset += part.payload_length;
+  }
+  *output_bytes = bytes;
+  *output_length = offset;
+  return true;
+}
+
+bool SeedConfigurationFile(ooos::ServiceId service_endpoint,
+                           uint32_t mount_instance, const char* name,
+                           uint32_t name_length) {
+  uint8_t* seed_bytes = nullptr;
+  uint32_t seed_length = 0;
+  if (!ReadConfigurationFileFromMount(
+          g_boot_erofs_service, g_boot_erofs_instance, name, name_length,
+          &seed_bytes, &seed_length) ||
+      seed_length == 0 ||
+      seed_length > ooos::module::kFilesystemV2MaximumRangeBytes)
+    return false;
+  uint8_t component[ooos::module::kFilesystemV2MaximumComponentBytes + 1]{};
+  uint16_t component_length = 0;
+  if (ooos::module::EncodeFilesystemV2ComponentPayload(
+          reinterpret_cast<const uint8_t*>(name),
+          static_cast<uint8_t>(name_length), component, sizeof(component),
+          &component_length) != ooos::module::FilesystemV2CodecStatus::kOk)
+    return false;
+  ooos::module::FilesystemV2Reply found{};
+  if (!LookupConfigurationEntryFromV2Mount(
+          service_endpoint, mount_instance, name, name_length, &found))
+    return false;
+  bool created = false;
+  if (found.status == ooos::module::FilesystemV2Status::kNotFound) {
+    ooos::module::FilesystemV2Request create{};
+    create.request_id = NextInternalRequestId();
+    create.operation = ooos::module::FilesystemV2Operation::kCreateFile;
+    create.mount_instance = mount_instance;
+    create.parent_id = 1;
+    create.payload = component;
+    create.payload_length = component_length;
+    if (create.request_id == 0 ||
+        !FilesystemV2Call(service_endpoint, create, &found) ||
+        found.status != ooos::module::FilesystemV2Status::kOk ||
+        found.object_id == 0 || found.revision == 0)
+      return false;
+    created = true;
+  }
+  if (found.status != ooos::module::FilesystemV2Status::kOk ||
+      found.entry_type != ooos::module::FilesystemV2EntryType::kFile ||
+      found.object_id == 0)
+    return false;
+  if (!created && found.logical_size != 0) return true;
+  if (found.revision == 0) return false;
+  ooos::module::FilesystemV2Request write{};
+  write.request_id = NextInternalRequestId();
+  write.operation = ooos::module::FilesystemV2Operation::kWriteRange;
+  write.mount_instance = mount_instance;
+  write.object_id = found.object_id;
+  write.expected_revision = found.revision;
+  write.payload = seed_bytes;
+  write.payload_length = static_cast<uint16_t>(seed_length);
+  ooos::module::FilesystemV2Reply written{};
+  return write.request_id != 0 &&
+         FilesystemV2Call(service_endpoint, write, &written) &&
+         written.status == ooos::module::FilesystemV2Status::kOk &&
+         written.logical_size == seed_length;
+}
+
+bool SeedWritableConfigurationMount(ooos::ServiceId service_endpoint,
+                                    uint32_t mount_instance) {
+  if (!SeedConfigurationFile(service_endpoint, mount_instance,
+                             "permissions.oov", 14) ||
+      !SeedConfigurationFile(service_endpoint, mount_instance,
+                             "users.oov", 9))
+    return false;
+  uint8_t* policy_bytes = nullptr;
+  uint32_t policy_length = 0;
+  if (!ReadConfigurationFileFromV2Mount(
+          service_endpoint, mount_instance, "permissions.oov", 14,
+          &policy_bytes, &policy_length))
+    return false;
+  const ooos::ValueAllocator allocator{nullptr, AllocatePolicyDocument,
+                                       ReleasePolicyDocument};
+  ooos::ValueDocument policy_document{};
+  const ooos::SerializationLimits policy_limits{8, 512};
+  if (ooos::DeserializeValue(policy_bytes, policy_length, allocator,
+                             &policy_document, policy_limits) !=
+      ooos::SerializationStatus::kOk)
+    return false;
+  ooos::PermissionPolicy policy{};
+  if (!ooos::DecodePermissionPolicy(policy_document.root, &policy)) {
+    ooos::ReleaseValueDocument(allocator, &policy_document);
+    return false;
+  }
+
+  uint8_t* users_bytes = nullptr;
+  uint32_t users_length = 0;
+  if (!ReadConfigurationFileFromV2Mount(
+          service_endpoint, mount_instance, "users.oov", 9,
+          &users_bytes, &users_length)) {
+    ooos::ReleaseValueDocument(allocator, &policy_document);
+    return false;
+  }
+  ooos::ValueDocument users_document{};
+  const ooos::SerializationLimits users_limits{8, 16384};
+  if (ooos::DeserializeValue(users_bytes, users_length, allocator,
+                             &users_document, users_limits) !=
+      ooos::SerializationStatus::kOk) {
+    ooos::ReleaseValueDocument(allocator, &policy_document);
+    return false;
+  }
+  ooos::UserDatabaseSummary summary{};
+  if (!ooos::ValidateUserDatabase(users_document.root, policy.order,
+                                  &summary) ||
+      summary.account_count == 0 ||
+      summary.next_user_id <= ooos::kRootUserId) {
+    ooos::ReleaseValueDocument(allocator, &users_document);
+    ooos::ReleaseValueDocument(allocator, &policy_document);
+    return false;
+  }
+  g_permission_document = policy_document;
+  g_permission_policy = policy;
+  g_permission_policy_loaded = true;
+  g_user_database_document = users_document;
+  g_user_database_loaded = true;
   return true;
 }
 

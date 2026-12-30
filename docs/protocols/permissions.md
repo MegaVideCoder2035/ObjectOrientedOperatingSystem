@@ -1,17 +1,20 @@
 # Boot Permission Policy (version 1)
 
 Status: implemented for the bootstrap token order. The build generates this
-file into embedded EROFS, and both the kernel and VFS read and validate it
-before user-facing filesystem requests are accepted. The file uses the shared
-`core/` serialized-value format. It is boot policy data, not a service message.
+file into embedded EROFS for kernel bootstrap. VFS copies it to a writable OOFS
+mount at `/configuration` when the persistent file is missing, then validates
+and retains the OOFS value as live policy. The file uses the shared `core/`
+serialized-value format. It is boot policy data, not a service message.
 
 ## Location and lifetime
 
-The EROFS-relative path is `configuration/permissions.oov`, visible through
-the current VFS mount as `/erofs/configuration/permissions.oov`. The kernel
-reads and validates this small file during boot, before it creates the first
-ring-3 process. VFS independently reads the same file through the mounted EROFS
-filesystem protocol and retains its decoded document for its service lifetime.
+The bootstrap EROFS-relative path is `configuration/permissions.oov`, visible
+through the current VFS mount as `/erofs/configuration/permissions.oov`. The
+kernel reads and validates this small seed during boot, before it creates the
+first ring-3 process. VFS reads both seed files through the EROFS protocol,
+copies each one only if it is missing from the writable OOFS mount at global
+`/configuration`, and then reads and validates the persistent OOFS copy. The
+decoded live document is retained for the VFS service lifetime.
 The decoded value document remains alive while either consumer uses its
 borrowed dominance-matrix bytes. A malformed or unsupported policy stops boot;
 VFS also refuses file and v4 object requests if its load fails. Credentialed
@@ -19,9 +22,9 @@ namespace setup remains available before the initial EROFS mount so VFS can
 establish the route needed to read the policy.
 
 The kernel's narrow read is part of boot policy initialization. It does not
-give the kernel VFS namespace or general filesystem responsibilities. VFS
-loads the policy via its regular EROFS mount and filesystem request path, so
-both consumers use the same public configuration source.
+give the kernel VFS namespace or general filesystem responsibilities. EROFS
+provides the trusted bootstrap seed; VFS uses filesystem protocols for both
+the seed read and persistent OOFS configuration.
 
 All user and permission configuration belongs under the public `/configuration`
 directory. Account metadata, token orders, grants, and resource-share policy

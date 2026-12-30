@@ -506,3 +506,14 @@ service stack; validate each record with one bounded token array and scan
 earlier entries for parent and unique-name checks. Keep the decoded users
 document only where later account/session work needs its data. Require a
 byte-string password hash field and never serialize plaintext.
+
+## 2026-12-30 Writable configuration mount
+
+Keep bootstrap seeding idempotent per file: read both EROFS seed values,
+create only missing OOFS entries, and never replace a nonempty persistent
+entry. Validate the mounted values before publishing the configuration mount;
+any validation failure must leave VFS user-facing filesystem requests closed.
+The current mount hook performs these filesystem calls synchronously while
+handling the mount request, and the two-file seed is not an atomic transaction.
+The second-volume smoke attempt stalled, so do not treat this path as verified
+until mount stages and restart persistence have explicit QEMU evidence.
