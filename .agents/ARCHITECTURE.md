@@ -315,7 +315,9 @@ OOFS or consulted by VFS. The build embeds the serialized
 in `docs/protocols/permissions.md`, and the kernel validates it before
 launching the first ring-3 process. VFS reads EROFS as the bootstrap source,
 then uses the writable OOFS `/configuration` mount as its live source and
-retains the decoded documents; file and v4 object requests fail closed if
+retains the decoded documents in a core-managed allocator arena. Temporary
+serialized read buffers are released after decoding, including on failed
+reads. File and v4 object requests fail closed if
 either persistent file fails validation. Credentialed namespace setup remains
 available so the EROFS mount can be established. All user and permission
 configuration is public under `/configuration`, and account records may store

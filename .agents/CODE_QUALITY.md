@@ -621,3 +621,7 @@ loads and checks persisted grant fields.
 Validate combined permission masks before evaluating them. Unknown bits must
 deny the request instead of being ignored as if no rights were requested;
 cover helper-level malformed masks as well as unknown operation enum values.
+
+VFS configuration bytes are temporary allocations: release them after
+deserialization and on every partial-read failure. Keep only decoded policy
+documents that remain borrowed by the active permission and account state.

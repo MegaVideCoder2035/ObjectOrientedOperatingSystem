@@ -1181,3 +1181,9 @@ behavior was not exercised in QEMU during this review.
   future caller could otherwise pass an invalid mask that evaluated as no
   required rights. Added a constexpr known-bit validator and tests for empty,
   complete, and malformed masks. The full host suite passes.
+- Finding 105 (fixed): VFS used `HeapExpand` for every permission/account file
+  buffer and its serialization allocator never released allocations. Failed
+  or retried configuration loads could monotonically consume process heap.
+  VFS now owns a core allocator arena, frees temporary serialized buffers on
+  success and failure, and retains only decoded documents needed by the live
+  policy. Module build and the QEMU persistent-configuration check pass.

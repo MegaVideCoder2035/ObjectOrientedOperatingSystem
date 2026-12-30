@@ -206,6 +206,7 @@ $(BUILD)/discovery.elf: $(BUILD)/discovery.o $(BUILD)/discovery_protocol.o \
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 
 $(BUILD)/vfs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/vfs.cpp \
+	$(ROOT)/core/include/core/allocator.h \
 	$(ROOT)/module/include/ooos/vfs_namespace.h \
 	$(ROOT)/module/include/ooos/mount_table.h \
 	$(ROOT)/module/include/ooos/filesystem_protocol.h \
@@ -299,7 +300,7 @@ $(BUILD)/vfs.elf: $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 	$(BUILD)/vfs_object_operations.o $(BUILD)/vfs_object_dispatcher.o \
 	$(BUILD)/filesystem_v2_protocol.o \
 	$(BUILD)/permissions.o $(BUILD)/user_database.o \
-	$(BUILD)/serialization.o \
+	$(BUILD)/serialization.o $(BUILD)/core_allocator.o \
 	$(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
@@ -309,7 +310,7 @@ $(BUILD)/vfs.elf: $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 		$(BUILD)/vfs_object_operations.o $(BUILD)/vfs_object_dispatcher.o \
 		$(BUILD)/filesystem_v2_protocol.o \
 		$(BUILD)/permissions.o $(BUILD)/user_database.o \
-		$(BUILD)/serialization.o \
+		$(BUILD)/serialization.o $(BUILD)/core_allocator.o \
 		$(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 

@@ -813,6 +813,8 @@ never a PID, user ID, or token list supplied in a message.
    object metadata is available. Directory traversal requires EXECUTE;
    listing requires EXECUTE and READ; file content requires READ; mutations
    require WRITE and EXECUTE. Close remains available to its token owner.
+   VFS uses the core allocator for config documents and reclaims temporary
+   serialized input buffers on all read/decode paths.
 4. Check concrete resource grants before filesystem-driver requests: every
    traversed directory, the source and destination parents, and the target
    object as applicable. Keep direct driver requests unavailable to ordinary
