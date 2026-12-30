@@ -127,7 +127,8 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     root splits; split pages and ancestors are journaled with the mutation.
     The fixed 14-image journal bound still rejects oversized mutations, and
     Bitmap-index leaves and full parents split with the same propagation rule.
-    `oofs format-lazy` seeds group 0; a mutation can create one missing group
+    `oofs format` seeds group 0; `format-eager` initializes all groups. A
+    mutation can create one missing group
     and journal its bitmap and index pages with file metadata. A mutation that
     needs another new group exceeds the current staging bound. OOFS has no
     build-time fixed file-count limit.

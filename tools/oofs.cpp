@@ -508,7 +508,7 @@ void BuildInitialBitmapBlock(Block* block, uint64_t group,
 }
 
 bool Format(const std::string& path, uint64_t block_count, const uint8_t* uuid,
-            bool initialize_all_bitmap_groups = true) {
+            bool initialize_all_bitmap_groups = false) {
   {
     std::ofstream create(path, std::ios::binary | std::ios::trunc);
     if (!create) {
@@ -886,18 +886,18 @@ int main(int argc, char** argv) {
       std::cerr << "usage: oofs format <image> <4KiB-block-count> <32-hex-uuid>\n";
       return 2;
     }
-    return Format(argv[2], block_count, uuid) ? 0 : 1;
+    return Format(argv[2], block_count, uuid, false) ? 0 : 1;
   }
-  if (argc == 5 && std::string(argv[1]) == "format-lazy") {
+  if (argc == 5 && std::string(argv[1]) == "format-eager") {
     uint64_t block_count = 0;
     uint8_t uuid[16]{};
     if (!ParseBlockCount(argv[3], &block_count) ||
         !ParseUuid(argv[4], uuid)) {
-      std::cerr << "usage: oofs format-lazy <image> <4KiB-block-count> "
+      std::cerr << "usage: oofs format-eager <image> <4KiB-block-count> "
                    "<32-hex-uuid>\n";
       return 2;
     }
-    return Format(argv[2], block_count, uuid, false) ? 0 : 1;
+    return Format(argv[2], block_count, uuid, true) ? 0 : 1;
   }
   if (argc == 6 && std::string(argv[1]) == "format-range") {
     uint64_t first_block = 0;
@@ -916,7 +916,7 @@ int main(int argc, char** argv) {
     return Check(argv[2]) ? 0 : 1;
   std::cerr << "usage:\n"
             << "  oofs format <image> <4KiB-block-count> <32-hex-uuid>\n"
-            << "  oofs format-lazy <image> <4KiB-block-count> "
+            << "  oofs format-eager <image> <4KiB-block-count> "
                "<32-hex-uuid>\n"
             << "  oofs format-range <image> <first-4KiB-block> "
                "<4KiB-block-count> <32-hex-uuid>\n"

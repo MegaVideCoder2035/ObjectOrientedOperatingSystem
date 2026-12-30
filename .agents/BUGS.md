@@ -1079,7 +1079,7 @@ behavior was not exercised in QEMU during this review.
   They are marked in the same new group bitmap and included with the index,
   catalog, and file metadata in one journal plan. A second new group in the
   same mutation returns `TransactionTooLarge` before payload writes or commit.
-- The sparse file-backed `format-lazy` integration test exercises group
+- The sparse file-backed default-format integration test exercises group
   creation, remount, and the checker. Sparse in-memory fixtures exercise a full
   bitmap leaf split and a full internal-root split. No additional product bug
   was found in the reviewed paths.

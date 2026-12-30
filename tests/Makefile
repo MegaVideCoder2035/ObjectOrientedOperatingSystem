@@ -83,18 +83,18 @@ test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	$(OOFS_IMAGE_TEST) large-write $(BUILD)/oofs-large.img; \
 	$(OOFS_IMAGE_TEST) large-verify $(BUILD)/oofs-large.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-large.img; \
-	$(OOFS_TOOL) format-lazy $(BUILD)/oofs-groups.img 65536 \
+	$(OOFS_TOOL) format $(BUILD)/oofs-groups.img 65536 \
 		00000000000000000000000000000005; \
 	$(OOFS_IMAGE_TEST) group-write $(BUILD)/oofs-groups.img; \
 	$(OOFS_IMAGE_TEST) group-verify $(BUILD)/oofs-groups.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-groups.img; \
-	$(OOFS_TOOL) format $(BUILD)/oofs-multi-extent.img 98304 \
+	$(OOFS_TOOL) format-eager $(BUILD)/oofs-multi-extent.img 98304 \
 		00000000000000000000000000000006; \
 	$(OOFS_IMAGE_TEST) multi-write $(BUILD)/oofs-multi-extent.img; \
 	$(OOFS_IMAGE_TEST) multi-shrink $(BUILD)/oofs-multi-extent.img; \
 	$(OOFS_IMAGE_TEST) multi-verify $(BUILD)/oofs-multi-extent.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-multi-extent.img; \
-	$(OOFS_TOOL) format $(BUILD)/oofs-bitmap-index.img \
+	$(OOFS_TOOL) format-eager $(BUILD)/oofs-bitmap-index.img \
 		$$((($(OOFS_BITMAP_INDEX_LEAF_CAPACITY) + 1) * \
 		$(OOFS_BITMAP_GROUP_BLOCKS) + 10)) \
 		00000000000000000000000000000007; \

@@ -46,7 +46,7 @@ This file tracks concrete readability and maintenance work. It complements
   workspace. Extent descriptors and per-mutation bitmap images are allocated
   through the caller's allocator and freed after the operation; the bitmap
   image count is bounded by the journal's 14-image budget. Extent and bitmap
-  indexes now propagate splits through full parents. `format-lazy` starts with
+  indexes now propagate splits through full parents. `format` starts with
   group 0; a mutation creates at most one missing group per journal plan. The
   OOFS service owns the allocator arena and shares its mutation workspace
   across mounted volumes. A volume without

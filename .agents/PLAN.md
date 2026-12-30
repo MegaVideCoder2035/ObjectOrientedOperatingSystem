@@ -480,7 +480,8 @@ other mounted filesystems. Application and library sources belong in
    lookup/list/range reads plus create-directory/file and small write/resize
    persistence across remount. The journal helper writes metadata redo images
    and replays committed state after restart. `oofs format` can build a
-   multi-level bitmap index; `oofs format-lazy` seeds only group 0. Mutations
+   multi-level bitmap index; `oofs format` seeds only group 0. `format-eager`
+   remains available for images that need all groups ready before mutation. Mutations
    create one missing group on demand, reserve its bitmap page at the group's
    first block, and journal it with index changes and object/extent metadata.
    Full bitmap leaves and internal roots split with parent propagation. Host

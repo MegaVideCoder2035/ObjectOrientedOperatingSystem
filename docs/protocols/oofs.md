@@ -18,8 +18,8 @@ now split at object boundaries, propagate separators through internal pages,
 and split a full root by creating a new root. Tests cover insertion into a
 nonfull parent, a full-root cascade, and reads after remount. Splits that
 would divide one object's extent records across leaves remain unsupported.
-`oofs format` builds an initial bitmap tree and group for every volume group;
-`oofs format-lazy` seeds only group 0. A mutation can create one missing group
+`oofs format` seeds only group 0; `oofs format-eager` builds a bitmap tree and
+group for every volume group. A mutation can create one missing group
 by placing its bitmap page at the group's first block, then reserving any
 bitmap-index split pages in the same group. Leaf and internal bitmap-index
 splits propagate through full parents and grow a new root when needed. The
@@ -425,8 +425,8 @@ The journal admission helper's reserved range continues to protect blocks
 pair, root catalog, journal overlay map, object values, directory keys, extent
 records, bitmap blocks, and v1 B+ tree page-local invariants. `tools/oofs.cpp`
 formats a zeroed volume with the root object, empty directory index, and an
-initial bitmap tree. `format-lazy` seeds only group zero; ordinary `format`
-initializes all groups. Its checker walks object, directory, extent, and
+initial bitmap tree. `format` seeds group zero; `format-eager` initializes all
+groups. Its checker walks object, directory, extent, and
 bitmap B+ tree graphs, checks leaf links and separators, validates namespace
 parentage and extent coverage/non-overlap, and reads a structurally valid
 committed journal through a read-only metadata overlay. It does not replay a

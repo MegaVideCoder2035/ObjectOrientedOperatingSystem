@@ -491,9 +491,10 @@ can be journaled; a mutation that exceeds that bound returns
 `TransactionTooLarge`. Bitmap-index leaves and full internal pages now split
 with parent propagation. Lazy formatting seeds group 0, and a mutation can
 create one missing group with its bitmap page in that group. Bitmap and index
-changes commit with the file mutation. A second new group in one mutation
-exceeds the current staging bound. Remove/move, multi-object transactions, and
-device-level power-loss validation remain incomplete.
+changes commit with the file mutation. `oofs format` seeds only group 0, while
+`format-eager` initializes all groups up front. A second new group in one
+mutation exceeds the current staging bound. Remove/move, multi-object
+transactions, and device-level power-loss validation remain incomplete.
 The current fixed namespace and eager mount
 enumeration are prototype behavior; native mounts are planned to load the root
 and page children on demand.
