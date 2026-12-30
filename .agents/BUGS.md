@@ -1149,3 +1149,18 @@ behavior was not exercised in QEMU during this review.
   The complete host suite passes with AddressSanitizer and UndefinedBehavior-
   Sanitizer enabled. LeakSanitizer is disabled because it cannot operate under
   the test environment's ptrace setup.
+
+## Console disk and libc removal review (2026-12-30)
+
+- Finding 102 (fixed): `console-demo.img` held one 128-block volume, while the
+  ABI smoke expects separate 128-block storage and configuration volumes.
+  The smoke rejected the device geometry in `abi_smoke::Fail`, before libc or
+  the disk child started. Format two disjoint ranges in a 1 MiB disk and seed
+  the console ELF into the first range. `demo-check` now reaches both libc
+  startup and successful child exit.
+- Added libc `remove`, `unlink`, and `rmdir` over VFS v4 Remove. The QEMU demo
+  creates an empty file, checks `rmdir` returns `ENOTDIR`, removes it with
+  `unlink`, confirms `ENOENT`, then exercises `remove` on another file. The
+  full host suite and `make -C kernel demo-check` pass. VFS path removal still
+  has a lookup/remove race; a future atomic expected-kind field would be a
+  protocol decision and is not introduced here.

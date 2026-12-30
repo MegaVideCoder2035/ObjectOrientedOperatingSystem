@@ -20,6 +20,7 @@ int* __ooos_errno_location(void);
 #define ENOSPC 28
 #define EBADF 9
 #define EACCES 13
+#define EBUSY 16
 #define EIO 5
 #define EISDIR 21
 #define ENOENT 2

@@ -351,6 +351,14 @@ bound to the kernel sender and carries the immutable user and process token
 sets; process-exit delivery removes the cached snapshot. VFS has not yet
 connected these snapshots to READ/WRITE/EXECUTE request enforcement.
 
+The initial policy is now fixed: an object without explicit persisted grants
+uses the configured weakest token as its implicit grant. Directory EXECUTE is
+checked for each traversed component; READ governs directory enumeration and
+file contents. Mutations require WRITE on their containing directory and the
+applicable target policy. These rules still need to be enforced by VFS; the
+default does not make an untrusted sender trusted or bypass either the
+process-token or user-token check.
+
 Services, modules, and drivers run at ring 3 with separate address spaces.
 They request hardware operations from the kernel through per-device capability
 handles, which limit access to the assigned device and allowed operations. The

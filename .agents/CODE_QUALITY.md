@@ -592,3 +592,17 @@ descendants while reparenting it. Reject root moves, cycles, duplicate names,
 and destination-capacity failures before mutating either parent. The persistent
 driver operation must commit first; publish this projection only after it
 returns a validated success.
+
+## 2026-12-30 libc path removal and demo disk
+
+Keep `remove`, `unlink`, and `rmdir` as thin C wrappers over one bounded path
+resolver and the VFS Remove operation. Resolve the parent from a path prefix
+instead of allocating a temporary copy. Check the target kind before sending
+the mutation, return POSIX errno values for wrong-kind and trailing-separator
+cases, and verify disappearance with `stat` in the disk demo smoke.
+
+The console demo disk must reproduce the two-volume geometry expected by the
+ABI smoke: separate 128-block storage and configuration ranges in one 1 MiB
+image. The host seed helper mounts the first volume rather than assuming the
+whole disk is one filesystem. Keep `demo-check` at 45 seconds because TCG boot,
+OOFS seeding, and the child sleep can exceed the earlier 20-second limit.

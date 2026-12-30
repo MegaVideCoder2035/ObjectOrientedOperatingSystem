@@ -15,6 +15,8 @@ typedef long off_t;
 #define SEEK_END 2
 
 int close(int descriptor);
+int unlink(const char* path);
+int rmdir(const char* path);
 ssize_t read(int descriptor, void* buffer, size_t count);
 ssize_t write(int descriptor, const void* buffer, size_t count);
 ssize_t pread(int descriptor, void* buffer, size_t count, off_t offset);

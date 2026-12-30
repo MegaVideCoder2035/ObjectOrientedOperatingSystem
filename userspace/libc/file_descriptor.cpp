@@ -310,6 +310,45 @@ bool LookupComponent(uint32_t folder, const char* component,
   return true;
 }
 
+bool ResolveDirectoryPathBytes(const char* path, uint32_t path_length,
+                               uint32_t* folder_id) {
+  if (path == nullptr || folder_id == nullptr || path_length == 0 ||
+      path[0] != '/') {
+    errno = EINVAL;
+    return false;
+  }
+  uint32_t folder = 1;
+  uint32_t cursor = 1;
+  while (cursor < path_length) {
+    while (cursor < path_length && path[cursor] == '/') ++cursor;
+    if (cursor == path_length) break;
+    const uint32_t start = cursor;
+    while (cursor < path_length && path[cursor] != '/') ++cursor;
+    const uint32_t length = cursor - start;
+    if (length == 1 && path[start] == '.') continue;
+    if (length == 2 && path[start] == '.' && path[start + 1] == '.') {
+      errno = EINVAL;
+      return false;
+    }
+    if (length > module::kVfsObjectMaximumComponentBytes) {
+      errno = ENAMETOOLONG;
+      return false;
+    }
+    uint8_t kind = 0;
+    uint64_t identity = 0;
+    if (!LookupComponent(folder, path + start, length, &kind, &identity))
+      return false;
+    if (kind != static_cast<uint8_t>(module::VfsObjectTargetKind::kDirectory) ||
+        identity > UINT32_MAX) {
+      errno = ENOTDIR;
+      return false;
+    }
+    folder = static_cast<uint32_t>(identity);
+  }
+  *folder_id = folder;
+  return true;
+}
+
 bool RefreshDescriptor(Descriptor* entry) {
   uint8_t request_payload[module::kVfsObjectTokenBytes]{};
   wire::Write64(request_payload, entry->token);
@@ -465,40 +504,101 @@ bool ResolveDirectoryPath(const char* path, uint32_t* folder_id) {
     errno = ENAMETOOLONG;
     return false;
   }
+  return ResolveDirectoryPathBytes(path, path_length, folder_id);
+}
+
+int RemovePath(const char* path, bool require_directory, bool require_file) {
+  if (path == nullptr || (require_directory && require_file)) {
+    errno = EINVAL;
+    return -1;
+  }
+  uint32_t path_length = 0;
+  while (path_length < kMaximumPathBytes && path[path_length] != '\0')
+    ++path_length;
+  if (path_length == 0) {
+    errno = ENOENT;
+    return -1;
+  }
+  if (path_length == kMaximumPathBytes) {
+    errno = ENAMETOOLONG;
+    return -1;
+  }
   if (path[0] != '/') {
     errno = EINVAL;
-    return false;
+    return -1;
   }
-  uint32_t folder = 1;
-  uint32_t cursor = 1;
-  while (cursor < path_length) {
-    while (cursor < path_length && path[cursor] == '/') ++cursor;
-    if (cursor == path_length) break;
-    const uint32_t start = cursor;
-    while (cursor < path_length && path[cursor] != '/') ++cursor;
-    const uint32_t length = cursor - start;
-    if (length == 1 && path[start] == '.') continue;
-    if (length == 2 && path[start] == '.' && path[start + 1] == '.') {
-      errno = EINVAL;
-      return false;
-    }
-    if (length > module::kVfsObjectMaximumComponentBytes) {
-      errno = ENAMETOOLONG;
-      return false;
-    }
-    uint8_t kind = 0;
-    uint64_t identity = 0;
-    if (!LookupComponent(folder, path + start, length, &kind, &identity))
-      return false;
-    if (kind != static_cast<uint8_t>(module::VfsObjectTargetKind::kDirectory) ||
-        identity > UINT32_MAX) {
-      errno = ENOTDIR;
-      return false;
-    }
-    folder = static_cast<uint32_t>(identity);
+
+  uint32_t end = path_length;
+  while (end > 1 && path[end - 1] == '/') --end;
+  const bool had_trailing_separator = end != path_length;
+  if (end == 1) {
+    errno = EBUSY;
+    return -1;
   }
-  *folder_id = folder;
-  return true;
+  if (require_file && end != path_length) {
+    errno = ENOTDIR;
+    return -1;
+  }
+  uint32_t component_start = end;
+  while (component_start > 0 && path[component_start - 1] != '/')
+    --component_start;
+  const uint32_t component_length = end - component_start;
+  if (component_length == 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  if (component_length > module::kVfsObjectMaximumComponentBytes) {
+    errno = ENAMETOOLONG;
+    return -1;
+  }
+  if ((component_length == 1 && path[component_start] == '.') ||
+      (component_length == 2 && path[component_start] == '.' &&
+       path[component_start + 1] == '.')) {
+    errno = EINVAL;
+    return -1;
+  }
+
+  uint32_t folder = 0;
+  const uint32_t parent_length = component_start == 0 ? 1 : component_start;
+  if (!ResolveDirectoryPathBytes(path, parent_length, &folder)) return -1;
+
+  uint8_t target_kind = 0;
+  uint64_t target_identity = 0;
+  if (!LookupComponent(folder, path + component_start, component_length,
+                       &target_kind, &target_identity)) {
+    return -1;
+  }
+  (void)target_identity;
+  const bool is_directory =
+      target_kind == static_cast<uint8_t>(module::VfsObjectTargetKind::kDirectory);
+  if (require_directory && !is_directory) {
+    errno = ENOTDIR;
+    return -1;
+  }
+  if (require_file && is_directory) {
+    errno = EISDIR;
+    return -1;
+  }
+  if (had_trailing_separator && !is_directory) {
+    errno = ENOTDIR;
+    return -1;
+  }
+
+  uint8_t payload[5 + module::kVfsObjectMaximumComponentBytes]{};
+  wire::Write32(payload, folder);
+  payload[4] = static_cast<uint8_t>(component_length);
+  for (uint32_t index = 0; index < component_length; ++index)
+    payload[5 + index] = static_cast<uint8_t>(path[component_start + index]);
+  uint32_t reply_length = 0;
+  if (!VfsCall(module::VfsObjectOperation::kRemove, payload,
+               5 + component_length, nullptr, 0, &reply_length)) {
+    return -1;
+  }
+  if (reply_length != 0) {
+    errno = EIO;
+    return -1;
+  }
+  return 0;
 }
 
 bool ListDirectoryPage(uint32_t folder_id, uint64_t cursor,
@@ -731,6 +831,18 @@ extern "C" int close(int descriptor) {
     return -1;
   }
   return 0;
+}
+
+extern "C" int remove(const char* path) {
+  return ooos::userspace::RemovePath(path, false, false);
+}
+
+extern "C" int unlink(const char* path) {
+  return ooos::userspace::RemovePath(path, false, true);
+}
+
+extern "C" int rmdir(const char* path) {
+  return ooos::userspace::RemovePath(path, true, false);
 }
 
 extern "C" int fstat(int descriptor, struct stat* information) {

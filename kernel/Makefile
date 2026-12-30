@@ -61,7 +61,11 @@ $(CONSOLE_DEMO): $(ROOT)/userspace/Makefile \
 	$(MAKE) -C $(ROOT)/userspace console_demo
 
 $(DEMO_DISK): $(CONSOLE_DEMO) $(OOFS_TOOL) $(OOFS_IMAGE_TEST) | $(BUILD)
-	$(OOFS_TOOL) format $@ 128 00000000000000000000000000000021
+	truncate -s 1048576 $@
+	$(OOFS_TOOL) format-range $@ 0 $(OOFS_TEST_VOLUME_BLOCKS) \
+		00000000000000000000000000000021
+	$(OOFS_TOOL) format-range $@ $(OOFS_TEST_CONFIG_START_BLOCK) \
+		$(OOFS_TEST_VOLUME_BLOCKS) 00000000000000000000000000000022
 	$(OOFS_IMAGE_TEST) seed-console $@ $(CONSOLE_DEMO)
 
 $(KEYBOARD_SMOKE): $(ROOT)/userspace/Makefile \
@@ -640,7 +644,7 @@ demo-check: $(ISO) $(DEMO_DISK)
 	cp "$(DEMO_DISK)" "$$demo_disk_path"; \
 	trap 'rm -f "$$demo_disk_path"' EXIT HUP INT TERM; \
 	rm -f "$$serial_log"; \
-	timeout 20s qemu-system-x86_64 -machine q35,accel=tcg \
+	timeout 45s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
 		-boot order=d \
 		-drive if=none,id=blk0,file="$$demo_disk_path",format=raw,cache=writeback \

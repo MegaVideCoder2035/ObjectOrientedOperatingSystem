@@ -312,3 +312,10 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     a monotonic next ID; non-root records contain ID, parent, unique name,
     tokens, home, shell, and password hash. The root record has ID 1, no
     parent, and no home, shell, or password hash.
+
+51. Until a resource has explicit persisted grants, its initial grant is the
+    configured weakest token. Directory EXECUTE is required for each directory
+    crossed during lookup or traversal. Directory READ is required to enumerate
+    its contents; file READ is required for file contents. Mutations require
+    WRITE on the containing directory and the target operation's applicable
+    policy. Both the process and its attached user must satisfy each grant.

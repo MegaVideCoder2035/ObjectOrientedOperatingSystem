@@ -24,6 +24,7 @@ extern FILE* stderr;
 
 FILE* fopen(const char* path, const char* mode);
 int fclose(FILE* stream);
+int remove(const char* path);
 int fflush(FILE* stream);
 size_t fread(void* buffer, size_t size, size_t count, FILE* stream);
 size_t fwrite(const void* buffer, size_t size, size_t count, FILE* stream);

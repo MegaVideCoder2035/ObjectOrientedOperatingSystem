@@ -21,10 +21,31 @@ int CompareIntegers(const void* left, const void* right) {
   return (first > second) - (first < second);
 }
 
+int SmokePathRemoval() {
+  constexpr char kPath[] = "/storage/libc-remove.smoke";
+  int descriptor = open(kPath, O_CREAT | O_EXCL | O_WRONLY);
+  if (descriptor < 0) return 25;
+  if (close(descriptor) != 0) return 26;
+  if (rmdir(kPath) == 0 || errno != ENOTDIR) return 27;
+  if (unlink(kPath) != 0) return 28;
+  struct stat information{};
+  if (stat(kPath, &information) == 0 || errno != ENOENT) return 29;
+
+  descriptor = open(kPath, O_CREAT | O_EXCL | O_WRONLY);
+  if (descriptor < 0) return 30;
+  if (close(descriptor) != 0 || remove(kPath) != 0) return 31;
+  if (stat(kPath, &information) == 0 || errno != ENOENT) return 32;
+  return 0;
+}
+
 int LaunchConsoleDemoWhenMounted() {
   const int descriptor = open("/storage/console.elf", O_RDONLY);
   if (descriptor < 0) return errno == ENOENT ? 0 : 20;
-
+  const int remove_status = SmokePathRemoval();
+  if (remove_status != 0) {
+    (void)close(descriptor);
+    return remove_status;
+  }
   struct stat information{};
   if (fstat(descriptor, &information) != 0 || information.st_size <= 0 ||
       static_cast<uint64_t>(information.st_size) >
