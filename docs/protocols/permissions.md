@@ -71,7 +71,11 @@ ranges, token count and IDs, matrix length/content, extrema, and partial-order
 invariants. It copies token IDs into `PermissionTokenOrder` and borrows the
 matrix bytes from the decoded `ValueDocument`; the document must stay alive and
 unchanged for the policy lifetime. Core permission checks use this validated
-order and reject empty or unknown token sets.
+order and reject empty or unknown token sets. VFS uses the validated policy
+order to evaluate live kernel-issued user and process credential snapshots.
+Missing per-object grant metadata currently means an implicit grant from the
+configured weakest token, preserving the selected default while persistent
+per-object metadata is being implemented.
 
 ## Implementation
 
@@ -110,10 +114,26 @@ launch and seeds the VFS subscription with snapshots of all already-live user
 processes. VFS binds each snapshot to its process ID and clears it on the
 matching `ProcessExited` event. Applications cannot publish or query these
 snapshots. Legacy and v4 VFS requests are rejected unless the sender has a
-live trusted snapshot. READ/WRITE/EXECUTE grant enforcement is still pending.
-`HasEffectivePermission` supplies the shared rule for checking a resource
-grant against both a user's and a process's token sets; callers must obtain
-both sets from trusted kernel state.
+live trusted snapshot. VFS rejects filesystem requests without a live trusted
+snapshot. `HasEffectivePermission` supplies the shared rule for checking a
+resource grant against both a user's and a process's token sets; VFS obtains
+both sets from the kernel-issued snapshot and applies the operation mapping
+before dispatching filesystem work.
+
+The current VFS mapping is:
+
+| Operation | Required rights |
+|---|---|
+| Lookup, open, and directory traversal | EXECUTE |
+| Directory listing | EXECUTE and READ |
+| File description, field reads, and byte-range reads | READ |
+| Create, mutate, move, remove, mount, and transaction operations | WRITE and EXECUTE |
+| Close and close-list | No resource grant; the sender must still own the token |
+
+These implicit grants are currently applied at the request boundary. Exact
+per-object and per-parent grants are not yet loaded from OOFS or checked for
+each concrete target. That work must preserve directory traversal semantics
+and deny direct driver calls that bypass VFS.
 
 ## In-memory object grants
 
@@ -126,6 +146,6 @@ tokens and counts above 128, and `CanAccessObject` fails closed for invalid
 operations or credentials.
 
 This is currently an in-memory core policy shape with host tests. It is not
-serialized by OOFS, attached to VFS records, or enforced by a service. Define
-the versioned media encoding and migration/default rules before persisting or
-enabling it on EROFS and foreign filesystems.
+serialized by OOFS or attached to VFS records. Define the versioned media
+encoding and migration/default rules before persisting or enabling it on EROFS
+and foreign filesystems.

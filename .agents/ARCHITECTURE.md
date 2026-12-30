@@ -343,13 +343,15 @@ out of `ProcessInfo` avoids copying them on scheduler and syscall paths.
 together. At present only bootstrap user ID 1 is
 attached to processes; account records and session assignment are not yet
 implemented. Users use monotonic persistent u64 IDs, are never reused, and
-form an immutable single-parent tree. VFS enforcement and resource accounting
-are not yet connected. No resource quota is currently enforced.
+form an immutable single-parent tree. VFS enforces its operation-to-right
+mapping against trusted user and process snapshots, but explicit grants have
+not yet been connected to concrete objects. No resource quota is currently
+enforced.
 After VFS subscribes to kernel events, it receives an initial snapshot for
 each live user process and a new snapshot after later launches. The event is
 bound to the kernel sender and carries the immutable user and process token
-sets; process-exit delivery removes the cached snapshot. VFS has not yet
-connected these snapshots to READ/WRITE/EXECUTE request enforcement.
+sets; process-exit delivery removes the cached snapshot. VFS connects these
+snapshots to READ/WRITE/EXECUTE operation enforcement.
 
 The initial policy is now fixed and VFS enforces its operation mapping: an
 object without explicit persisted grants uses the configured weakest token as
@@ -357,9 +359,9 @@ its implicit grant. Directory EXECUTE gates lookup and traversal; listing
 requires both EXECUTE and READ. File reads require READ. Creation, removal,
 move, and content mutation require WRITE and directory EXECUTE. The evaluator
 checks both trusted user and process snapshots. VFS does not yet load
-per-object grant fields from OOFS, so every object currently uses the implicit
-grant; persistent grants and exact parent/target resource checks remain the
-next permission increment.
+per-object grant fields from OOFS, so requests currently use the implicit
+grant; persistent grants and exact parent/target resource checks remain
+outstanding.
 
 Services, modules, and drivers run at ring 3 with separate address spaces.
 They request hardware operations from the kernel through per-device capability
@@ -368,8 +370,8 @@ kernel performs privileged access. Ring-0 process creation is kernel-only in
 the current process table; no ring-0 driver exception is planned. Process
 token sets use parent-authorized delegation, and VFS now receives trusted
 launch-time user and process snapshots. The next permission work checks both
-subjects at object and VFS boundaries. The root kernel thread is the root of
-the process object tree.
+subjects against concrete object grants at VFS boundaries. The root kernel
+thread is the root of the process object tree.
 Children do not automatically inherit mutable access to unrelated objects.
 Eventually every process may create processes and threads, subject to those
 authorization rules. Thread creation remains future work.

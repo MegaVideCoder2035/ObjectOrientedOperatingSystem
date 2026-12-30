@@ -807,16 +807,20 @@ never a PID, user ID, or token list supplied in a message.
    `/configuration/permissions.oov`; QEMU now exercises it through the real
    VFS-to-OOFS-to-virtio path on two volumes and across restart. This does not
    yet enforce object grants.
-3. Add READ/WRITE/EXECUTE checks to VFS operations: enumerate/read, mutate,
-   and traverse respectively. VFS now rejects senders without a trusted live
-   process snapshot. Check both token sets against each object grant, then
-   define root and mount-point traversal behavior from those same rules.
-4. Enforce permission checks before filesystem-driver requests. Direct calls
-   to OOFS or other drivers must not bypass VFS policy. Add allow/deny tests
-   for each operation and verify denials do not mutate persistent state.
-5. Persist VFS permission metadata through OOFS transactions and define safe
-   defaults for EROFS and foreign filesystems before enabling enforcement on
-   those mounts.
+3. [partial] VFS now requires a trusted live process snapshot and maps every
+   v4 operation plus legacy folder/file requests to READ, WRITE, and EXECUTE
+   requirements. The configured weakest token is the implicit grant until
+   object metadata is available. Directory traversal requires EXECUTE;
+   listing requires EXECUTE and READ; file content requires READ; mutations
+   require WRITE and EXECUTE. Close remains available to its token owner.
+4. Check concrete resource grants before filesystem-driver requests: every
+   traversed directory, the source and destination parents, and the target
+   object as applicable. Keep direct driver requests unavailable to ordinary
+   clients. Add allow/deny tests and verify denials do not mutate persistent
+   state.
+5. Persist VFS permission metadata through OOFS transactions. Define the
+   versioned media encoding and migration/default rules for EROFS and foreign
+   filesystems before enabling explicit grants there.
 
 ### 10D. Resource limits
 
