@@ -565,3 +565,9 @@ translate them to volume-local IDs only inside VFS. Decode Move with explicit
 component offsets and validate both names before any mount lookup. Remove uses
 the shared component payload. This keeps local storage IDs out of client frames
 and makes malformed lengths fail at the protocol boundary.
+
+The VFS `FolderTree::Move` projection operation preserves a folder ID and its
+descendants while reparenting it. Reject root moves, cycles, duplicate names,
+and destination-capacity failures before mutating either parent. The persistent
+driver operation must commit first; publish this projection only after it
+returns a validated success.

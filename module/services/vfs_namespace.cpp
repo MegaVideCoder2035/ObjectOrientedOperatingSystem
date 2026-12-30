@@ -90,6 +90,69 @@ ServiceStatus FolderTree::Create(FolderId parent, const char* name,
   return ServiceStatus::kOk;
 }
 
+ServiceStatus FolderTree::Move(FolderId folder, FolderId destination_parent,
+                               const char* name) {
+  if (!ValidName(name, kMaximumFolderName + 1))
+    return ServiceStatus::kInvalidName;
+  if (!IsValid(folder) || !IsValid(destination_parent))
+    return ServiceStatus::kNotFound;
+  if (folder == Root()) return ServiceStatus::kPermissionDenied;
+
+  FolderId ancestor = destination_parent;
+  bool reached_root = false;
+  for (uint32_t depth = 0; depth < kMaximumFolders; ++depth) {
+    if (ancestor == folder) return ServiceStatus::kPermissionDenied;
+    FolderId parent = 0;
+    if (!IsValid(ancestor) || Parent(ancestor, &parent) != ServiceStatus::kOk)
+      return ServiceStatus::kNotFound;
+    if (parent == ancestor) {
+      reached_root = true;
+      break;
+    }
+    ancestor = parent;
+  }
+  if (!reached_root) return ServiceStatus::kNotFound;
+
+  Folder& source = folders_[folder - 1];
+  if (!IsValid(source.parent)) return ServiceStatus::kNotFound;
+  Folder& old_parent = folders_[source.parent - 1];
+  uint32_t old_slot = kMaximumChildren;
+  for (uint32_t index = 0; index < kMaximumChildren; ++index) {
+    if (old_parent.children[index].occupied &&
+        old_parent.children[index].id == folder) {
+      old_slot = index;
+      break;
+    }
+  }
+  if (old_slot == kMaximumChildren) return ServiceStatus::kNotFound;
+
+  Folder& target = folders_[destination_parent - 1];
+  for (uint32_t index = 0; index < kMaximumChildren; ++index) {
+    const Child& child = target.children[index];
+    if (child.occupied && child.id != folder && SameName(child.name, name))
+      return ServiceStatus::kAlreadyRegistered;
+  }
+  uint32_t target_slot = old_slot;
+  if (source.parent != destination_parent) {
+    target_slot = kMaximumChildren;
+    for (uint32_t index = 0; index < kMaximumChildren; ++index) {
+      if (!target.children[index].occupied) {
+        target_slot = index;
+        break;
+      }
+    }
+    if (target_slot == kMaximumChildren) return ServiceStatus::kTableFull;
+    old_parent.children[old_slot] = Child{};
+  }
+
+  Child& entry = target.children[target_slot];
+  entry.occupied = true;
+  entry.id = folder;
+  CopyName(entry.name, name, kMaximumFolderName);
+  source.parent = destination_parent;
+  return ServiceStatus::kOk;
+}
+
 ServiceStatus FolderTree::Lookup(FolderId parent, const char* name,
                                   FolderId* folder) const {
   if (!ValidName(name, kMaximumFolderName + 1) || folder == nullptr)

@@ -17,6 +17,9 @@ class FolderTree {
   FolderId Root() const { return 1; }
   bool IsValid(FolderId folder) const;
   ServiceStatus Create(FolderId parent, const char* name, FolderId* folder);
+  // Reparents a folder without changing its ID or its descendants.
+  ServiceStatus Move(FolderId folder, FolderId destination_parent,
+                     const char* name);
   ServiceStatus Lookup(FolderId parent, const char* name,
                        FolderId* folder) const;
   // Returns the occupied child at a stable slot-order index.

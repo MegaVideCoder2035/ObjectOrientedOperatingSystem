@@ -247,6 +247,54 @@ int FolderTreeParent() {
   return 0;
 }
 
+int FolderTreeMovePreservesIdentityAndRejectsCycles() {
+  FolderTree folders;
+  folders.Initialize();
+  FolderId source_parent = 0;
+  FolderId destination_parent = 0;
+  FolderId child = 0;
+  FolderId grandchild = 0;
+  FolderId collision = 0;
+  OOOS_CHECK(folders.Create(folders.Root(), "source", &source_parent) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(folders.Create(folders.Root(), "destination",
+                            &destination_parent) == ServiceStatus::kOk);
+  OOOS_CHECK(folders.Create(source_parent, "child", &child) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(folders.Create(child, "leaf", &grandchild) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(folders.Create(destination_parent, "taken", &collision) ==
+             ServiceStatus::kOk);
+
+  OOOS_CHECK(folders.Move(child, destination_parent, "renamed") ==
+             ServiceStatus::kOk);
+  FolderId found = 0;
+  OOOS_CHECK(folders.Lookup(destination_parent, "renamed", &found) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(found == child && folders.IsValid(grandchild));
+  FolderId parent = 0;
+  OOOS_CHECK(folders.Parent(child, &parent) == ServiceStatus::kOk &&
+             parent == destination_parent);
+  OOOS_CHECK(folders.Lookup(child, "leaf", &found) == ServiceStatus::kOk &&
+             found == grandchild);
+  char path[ooos::kMaximumFolderPath + 1]{};
+  uint32_t path_length = 0;
+  OOOS_CHECK(folders.RelativePath(folders.Root(), grandchild, path,
+                                  sizeof(path), &path_length) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(path_length == 24 && path[0] == 'd' && path[12] == 'r');
+
+  OOOS_CHECK(folders.Move(child, destination_parent, "taken") ==
+             ServiceStatus::kAlreadyRegistered);
+  OOOS_CHECK(folders.Move(destination_parent, grandchild, "cycle") ==
+             ServiceStatus::kPermissionDenied);
+  OOOS_CHECK(folders.Move(folders.Root(), destination_parent, "root") ==
+             ServiceStatus::kPermissionDenied);
+  OOOS_CHECK(folders.Lookup(destination_parent, "renamed", &found) ==
+             ServiceStatus::kOk && found == child);
+  return 0;
+}
+
 int FolderTreeRelativePath() {
   FolderTree folders;
   folders.Initialize();
@@ -370,6 +418,8 @@ int main() {
       {"service.folder_tree_basics", FolderTreeBasics},
       {"service.folder_tree_limits", FolderTreeLimits},
       {"service.folder_tree_parent", FolderTreeParent},
+      {"service.folder_tree_move_identity_and_cycles",
+       FolderTreeMovePreservesIdentityAndRejectsCycles},
       {"service.folder_tree_relative_path", FolderTreeRelativePath},
       {"service.mount_table_basics", MountTableBasics},
   };
