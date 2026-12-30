@@ -1088,3 +1088,15 @@ behavior was not exercised in QEMU during this review.
   beyond the ring-3 stack. The large page images now use the configured
   allocator, and the short-lived sibling read uses the existing workspace
   block. QEMU persistence checks pass with the smaller frame.
+
+## Core allocator sanitizer review (2026-12-30)
+
+- Finding 101 (fixed): odd-sized small allocations could leave the next
+  `PortionHeader` at an unaligned address. Splitting or freeing that portion
+  then performed misaligned metadata loads and stores, reported by UBSan.
+  Small ledger portions now round their internal size to `max_align_t`, keeping
+  both headers and returned allocations aligned.
+- Added a regression test that allocates, frees, and reuses odd-sized portions.
+  The complete host suite passes with AddressSanitizer and UndefinedBehavior-
+  Sanitizer enabled. LeakSanitizer is disabled because it cannot operate under
+  the test environment's ptrace setup.

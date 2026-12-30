@@ -213,6 +213,34 @@ int SmallLedgerAndDefragmentation() {
   return 0;
 }
 
+int SmallPortionsPreserveAlignment() {
+  ProviderState state = {};
+  Allocator allocator{};
+  OOOS_CHECK(allocator.Initialize(MakeProvider(&state), kArenaSize) ==
+             AllocatorStatus::kOk);
+
+  void* first = allocator.Allocate(1);
+  void* second = allocator.Allocate(3);
+  void* third = allocator.Allocate(17);
+  OOOS_CHECK(first != nullptr && second != nullptr && third != nullptr);
+  OOOS_CHECK(reinterpret_cast<uintptr_t>(first) % alignof(max_align_t) == 0);
+  OOOS_CHECK(reinterpret_cast<uintptr_t>(second) % alignof(max_align_t) == 0);
+  OOOS_CHECK(reinterpret_cast<uintptr_t>(third) % alignof(max_align_t) == 0);
+  OOOS_CHECK(allocator.Free(second, 3) == AllocatorStatus::kOk);
+  OOOS_CHECK(allocator.Free(first, 1) == AllocatorStatus::kOk);
+  OOOS_CHECK(allocator.Free(third, 17) == AllocatorStatus::kOk);
+
+  // Splitting and coalescing odd-sized portions must keep every following
+  // header aligned for the allocator's metadata loads and stores.
+  void* replacement = allocator.Allocate(19);
+  OOOS_CHECK(replacement != nullptr);
+  OOOS_CHECK(reinterpret_cast<uintptr_t>(replacement) % alignof(max_align_t) ==
+             0);
+  OOOS_CHECK(allocator.Free(replacement, 19) == AllocatorStatus::kOk);
+  allocator.Shutdown();
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -221,6 +249,8 @@ int main() {
       {"allocator.kib_mib_allocations", KiBAndMiBAllocations},
       {"allocator.invalid_double_free", InvalidAndDoubleFree},
       {"allocator.small_ledger_defragmentation", SmallLedgerAndDefragmentation},
+      {"allocator.small_portions_preserve_alignment",
+       SmallPortionsPreserveAlignment},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

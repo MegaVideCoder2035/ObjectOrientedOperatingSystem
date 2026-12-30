@@ -548,3 +548,12 @@ one-new-group transaction bound explicit until staging can safely overlay
 multiple pending index insertions. QEMU caught an oversized stack frame during
 the first freestanding pass; page images now use allocator-backed buffers, and
 the complete check passes with a roughly 2.6 KiB mutation frame.
+
+## 2026-12-30 Small allocation alignment
+
+Round each small ledger portion's internal size up to `alignof(max_align_t)`.
+This preserves alignment for the next metadata header and for returned
+allocations even when callers request odd byte counts. Keep the recorded
+requested size unchanged so `Free` still validates the caller's exact size.
+UBSan caught the old misaligned header access; a regression test and the full
+ASan/UBSan host suite now cover allocation, release, and reuse of odd sizes.

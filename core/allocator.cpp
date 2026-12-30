@@ -337,7 +337,10 @@ bool Allocator::AddLedgerSlab() {
 }
 
 void* Allocator::AllocateSmall(uint64_t size) {
-  const uint64_t total_needed = size + sizeof(PortionHeader);
+  constexpr uint64_t portion_alignment = alignof(max_align_t);
+  const uint64_t unaligned_total = size + sizeof(PortionHeader);
+  const uint64_t total_needed =
+      (unaligned_total + portion_alignment - 1) & ~(portion_alignment - 1);
   if (total_needed > kLedgerSlabSize) return nullptr;
   if (ShouldDefragment()) Defragment();
   void* memory = FindSmallPortion(total_needed, size);
