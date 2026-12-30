@@ -69,6 +69,23 @@ int CommitInstallsMetadataAndClearsMarker() {
   return 0;
 }
 
+int MetadataAdmissionStopsAtJournalCapacity() {
+  uint8_t replacements[kOofsJournalMaximumMetadataBlocks][kOofsBlockBytes]{};
+  OofsMetadataPlan plan;
+  OOOS_CHECK(plan.Initialize(kVolumeBlocks) == OofsMetadataPlanStatus::kOk);
+  for (uint32_t index = 0; index < kOofsJournalMaximumMetadataBlocks; ++index) {
+    OOOS_CHECK(plan.AddReplacement(kOofsFirstAllocatableBlock + index,
+                                   replacements[index]) ==
+               OofsMetadataPlanStatus::kOk);
+  }
+  OOOS_CHECK(plan.count() == kOofsJournalMaximumMetadataBlocks);
+  OOOS_CHECK(plan.AddReplacement(kOofsFirstAllocatableBlock +
+                                     kOofsJournalMaximumMetadataBlocks,
+                                 replacements[0]) ==
+             OofsMetadataPlanStatus::kTransactionTooLarge);
+  return 0;
+}
+
 int RecoversAfterDurableMarkerBeforeHomeInstall() {
   ResetDevice();
   OofsJournalStore store;
@@ -102,6 +119,8 @@ int main() {
   const TestCase tests[] = {
       {"oofs.journal_commit_installs_and_clears",
        CommitInstallsMetadataAndClearsMarker},
+      {"oofs.journal_metadata_admission_is_bounded",
+       MetadataAdmissionStopsAtJournalCapacity},
       {"oofs.journal_recovers_committed_redo",
        RecoversAfterDurableMarkerBeforeHomeInstall},
   };

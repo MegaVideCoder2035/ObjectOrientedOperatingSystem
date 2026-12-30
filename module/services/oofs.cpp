@@ -8,6 +8,7 @@ void operator delete(void*, void*) noexcept {}
 #include "ooos/filesystem_v2_protocol.h"
 #include "ooos/oofs_volume.h"
 #include "ooos/native_syscall.h"
+#include "core/allocator.h"
 
 namespace {
 
@@ -34,6 +35,17 @@ constexpr uint64_t kRegisterFilesystemService = 19;
 constexpr uint32_t kStartupInfoVersion = 3;
 constexpr uint32_t kMaximumMounts = 16;
 constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
+constexpr uint64_t kMutationAllocatorArenaBytes = ooos::core::kMiB;
+
+ooos::core::Allocator g_mutation_allocator;
+
+void* AllocateMutationMemory(void*, uint64_t size) {
+  return g_mutation_allocator.Allocate(size);
+}
+
+void FreeMutationMemory(void*, void* memory, uint64_t size) {
+  (void)g_mutation_allocator.Free(memory, size);
+}
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
               uint64_t third = 0, uint64_t fourth = 0,
@@ -602,10 +614,14 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   const uint32_t discovery_endpoint = Read32(startup_info + 8);
   g_trusted_vfs_process = Read64(startup_info + 12);
   uint64_t workspace_address = 0;
+  uint64_t allocator_arena_address = 0;
   if (g_trusted_vfs_process == 0 ||
       Call(kHeapExpand, sizeof(ooos::module::OofsMutationWorkspace),
            reinterpret_cast<uint64_t>(&workspace_address)) != 0 ||
       workspace_address == 0 ||
+      Call(kHeapExpand, kMutationAllocatorArenaBytes,
+           reinterpret_cast<uint64_t>(&allocator_arena_address)) != 0 ||
+      allocator_arena_address == 0 ||
       Call(kCreateEndpoint, 1,
            reinterpret_cast<uint64_t>(&g_block_reply_receive_handle),
            reinterpret_cast<uint64_t>(&g_block_reply_endpoint)) != 0 ||
@@ -619,6 +635,13 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   g_mutation_workspace =
       new (reinterpret_cast<void*>(workspace_address))
           ooos::module::OofsMutationWorkspace;
+  if (g_mutation_allocator.InitializeArena(
+          reinterpret_cast<uint8_t*>(allocator_arena_address),
+          kMutationAllocatorArenaBytes) != ooos::core::AllocatorStatus::kOk) {
+    Fail();
+  }
+  g_mutation_workspace->allocate = AllocateMutationMemory;
+  g_mutation_workspace->free = FreeMutationMemory;
 
   for (;;) {
     uint32_t request_length = 0;

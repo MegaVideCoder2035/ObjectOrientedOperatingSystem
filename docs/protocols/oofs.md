@@ -8,34 +8,32 @@ boundary. A file-backed integration test formats an image with `tools/oofs`,
 writes 26 four-block files through the volume adapter, checks no-space
 preservation, verifies all contents from a fresh process, and validates the
 full image with `oofs check`. A separate formatted image persists a 64 KiB
-file with a cross-block write across process restart. Mutable files can use one
-contiguous extent up to one bitmap group (128 MiB), or two extents across
-bitmap groups up to 256 MiB, streamed through one 4 KiB workspace. The
-formatted-image integration writes across the 128 MiB logical extent boundary,
-reopens the image, then shrinks the file to one extent and checks it. The
-extent index still uses one leaf and mutations reject updates that require a
-split. The formatter initializes one indexed bitmap block per allocation
-group, and allocation can cross groups. An image-backed test requests a
-contiguous run larger than the remaining space in group 0, verifies allocation
-from group 1 after restart, and runs the checker;
-every modified bitmap page is journaled with object and extent metadata. The
-bitmap index currently fits in one leaf and groups are established at format
-time. The ring-3 service allocates one heap-backed mutation workspace at
-startup and shares it among mounted volumes while its request loop is
-serialized. Host callback and file-backed tests inject flush failures before
-and after the commit marker; separate processes verify old-view preservation
-and committed replay, and the image checker accepts both results. These tests
-do not establish power-loss behavior on a persistent QEMU disk. VFS v4 routes
+file with a cross-block write across process restart. Mutable file data can
+span multiple bitmap groups. Exact-sized extent descriptors and a bounded set
+of bitmap images are allocated through the OOFS service's `core::Allocator`
+for each mutation, then freed when the operation ends. The file-backed
+integration writes across two logical group boundaries, verifies three
+extents after restart, shrinks the file, and checks the result. The extent
+index still fits in one leaf; a v1 leaf holds 126 extent records, and an update
+that requires a B+ tree split is rejected. The formatter initializes one
+indexed bitmap block per allocation group, and allocation can cross groups.
+The journal admits at most 14 distinct replacement metadata blocks; the
+mutation reserves room for its catalog, object, and extent pages and reports
+`TransactionTooLarge` when the required bitmap or metadata images exceed that
+bound. Bitmap-index splits and on-demand group creation are not implemented.
+Host callback and file-backed tests inject flush failures before and after the
+commit marker; separate processes verify old-view preservation and committed
+replay, and the image checker accepts both results. These tests do not
+establish power-loss behavior on a persistent QEMU disk. VFS v4 routes
 create-file, write-range, and resize through filesystem v2 with sender-bound
-tokens and revision checks. Bitmap-index splits, on-demand group creation,
-files beyond two extents, extent and bitmap B+ tree splits, remove/move,
-multi-object transactions, and
-durable-device fault tests remain incomplete. The filesystem v2 common envelope and v4 dispatcher are
-implemented alongside their payload codecs. The design direction is approved: one
-ring-3 VFS process receives every application filesystem request, and one
-ring-3 OOFS driver process serves all OOFS volumes. OOFS records are passive
-dictionary data. A directory does not create a process, thread, endpoint,
-mailbox, discovery registration, or permanent IPC handle.
+tokens and revision checks. Extent and bitmap B+ tree splits, remove/move,
+multi-object transactions, and durable-device fault tests remain incomplete.
+The filesystem v2 common envelope and v4 dispatcher are implemented alongside
+their payload codecs. The design direction is approved: one ring-3 VFS process
+receives every application filesystem request, and one ring-3 OOFS driver
+process serves all OOFS volumes. OOFS records are passive dictionary data. A
+directory does not create a process, thread, endpoint, mailbox, discovery
+registration, or permanent IPC handle.
 
 This proposal supersedes any folder-as-receiver interpretation. It preserves
 the current VFS process split and specifies a small redo journal. The current

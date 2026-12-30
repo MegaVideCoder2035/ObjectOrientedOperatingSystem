@@ -188,8 +188,9 @@ modules and are reached through messages. The ring-3 VFS service owns folder
 and mount state. The kernel retains EROFS reading only to load essential boot
 modules; its built-in folder and file services are transitional implementations
 to remove. The in-memory dictionary driver exists only for host tests. OOFS
-now has a ring-3 read path and host-tested journal replay; writable object
-transactions and VFS mutation routing remain incomplete.
+now has a ring-3 read/write path, journal recovery, create/write/resize routing
+through VFS, and a persistent virtio restart check. Its extent and bitmap B+
+trees still lack split and growth support.
 Format parsing for compatibility filesystems and optional drivers belongs in
 modules. The reusable EROFS parser lives in `core/`; the kernel uses it only to
 load essential boot modules and a ring-3 EROFS service exposes the embedded
@@ -321,7 +322,8 @@ configuration is public under `/configuration`, and account records may store
 password hashes only. The build embeds the bootstrap seed in EROFS. VFS has a
 mount hook that copies missing seed files into a writable OOFS volume mounted at global
 `/configuration`, preserves existing files, and validates the persistent
-values. End-to-end mount and restart verification is still pending.
+values. A QEMU two-volume check now verifies seeded and preserved configuration
+files plus VFS-created proof files across a guest restart.
 Account data is separate from permission policy:
 `/configuration/users.oov` stores versioned user records, and
 `/configuration/permissions.oov` stores token order and permission policy.
@@ -475,9 +477,18 @@ listing cursors when a client exits, mark mounts unavailable when a filesystem
 owner exits, and cache trusted filesystem bindings. Filesystem v2 now has a separate 16 KiB-bounded common
 envelope with 64-bit mount-local IDs, revisions, range offsets, and transaction
 IDs. Field, namespace, range, save-ID, and mount payload helpers are encoded;
-typed values use the shared `core` serialization format. The OOFS read path
-and journal admission/replay are implemented; bitmap-backed allocation,
-transaction publication, and VFS mutation routing remain future increments.
+typed values use the shared `core` serialization format. The OOFS read path,
+journal admission/replay, bitmap-backed allocation, create/write/resize
+operations, and VFS mutation routing are implemented. Writes stage
+copy-on-write data through one 4 KiB buffer. The service uses `core::Allocator`
+for exact-sized extent descriptors and per-mutation bitmap images, then frees
+those buffers after the request. A file-backed integration test verifies three
+extents across restart and a later shrink. The extent index still uses one
+leaf with 126 records. At most 14 distinct metadata images can be journaled;
+a mutation that exceeds that bound returns `TransactionTooLarge`. Extent and
+bitmap B+ tree splits, on-demand bitmap group creation, remove/move,
+multi-object transactions, and device-level power-loss validation remain
+incomplete.
 The current fixed namespace and eager mount
 enumeration are prototype behavior; native mounts are planned to load the root
 and page children on demand.
@@ -493,20 +504,23 @@ bounded to 8 MiB. The VFS sends mount requests to the selected service and
 recursively copies enumerated directories into its global tree using a staged
 namespace update. File entries and object IDs remain in the filesystem service;
 VFS routes path-based reads by deriving a path relative to the nearest mount
-and issuing filesystem-local lookup/read requests. Client-facing create/write
-and legacy kernel folder/file retirement remain unfinished. The old kernel
-EROFS adapter remains transitional. Requester
+and issuing filesystem-local lookup/read requests. Client-facing create and
+write/resize use v2 through sender-bound tokens. Legacy kernel folder/file
+retirement remains unfinished. The old kernel EROFS adapter remains
+transitional. Requester
 capability tokens and per-driver namespaces are open work; see
 `docs/protocols/vfs.md` and `docs/protocols/filesystem_service.md`.
 
-OOFS is the proposed native durable filesystem. Its v1 design uses passive
+OOFS is the native durable filesystem. Its v1 design uses passive
 dictionary records, B+ tree indexes, 4 KiB blocks, and a 64 KiB redo journal
 with at most 14 replacement metadata blocks per transaction. The ring-3 OOFS
-service and read-only lookup/list/range path are implemented and tested against
-a formatted block image. The journal writer and replay logic are implemented
-and host-tested. Allocation uses a journaled B+ tree of bitmap block records;
-transactional object updates and VFS mutation routing remain incomplete. Its
-format and failure boundaries are in `docs/protocols/oofs.md`. Compatibility
+service supports lookup/list/range reads, create-directory/file, write/resize,
+and journal recovery. Host tests cover persistence and interrupted commits;
+the QEMU check exercises VFS-to-OOFS-to-virtio-blk persistence across restart.
+Allocation uses a journaled B+ tree of bitmap block records. Extent and bitmap
+tree splits, on-demand group creation, remove/move, multi-object transactions,
+and device-level power-loss validation remain future work. Its format and
+failure boundaries are in `docs/protocols/oofs.md`. Compatibility
 filesystems can project foreign file
 contents as one byte-string field. V1 fields are public; permission checks are
 single-user policy and do not provide application confidentiality.

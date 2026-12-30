@@ -148,7 +148,12 @@ $(BUILD)/oofs_volume.o: $(ROOT)/module/oofs_volume.cpp \
 	$(ROOT)/module/include/ooos/oofs_volume.h \
 	$(ROOT)/module/include/ooos/oofs_journal.h \
 	$(ROOT)/module/include/ooos/oofs_readonly.h \
+	$(ROOT)/module/include/ooos/oofs_disk_format.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/core_allocator.o: $(ROOT)/core/allocator.cpp \
+	$(ROOT)/core/include/core/allocator.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD):
@@ -355,7 +360,8 @@ $(BUILD)/oofs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/oofs.cpp \
 	$(ROOT)/module/include/ooos/oofs_readonly.h \
 	$(ROOT)/module/include/ooos/filesystem_v2_protocol.h \
 	$(ROOT)/module/include/ooos/block_protocol.h \
-	$(ROOT)/core/include/ooos/kernel_event_protocol.h | $(BUILD)
+	$(ROOT)/core/include/ooos/kernel_event_protocol.h \
+	$(ROOT)/core/include/core/allocator.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $(ROOT)/module/services/oofs.cpp -o $@
 
 $(BUILD)/oofs.elf: $(BUILD)/oofs.o $(BUILD)/filesystem_v2_protocol.o \
@@ -363,6 +369,7 @@ $(BUILD)/oofs.elf: $(BUILD)/oofs.o $(BUILD)/filesystem_v2_protocol.o \
 	$(BUILD)/oofs_readonly.o $(BUILD)/oofs_disk_format.o \
 	$(BUILD)/oofs_volume.o \
 	$(BUILD)/oofs_journal.o \
+	$(BUILD)/core_allocator.o \
 	$(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/oofs.o $(BUILD)/filesystem_v2_protocol.o \
@@ -370,6 +377,7 @@ $(BUILD)/oofs.elf: $(BUILD)/oofs.o $(BUILD)/filesystem_v2_protocol.o \
 		$(BUILD)/oofs_readonly.o $(BUILD)/oofs_disk_format.o \
 		$(BUILD)/oofs_volume.o \
 		$(BUILD)/oofs_journal.o \
+		$(BUILD)/core_allocator.o \
 		$(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '
 

@@ -86,7 +86,7 @@ test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	$(OOFS_IMAGE_TEST) group-write $(BUILD)/oofs-groups.img; \
 	$(OOFS_IMAGE_TEST) group-verify $(BUILD)/oofs-groups.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-groups.img; \
-	$(OOFS_TOOL) format $(BUILD)/oofs-multi-extent.img 65536 \
+	$(OOFS_TOOL) format $(BUILD)/oofs-multi-extent.img 98304 \
 		00000000000000000000000000000006; \
 	$(OOFS_IMAGE_TEST) multi-write $(BUILD)/oofs-multi-extent.img; \
 	$(OOFS_IMAGE_TEST) multi-shrink $(BUILD)/oofs-multi-extent.img; \

@@ -8,13 +8,13 @@
 
 namespace ooos::module {
 
-constexpr uint32_t kOofsV1MaximumMutableFileBlocks =
-    static_cast<uint32_t>(2 * kOofsV1BitmapGroupBlocks);
-constexpr uint32_t kOofsV1MaximumMutableFileExtents = 2;
-constexpr uint64_t kOofsV1MaximumMutableFileBytes =
-    static_cast<uint64_t>(kOofsV1MaximumMutableFileBlocks) *
-    kOofsV1FilesystemBlockBytes;
-constexpr uint32_t kOofsV1MutationBitmapStateCount = 8;
+constexpr uint32_t kOofsV1MutationFixedMetadataImageCount = 3;
+constexpr uint32_t kOofsV1MutationMaximumBitmapStates =
+    kOofsV1JournalMaximumImages - kOofsV1MutationFixedMetadataImageCount;
+
+using OofsAllocateMutationMemory = void* (*)(void* context, uint64_t size);
+using OofsFreeMutationMemory = void (*)(void* context, void* memory,
+                                        uint64_t size);
 
 struct OofsMutationWorkspace {
   struct BitmapState {
@@ -26,9 +26,11 @@ struct OofsMutationWorkspace {
   };
 
   uint8_t data[kOofsV1FilesystemBlockBytes];
-  BitmapState bitmap_states[kOofsV1MutationBitmapStateCount];
   OofsJournalScratch journal;
   OofsReadOnlyMountScratch readonly_mount;
+  void* allocator_context = nullptr;
+  OofsAllocateMutationMemory allocate = nullptr;
+  OofsFreeMutationMemory free = nullptr;
 };
 
 using OofsWriteDeviceBlocks = bool (*)(void* context, uint64_t first_block,
@@ -54,8 +56,8 @@ enum class OofsVolumeStatus {
 };
 
 // Writable OOFS volume adapter. Mutations use redo-journaled metadata updates
-// and copy-on-write data blocks; each file is bounded to two extents until
-// general extent-tree growth is implemented.
+// and copy-on-write data blocks. Extent descriptors are staged through the
+// caller-provided allocator; metadata admission remains bounded by the journal.
 class OofsVolume {
  public:
   OofsVolume() = default;

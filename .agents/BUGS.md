@@ -700,9 +700,25 @@ full are still open boundaries.
   path. The 128 MiB boundary test creates two extents, verifies bytes across
   the boundary after restart, shrinks the file, and verifies the resulting
   one-extent file after another restart; `oofs check` accepts the image. No new
-  correctness finding was identified. Mutation still supports at most two
-  extents in one extent-tree leaf. Extent/bitmap tree splits, on-demand bitmap
-  groups, and hardware power-loss validation remain outstanding.
+  correctness finding was identified. At the time of this search, mutation
+  supported at most two extents in one extent-tree leaf. A later increment
+  expanded staging to multiple extents while keeping tree splits, on-demand
+  bitmap groups, and hardware power-loss validation outstanding.
+
+## OOFS allocator-backed extent growth review (2026-12-30)
+
+- Bug search: reviewed size rounding, allocator failure/cleanup paths, extent
+  collection, bitmap cache admission, and journal sizing. The implementation
+  now covers three extents across restart and shrink, with the host image
+  checker validating the resulting disk state. A journal-plan boundary test
+  accepts 14 metadata images and rejects the 15th. No new correctness defect
+  was found. B+ tree splits remain unsupported, so files whose extent records
+  need another extent leaf are not writable yet. The current tree also cannot
+  grow its bitmap index after format.
+- Documentation finding (fixed): `filesystem_service.md`, `CODE_QUALITY.md`,
+  and the older two-extent review described the pre-change file limit as
+  current behavior. Current bounds now point to the one-leaf extent index and
+  the 14-image journal limit.
 
 ## Virtio smoke image reuse review (2026-12-27)
 

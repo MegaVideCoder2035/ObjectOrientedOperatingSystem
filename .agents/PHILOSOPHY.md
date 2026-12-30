@@ -118,9 +118,13 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     native volumes. Persisted folders/files never create processes or
     endpoints. Compatibility filesystems represent foreign file contents as
     one byte-string field. The detailed v1 layout and transaction rules are in
-    `docs/protocols/oofs.md`. The ring-3 reader and redo journal engine are
-    implemented; writable object transactions and VFS mutation routing remain
-    unfinished. OOFS has no build-time fixed file-count limit.
+    `docs/protocols/oofs.md`. The ring-3 service implements reads,
+    create/write/resize, VFS mutation routing, and redo recovery. Extent
+    descriptors and per-mutation bitmap images come from `core::Allocator`
+    and are freed after each request. The fixed redo journal admits at most 14
+    distinct metadata images; larger mutations return `TransactionTooLarge`.
+    The current extent index has one leaf and does not split. OOFS has no
+    build-time fixed file-count limit.
     The block-service endpoint is trusted only through a private kernel
     binding that includes its verified owner and the identity of the assigned
     device capability. VFS requires this binding for native mounts; discovery

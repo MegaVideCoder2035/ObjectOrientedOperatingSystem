@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -23,6 +24,14 @@ struct FileDevice {
   uint32_t flush_count = 0;
   uint32_t fail_flush_at = 0;
 };
+
+void* AllocateMutationMemory(void*, uint64_t size) {
+  return std::malloc(static_cast<size_t>(size));
+}
+
+void FreeMutationMemory(void*, void* memory, uint64_t) {
+  std::free(memory);
+}
 
 bool ValidRange(uint64_t first_block, uint32_t block_count,
                 uint32_t capacity, uint64_t* offset, uint32_t* byte_count) {
@@ -128,8 +137,12 @@ int main(int argc, char** argv) {
   const bool group_image = mode.find("group-") == 0;
   const bool multi_extent_image = mode.find("multi-") == 0;
   const uint64_t image_blocks =
-      fault_image ? 32 : group_image || multi_extent_image ? 65536 : 128;
+      fault_image ? 32
+                  : multi_extent_image ? 98304
+                                       : group_image ? 65536 : 128;
   ooos::module::OofsMutationWorkspace workspace{};
+  workspace.allocate = AllocateMutationMemory;
+  workspace.free = FreeMutationMemory;
   ooos::module::OofsVolume volume;
   volume.SetMutationWorkspace(&workspace);
   const auto mount_status = volume.Mount(
@@ -396,19 +409,20 @@ int main(int argc, char** argv) {
     const uint8_t crossing_write[] = {'M', 'N'};
     const uint64_t boundary = ooos::module::kOofsV1BitmapGroupBlocks *
                               ooos::module::kOofsV1FilesystemBlockBytes;
+    const uint64_t write_offset = 2 * boundary - 1;
     if (!Check(volume.CreateFile(1, multi_name, sizeof(multi_name), &object_id,
                                  &revision) ==
                    ooos::module::OofsVolumeStatus::kOk,
                "multi-extent file create failed") ||
-        !Check(volume.WriteRange(object_id, boundary - 1, crossing_write,
+        !Check(volume.WriteRange(object_id, write_offset, crossing_write,
                                  sizeof(crossing_write), revision, &revision,
                                  &size) ==
                    ooos::module::OofsVolumeStatus::kOk,
-               "multi-extent boundary write failed") ||
-        !Check(size == boundary + 1, "multi-extent file size differs")) {
+               "three-extent write failed") ||
+        !Check(size == 2 * boundary + 1, "three-extent file size differs")) {
       return 1;
     }
-    std::cout << "PASS oofs.multi_extent_write\n";
+    std::cout << "PASS oofs.three_extent_write\n";
     return 0;
   }
 
@@ -416,21 +430,22 @@ int main(int argc, char** argv) {
     const uint8_t multi_name[] = {'m', 'u', 'l', 't', 'i'};
     const uint64_t boundary = ooos::module::kOofsV1BitmapGroupBlocks *
                               ooos::module::kOofsV1FilesystemBlockBytes;
+    const uint64_t write_offset = 2 * boundary - 1;
     ooos::module::OofsReadOnlyEntry entry{};
     uint8_t crossing_read[2]{};
     uint32_t bytes_read = 0;
     if (!Check(volume.Lookup(1, multi_name, sizeof(multi_name), &entry) ==
                    ooos::module::OofsVolumeStatus::kOk,
                "multi-extent file lookup after restart failed") ||
-        !Check(entry.logical_size == boundary + 1,
-               "multi-extent file size after restart differs") ||
-        !Check(volume.ReadRange(entry.object_id, boundary - 1, crossing_read,
+        !Check(entry.logical_size == 2 * boundary + 1,
+               "three-extent file size after restart differs") ||
+        !Check(volume.ReadRange(entry.object_id, write_offset, crossing_read,
                                 sizeof(crossing_read), &bytes_read) ==
                    ooos::module::OofsVolumeStatus::kOk,
-               "multi-extent boundary read failed") ||
+               "three-extent boundary read failed") ||
         !Check(bytes_read == sizeof(crossing_read) && crossing_read[0] == 'M' &&
                    crossing_read[1] == 'N',
-               "multi-extent boundary data differs")) {
+               "three-extent boundary data differs")) {
       return 1;
     }
     uint64_t revision = entry.revision;
@@ -439,11 +454,11 @@ int main(int argc, char** argv) {
     if (!Check(volume.Resize(entry.object_id, kShrinkSize, revision, &revision,
                              &size) ==
                    ooos::module::OofsVolumeStatus::kOk,
-               "multi-extent shrink failed") ||
-        !Check(size == kShrinkSize, "multi-extent shrink size differs")) {
+               "three-extent shrink failed") ||
+        !Check(size == kShrinkSize, "three-extent shrink size differs")) {
       return 1;
     }
-    std::cout << "PASS oofs.multi_extent_shrink\n";
+    std::cout << "PASS oofs.three_extent_shrink\n";
     return 0;
   }
 

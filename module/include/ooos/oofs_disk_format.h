@@ -15,6 +15,9 @@ constexpr uint32_t kOofsV1DirectoryKeyBytes = 40;
 constexpr uint32_t kOofsV1DirectoryValueBytes = 8;
 constexpr uint32_t kOofsV1ExtentKeyBytes = 16;
 constexpr uint32_t kOofsV1ExtentValueBytes = 16;
+constexpr uint32_t kOofsV1ExtentLeafCapacity =
+    (kOofsV1FilesystemBlockBytes - kOofsV1BtreePageHeaderBytes) /
+    (kOofsV1ExtentKeyBytes + kOofsV1ExtentValueBytes);
 constexpr uint32_t kOofsV1BitmapKeyBytes = 8;
 constexpr uint32_t kOofsV1BitmapValueBytes = 8;
 constexpr uint32_t kOofsV1BitmapHeaderBytes = 16;
@@ -22,6 +25,11 @@ constexpr uint32_t kOofsV1BitmapPayloadBytes =
     kOofsV1FilesystemBlockBytes - kOofsV1BitmapHeaderBytes;
 constexpr uint64_t kOofsV1BitmapGroupBlocks =
     static_cast<uint64_t>(kOofsV1BitmapPayloadBytes) * 8;
+constexpr uint64_t kOofsV1MaximumMutableFileBlocks =
+    static_cast<uint64_t>(kOofsV1ExtentLeafCapacity) *
+    kOofsV1BitmapGroupBlocks;
+constexpr uint64_t kOofsV1MaximumMutableFileBytes =
+    kOofsV1MaximumMutableFileBlocks * kOofsV1FilesystemBlockBytes;
 constexpr uint32_t kOofsV1JournalMaximumImages = 14;
 
 enum class OofsV1TreeKind : uint8_t {

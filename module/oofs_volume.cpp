@@ -5,6 +5,44 @@
 namespace ooos::module {
 namespace {
 
+template <typename T>
+class MutationBuffer {
+ public:
+  explicit MutationBuffer(OofsMutationWorkspace* workspace)
+      : workspace_(workspace) {}
+
+  bool Initialize(uint64_t count) {
+    if (count > UINT64_MAX / sizeof(T)) return false;
+    size_ = count * sizeof(T);
+    if (size_ == 0) return true;
+    if (workspace_ != nullptr && workspace_->allocate != nullptr &&
+        workspace_->free != nullptr) {
+      memory_ = static_cast<T*>(
+          workspace_->allocate(workspace_->allocator_context, size_));
+    }
+    return memory_ != nullptr;
+  }
+
+  ~MutationBuffer() {
+    if (memory_ != nullptr && workspace_->free != nullptr)
+      workspace_->free(workspace_->allocator_context, memory_, size_);
+  }
+
+  MutationBuffer(const MutationBuffer&) = delete;
+  MutationBuffer& operator=(const MutationBuffer&) = delete;
+
+  T* begin() const { return memory_; }
+  T* end() const {
+    return memory_ == nullptr ? nullptr : memory_ + size_ / sizeof(T);
+  }
+  T& operator[](uint64_t index) const { return memory_[index]; }
+
+ private:
+  OofsMutationWorkspace* workspace_;
+  uint64_t size_ = 0;
+  T* memory_ = nullptr;
+};
+
 bool ValidName(const uint8_t* name, uint8_t length) {
   if (name == nullptr || length == 0 || length > 31 ||
       (length == 1 && name[0] == '.') ||
@@ -297,7 +335,7 @@ OofsVolumeStatus OofsVolume::WriteRange(
   }
   if (workspace_ == nullptr) return OofsVolumeStatus::kUnsupported;
   if (offset + length > kOofsV1MaximumMutableFileBytes)
-    return OofsVolumeStatus::kUnsupported;
+    return OofsVolumeStatus::kTransactionTooLarge;
 
   // Resolve the current size here; ReplaceFileData checks the revision again
   // immediately before it plans and commits the COW replacement.
@@ -336,7 +374,7 @@ OofsVolumeStatus OofsVolume::WriteRange(
     if (object.kind != 2) return OofsVolumeStatus::kInvalidArgument;
     if (object.revision != expected_revision) return OofsVolumeStatus::kConflict;
     if (object.logical_size > kOofsV1MaximumMutableFileBytes)
-      return OofsVolumeStatus::kUnsupported;
+      return OofsVolumeStatus::kMalformed;
     for (uint32_t byte = 0; byte < sizeof(object_value); ++byte)
       object_value[byte] = record[object_page.key_bytes + byte];
     found_object = true;
@@ -357,7 +395,7 @@ OofsVolumeStatus OofsVolume::Resize(uint64_t object_id, uint64_t new_size,
       committed_size == nullptr ||
       new_size > kOofsV1MaximumMutableFileBytes) {
     return new_size > kOofsV1MaximumMutableFileBytes
-               ? OofsVolumeStatus::kUnsupported
+               ? OofsVolumeStatus::kTransactionTooLarge
                : OofsVolumeStatus::kInvalidArgument;
   }
   if (workspace_ == nullptr) return OofsVolumeStatus::kUnsupported;
@@ -422,8 +460,10 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   if (object.logical_size > kOofsV1MaximumMutableFileBytes)
     return OofsVolumeStatus::kUnsupported;
   if (object.revision == UINT64_MAX) return OofsVolumeStatus::kNoSpace;
+  if (workspace_->allocate == nullptr || workspace_->free == nullptr)
+    return OofsVolumeStatus::kUnsupported;
 
-  OofsV1ExtentView old_extents[kOofsV1MaximumMutableFileExtents]{};
+  MutationBuffer<OofsV1ExtentView> old_extents(workspace_);
   uint32_t old_extent_count = 0;
   uint64_t old_logical_bytes = 0;
   uint64_t extent_leaf = 0;
@@ -442,6 +482,14 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
       return OofsVolumeStatus::kMalformed;
     }
     for (uint32_t index = 0; index < extent_page.entry_count; ++index) {
+      const uint8_t* item =
+          extent_page.entries + index * extent_page.entry_stride;
+      if (ooos::wire::Read64(item) == object_id) ++old_extent_count;
+    }
+    if (!old_extents.Initialize(old_extent_count))
+      return OofsVolumeStatus::kNoSpace;
+    old_extent_count = 0;
+    for (uint32_t index = 0; index < extent_page.entry_count; ++index) {
       const uint8_t* item = extent_page.entries + index * extent_page.entry_stride;
       if (ooos::wire::Read64(item) != object_id) continue;
       OofsV1ExtentView extent{};
@@ -451,10 +499,10 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
           OofsDiskStatus::kOk) {
         return OofsVolumeStatus::kMalformed;
       }
-      if (old_extent_count == kOofsV1MaximumMutableFileExtents ||
-          extent.logical_offset != old_logical_bytes ||
+      if (extent.logical_offset != old_logical_bytes ||
+          old_logical_bytes > object.logical_size ||
           extent.logical_bytes > object.logical_size - old_logical_bytes) {
-        return OofsVolumeStatus::kUnsupported;
+        return OofsVolumeStatus::kMalformed;
       }
       old_extents[old_extent_count++] = extent;
       old_logical_bytes += extent.logical_bytes;
@@ -466,6 +514,8 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
         extent_page.right_sibling != 0) {
       return OofsVolumeStatus::kUnsupported;
     }
+  } else if (!old_extents.Initialize(0)) {
+    return OofsVolumeStatus::kNoSpace;
   }
   if (old_logical_bytes != object.logical_size ||
       (object.logical_size == 0) != (old_extent_count == 0))
@@ -473,7 +523,15 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
 
   if (catalog.allocation_bitmap_root == 0)
     return OofsVolumeStatus::kUnsupported;
-  auto& bitmap_states = workspace_->bitmap_states;
+  const uint64_t bitmap_group_count =
+      1 + (volume_block_count_ - 1) / kOofsV1BitmapGroupBlocks;
+  const uint32_t bitmap_state_capacity = static_cast<uint32_t>(
+      bitmap_group_count < kOofsV1MutationMaximumBitmapStates
+          ? bitmap_group_count
+          : kOofsV1MutationMaximumBitmapStates);
+  MutationBuffer<OofsMutationWorkspace::BitmapState> bitmap_states(workspace_);
+  if (!bitmap_states.Initialize(bitmap_state_capacity))
+    return OofsVolumeStatus::kNoSpace;
   for (OofsMutationWorkspace::BitmapState& state : bitmap_states) {
     state.occupied = false;
     state.dirty = false;
@@ -522,7 +580,7 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
       }
     }
     if (free_state == nullptr) {
-      bitmap_status = OofsVolumeStatus::kUnsupported;
+      bitmap_status = OofsVolumeStatus::kTransactionTooLarge;
       return false;
     }
     free_state->occupied = false;
@@ -560,7 +618,7 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   };
   auto allocate_run = [&](uint32_t block_count, uint64_t* allocated_block) {
     if (allocated_block == nullptr || block_count == 0 ||
-        block_count > kOofsV1MaximumMutableFileBlocks) {
+        block_count > kOofsV1BitmapGroupBlocks) {
       bitmap_status = OofsVolumeStatus::kInvalidArgument;
       return false;
     }
@@ -607,19 +665,25 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
     uint64_t logical_bytes;
     uint32_t block_count;
   };
-  NewDataExtent new_extents[kOofsV1MaximumMutableFileExtents]{};
   uint32_t new_extent_count = 0;
-  const uint32_t new_data_blocks =
-      new_size == 0
+  const uint64_t rounded_new_blocks =
+      new_size / kOofsV1FilesystemBlockBytes +
+      (new_size % kOofsV1FilesystemBlockBytes != 0 ? 1 : 0);
+  const uint32_t new_data_blocks = static_cast<uint32_t>(rounded_new_blocks);
+  const uint32_t new_extent_capacity =
+      new_data_blocks == 0
           ? 0
-          : static_cast<uint32_t>((new_size +
-                                   kOofsV1FilesystemBlockBytes - 1) /
-                                  kOofsV1FilesystemBlockBytes);
+          : static_cast<uint32_t>(
+                1 + (static_cast<uint64_t>(new_data_blocks) - 1) /
+                        kOofsV1BitmapGroupBlocks);
+  if (new_extent_capacity > kOofsV1ExtentLeafCapacity)
+    return OofsVolumeStatus::kTransactionTooLarge;
+  MutationBuffer<NewDataExtent> new_extents(workspace_);
+  if (!new_extents.Initialize(new_extent_capacity))
+    return OofsVolumeStatus::kNoSpace;
   uint32_t blocks_left = new_data_blocks;
   uint64_t logical_block = 0;
   while (blocks_left != 0) {
-    if (new_extent_count == kOofsV1MaximumMutableFileExtents)
-      return OofsVolumeStatus::kUnsupported;
     const uint32_t run_blocks =
         blocks_left > kOofsV1BitmapGroupBlocks
             ? static_cast<uint32_t>(kOofsV1BitmapGroupBlocks)

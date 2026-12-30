@@ -43,16 +43,15 @@ This file tracks concrete readability and maintenance work. It complements
   and block-service boundary.
 - `OofsVolume` owns journaled storage mutations and refreshes the read view only
   after durable completion. It streams copy-on-write data through a 4 KiB
-  workspace and supports up to two extents across bitmap groups. Bitmap scans
-  evict clean pages from a bounded cache; all dirty bitmap pages enter the
-  same journal plan. The extent and bitmap indexes remain single-leaf trees,
-  and the formatter establishes all bitmap groups at format time. The OOFS
-  service allocates one
-  heap-backed mutation workspace at startup and shares it across mounts. A
-  volume without a supplied workspace rejects mutations. Preserve request
-  serialization or add per-request workspaces before introducing concurrent
-  dispatch. Do not duplicate disk parsing or allocation policy in the IPC
-  service adapter.
+  workspace. Extent descriptors and per-mutation bitmap images are allocated
+  through the caller's allocator and freed after the operation; the bitmap
+  image count is bounded by the journal's 14-image budget. The extent and
+  bitmap indexes remain single-leaf trees, and the formatter establishes all
+  bitmap groups at format time. The OOFS service owns the allocator arena and
+  shares its mutation workspace across mounted volumes. A volume without
+  allocator callbacks rejects mutations. Preserve request serialization or
+  add per-request workspaces before introducing concurrent dispatch. Do not
+  duplicate disk parsing or allocation policy in the IPC service adapter.
 - `ValidateFilesystemV2Request` rejects opcode/header/payload mismatches before
   dispatch. CreateFile and CreateDirectory allow a zero parent revision while
   write/resize still require a nonzero object revision; preserve that boundary
