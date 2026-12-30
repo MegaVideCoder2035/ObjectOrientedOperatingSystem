@@ -14,6 +14,12 @@ enum VfsRequiredPermission : uint8_t {
   kVfsNeedsExecute = 1 << 2,
 };
 
+constexpr bool IsValidVfsPermissionMask(uint8_t permissions) {
+  constexpr uint8_t kKnownPermissions =
+      kVfsNeedsRead | kVfsNeedsWrite | kVfsNeedsExecute;
+  return (permissions & static_cast<uint8_t>(~kKnownPermissions)) == 0;
+}
+
 // Required rights for operations before persisted per-object grants exist.
 // VFS applies these against the configured weakest-token implicit grant.
 constexpr uint8_t RequiredPermissions(VfsObjectOperation operation) {

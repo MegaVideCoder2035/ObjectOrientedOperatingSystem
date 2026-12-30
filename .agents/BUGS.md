@@ -1176,3 +1176,8 @@ behavior was not exercised in QEMU during this review.
 - Unit coverage pins the required rights for every v4 operation and checks
   unknown operation values fail closed. Full kernel check passes with the live
   VFS and persistent two-volume boot.
+- Finding 104 (fixed): the shared-rights helper ignored unknown bits in its
+  required-permission mask. Current mappings only generate known bits, but a
+  future caller could otherwise pass an invalid mask that evaluated as no
+  required rights. Added a constexpr known-bit validator and tests for empty,
+  complete, and malformed masks. The full host suite passes.

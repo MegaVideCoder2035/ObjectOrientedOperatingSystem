@@ -339,6 +339,11 @@ int BackendCanRejectStaleToken() {
 }
 
 int OperationPermissionMapping() {
+  OOOS_CHECK(IsValidVfsPermissionMask(kVfsNeedsNoPermission));
+  OOOS_CHECK(IsValidVfsPermissionMask(kVfsNeedsRead | kVfsNeedsWrite |
+                                      kVfsNeedsExecute));
+  OOOS_CHECK(!IsValidVfsPermissionMask(0x80));
+  OOOS_CHECK(!IsValidVfsPermissionMask(kVfsNeedsRead | 0x80));
   struct Case {
     VfsObjectOperation operation;
     uint8_t required;

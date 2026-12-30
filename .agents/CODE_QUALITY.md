@@ -617,3 +617,7 @@ process snapshots. Close operations remain possible for an owned token so
 clients can release capabilities. The current implicit weakest-token grants
 are a deliberate bootstrap stage; do not claim per-object isolation until VFS
 loads and checks persisted grant fields.
+
+Validate combined permission masks before evaluating them. Unknown bits must
+deny the request instead of being ignored as if no rights were requested;
+cover helper-level malformed masks as well as unknown operation enum values.

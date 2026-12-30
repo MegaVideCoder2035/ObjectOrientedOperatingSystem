@@ -539,6 +539,7 @@ bool HasEffectiveVfsPermission(uint64_t sender,
 }
 
 bool HasEffectiveVfsPermissions(uint64_t sender, uint8_t required) {
+  if (!ooos::module::IsValidVfsPermissionMask(required)) return false;
   return ((required & ooos::module::kVfsNeedsRead) == 0 ||
           HasEffectiveVfsPermission(sender, ooos::PermissionKind::kRead)) &&
          ((required & ooos::module::kVfsNeedsWrite) == 0 ||
