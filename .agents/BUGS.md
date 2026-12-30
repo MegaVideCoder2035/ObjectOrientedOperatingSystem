@@ -1041,4 +1041,5 @@ behavior was not exercised in QEMU during this review.
   named wire-width constant for this payload, and a protocol test checks exact
   width plus undersized-buffer rejection. Both OOFS volumes pass the QEMU
   mount, seed/read, and restart checks; the configuration volume retains both
-  files and the storage volume retains the VFS proof file.
+  seeded account files and a VFS-created proof file, and the storage volume
+  retains its VFS-created proof file.

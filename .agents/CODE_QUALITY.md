@@ -34,6 +34,10 @@ This file tracks concrete readability and maintenance work. It complements
   buffer, and a protocol test checks successful round-trip and short-buffer
   rejection. Derive stored filename lengths from the string definitions so
   lookup and persistence cannot silently target truncated names.
+- The QEMU storage smoke uses one `VerifyPersistentFile` helper on both the
+  regular storage mount and `/configuration`. Keep create/write/read/close
+  checks identical across mount routes so a second-volume regression cannot
+  pass on lookup alone.
 - Filesystem v2 mount helpers reject zero-length and overflowing block ranges,
   but device capability and partition-bound checks still belong to the driver
   and block-service boundary.

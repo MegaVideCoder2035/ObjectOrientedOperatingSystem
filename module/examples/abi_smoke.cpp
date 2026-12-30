@@ -30,6 +30,7 @@ constexpr uint64_t kExpectedVirtioTestSectorCount =
     kOofsTestVolumeCount * kOofsTestVolumeSectorCount;
 constexpr char kConfigurationName[] = "configuration";
 constexpr char kUserDatabaseName[] = "users.oov";
+constexpr char kConfigurationProofName[] = "vfs-proof";
 constexpr uint32_t kVfsObjectComponentPayloadHeaderBytes =
     sizeof(uint32_t) + sizeof(uint8_t);
 
@@ -141,6 +142,115 @@ bool VfsObjectComponentCall(
   request.payload_length = kVfsObjectComponentPayloadHeaderBytes + name_length;
   request.payload = payload;
   return VfsObjectCall(send_handle, reply_receive, request, reply);
+}
+
+template <uint32_t kContentStorageBytes>
+bool VerifyPersistentFile(uint32_t send_handle, uint32_t reply_receive,
+                          uint32_t reply_endpoint,
+                          uint32_t first_request_id, uint32_t folder_id,
+                          const char* name,
+                          const char (&contents)[kContentStorageBytes]) {
+  constexpr uint32_t kContentBytes = kContentStorageBytes - 1;
+  if (kContentBytes == 0 ||
+      kContentBytes > ooos::module::kVfsObjectMaximumRangeBytes) {
+    return false;
+  }
+
+  uint32_t request_id = first_request_id;
+  ooos::module::VfsObjectReply reply{};
+  if (!VfsObjectComponentCall(
+          send_handle, reply_receive, reply_endpoint, request_id++,
+          ooos::module::VfsObjectOperation::kLookup, folder_id, name, &reply)) {
+    return false;
+  }
+
+  bool created = false;
+  if (reply.status == ooos::module::VfsObjectStatus::kNotFound) {
+    if (!VfsObjectComponentCall(
+            send_handle, reply_receive, reply_endpoint, request_id++,
+            ooos::module::VfsObjectOperation::kCreateFile, folder_id, name,
+            &reply) ||
+        reply.status != ooos::module::VfsObjectStatus::kOk) {
+      return false;
+    }
+    created = true;
+  } else if (reply.status != ooos::module::VfsObjectStatus::kOk ||
+             reply.payload_length !=
+                 ooos::module::kVfsObjectLookupResultBytes ||
+             reply.payload[0] != static_cast<uint8_t>(
+                 ooos::module::VfsObjectTargetKind::kFile)) {
+    return false;
+  }
+
+  if (!VfsObjectComponentCall(
+          send_handle, reply_receive, reply_endpoint, request_id++,
+          ooos::module::VfsObjectOperation::kOpen, folder_id, name, &reply) ||
+      reply.status != ooos::module::VfsObjectStatus::kOk ||
+      reply.payload_length != ooos::module::kVfsObjectOpenResultBytes) {
+    return false;
+  }
+  const uint64_t token = ooos::wire::Read64(reply.payload);
+  const uint64_t size = ooos::wire::Read64(reply.payload + 8);
+  const uint64_t revision = ooos::wire::Read64(reply.payload + 16);
+  if (token == 0 || revision == 0) return false;
+
+  if (created || size == 0) {
+    uint8_t write_payload[
+        ooos::module::kVfsObjectWriteRangeHeaderBytes + kContentBytes]{};
+    ooos::wire::Write64(write_payload, token);
+    ooos::wire::Write64(write_payload + 8, revision);
+    ooos::wire::Write64(write_payload + 16, 0);
+    for (uint32_t index = 0; index < kContentBytes; ++index)
+      write_payload[ooos::module::kVfsObjectWriteRangeHeaderBytes + index] =
+          static_cast<uint8_t>(contents[index]);
+    ooos::module::VfsObjectRequest write{};
+    write.version = ooos::module::kVfsObjectProtocolVersion;
+    write.request_id = request_id++;
+    write.operation = ooos::module::VfsObjectOperation::kWriteRange;
+    write.reply_endpoint = reply_endpoint;
+    write.payload_length = sizeof(write_payload);
+    write.payload = write_payload;
+    if (!VfsObjectCall(send_handle, reply_receive, write, &reply) ||
+        reply.status != ooos::module::VfsObjectStatus::kOk ||
+        reply.payload_length != ooos::module::kVfsObjectMutationResultBytes) {
+      return false;
+    }
+  } else if (size != kContentBytes) {
+    return false;
+  }
+
+  uint8_t read_payload[ooos::module::kVfsObjectReadRangeRequestBytes]{};
+  ooos::wire::Write64(read_payload, token);
+  ooos::wire::Write64(read_payload + 8, 0);
+  ooos::wire::Write32(read_payload + 16, kContentBytes);
+  ooos::module::VfsObjectRequest read{};
+  read.version = ooos::module::kVfsObjectProtocolVersion;
+  read.request_id = request_id++;
+  read.operation = ooos::module::VfsObjectOperation::kReadRange;
+  read.reply_endpoint = reply_endpoint;
+  read.payload_length = sizeof(read_payload);
+  read.payload = read_payload;
+  if (!VfsObjectCall(send_handle, reply_receive, read, &reply) ||
+      reply.status != ooos::module::VfsObjectStatus::kOk ||
+      reply.payload_length != kContentBytes) {
+    return false;
+  }
+  for (uint32_t index = 0; index < kContentBytes; ++index) {
+    if (reply.payload[index] != static_cast<uint8_t>(contents[index]))
+      return false;
+  }
+
+  uint8_t close_payload[ooos::module::kVfsObjectTokenBytes]{};
+  ooos::wire::Write64(close_payload, token);
+  ooos::module::VfsObjectRequest close{};
+  close.version = ooos::module::kVfsObjectProtocolVersion;
+  close.request_id = request_id;
+  close.operation = ooos::module::VfsObjectOperation::kClose;
+  close.reply_endpoint = reply_endpoint;
+  close.payload_length = sizeof(close_payload);
+  close.payload = close_payload;
+  return VfsObjectCall(send_handle, reply_receive, close, &reply) &&
+         reply.status == ooos::module::VfsObjectStatus::kOk;
 }
 
 bool VfsObjectListCall(uint32_t send_handle, uint32_t reply_receive,
@@ -1169,102 +1279,17 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
           ooos::module::VfsObjectTargetKind::kFile))
     Fail();
 
-  constexpr char kProofName[] = "proof";
-  constexpr char kProofContents[] = "OOOS disk survived restart\n";
-  ooos::module::VfsObjectReply proof_reply{};
-  if (!VfsObjectComponentCall(
-          vfs_send, reply_receive, reply_endpoint, 0x50535404u,
-          ooos::module::VfsObjectOperation::kLookup, storage_reply.folder,
-          kProofName, &proof_reply)) {
-    Fail();
-  }
-  bool new_proof = false;
-  if (proof_reply.status == ooos::module::VfsObjectStatus::kNotFound) {
-    if (!VfsObjectComponentCall(
-            vfs_send, reply_receive, reply_endpoint, 0x50535405u,
-            ooos::module::VfsObjectOperation::kCreateFile,
-            storage_reply.folder, kProofName, &proof_reply)) {
-      Fail();
-    }
-    if (proof_reply.status != ooos::module::VfsObjectStatus::kOk) Fail();
-    new_proof = true;
-  } else if (proof_reply.status != ooos::module::VfsObjectStatus::kOk ||
-             proof_reply.payload_length !=
-                 ooos::module::kVfsObjectLookupResultBytes ||
-             proof_reply.payload[0] != static_cast<uint8_t>(
-                 ooos::module::VfsObjectTargetKind::kFile)) {
-    Fail();
-  }
-
-  const bool proof_opened = VfsObjectComponentCall(
-      vfs_send, reply_receive, reply_endpoint, 0x50535406u,
-      ooos::module::VfsObjectOperation::kOpen, storage_reply.folder,
-      kProofName, &proof_reply);
-  if (!proof_opened ||
-      proof_reply.status != ooos::module::VfsObjectStatus::kOk ||
-      proof_reply.payload_length != ooos::module::kVfsObjectOpenResultBytes) {
-    Fail();
-  }
-  const uint64_t proof_token = ooos::wire::Read64(proof_reply.payload);
-  const uint64_t proof_size = ooos::wire::Read64(proof_reply.payload + 8);
-  const uint64_t proof_revision = ooos::wire::Read64(proof_reply.payload + 16);
-  if (proof_token == 0) Fail();
-
-  if (new_proof || proof_size == 0) {
-    uint8_t write_payload[ooos::module::kVfsObjectWriteRangeHeaderBytes +
-                          sizeof(kProofContents) - 1]{};
-    ooos::wire::Write64(write_payload, proof_token);
-    ooos::wire::Write64(write_payload + 8, proof_revision);
-    ooos::wire::Write64(write_payload + 16, 0);
-    for (uint32_t index = 0; index < sizeof(kProofContents) - 1; ++index)
-      write_payload[ooos::module::kVfsObjectWriteRangeHeaderBytes + index] =
-          static_cast<uint8_t>(kProofContents[index]);
-    ooos::module::VfsObjectRequest write{};
-    write.version = ooos::module::kVfsObjectProtocolVersion;
-    write.request_id = 0x50535407u;
-    write.operation = ooos::module::VfsObjectOperation::kWriteRange;
-    write.reply_endpoint = reply_endpoint;
-    write.payload_length = sizeof(write_payload);
-    write.payload = write_payload;
-    if (!VfsObjectCall(vfs_send, reply_receive, write, &proof_reply) ||
-        proof_reply.status != ooos::module::VfsObjectStatus::kOk) {
-      Fail();
-    }
-  } else if (proof_size != sizeof(kProofContents) - 1) {
-    Fail();
-  }
-
-  uint8_t read_payload[ooos::module::kVfsObjectReadRangeRequestBytes]{};
-  ooos::wire::Write64(read_payload, proof_token);
-  ooos::wire::Write64(read_payload + 8, 0);
-  ooos::wire::Write32(read_payload + 16, sizeof(kProofContents) - 1);
-  ooos::module::VfsObjectRequest read{};
-  read.version = ooos::module::kVfsObjectProtocolVersion;
-  read.request_id = 0x50535408u;
-  read.operation = ooos::module::VfsObjectOperation::kReadRange;
-  read.reply_endpoint = reply_endpoint;
-  read.payload_length = sizeof(read_payload);
-  read.payload = read_payload;
-  if (!VfsObjectCall(vfs_send, reply_receive, read, &proof_reply) ||
-      proof_reply.status != ooos::module::VfsObjectStatus::kOk ||
-      proof_reply.payload_length != sizeof(kProofContents) - 1) {
-    Fail();
-  }
-  for (uint32_t index = 0; index < sizeof(kProofContents) - 1; ++index) {
-    if (proof_reply.payload[index] !=
-        static_cast<uint8_t>(kProofContents[index])) Fail();
-  }
-  uint8_t close_payload[ooos::module::kVfsObjectTokenBytes]{};
-  ooos::wire::Write64(close_payload, proof_token);
-  ooos::module::VfsObjectRequest close{};
-  close.version = ooos::module::kVfsObjectProtocolVersion;
-  close.request_id = 0x50535409u;
-  close.operation = ooos::module::VfsObjectOperation::kClose;
-  close.reply_endpoint = reply_endpoint;
-  close.payload_length = sizeof(close_payload);
-  close.payload = close_payload;
-  if (!VfsObjectCall(vfs_send, reply_receive, close, &proof_reply) ||
-      proof_reply.status != ooos::module::VfsObjectStatus::kOk) {
+  constexpr char kStorageProofName[] = "proof";
+  constexpr char kStorageProofContents[] = "OOOS disk survived restart\n";
+  constexpr char kConfigurationProofContents[] =
+      "OOOS configuration volume survived restart\n";
+  if (!VerifyPersistentFile(vfs_send, reply_receive, reply_endpoint,
+                            0x50535404u, storage_reply.folder,
+                            kStorageProofName, kStorageProofContents) ||
+      !VerifyPersistentFile(vfs_send, reply_receive, reply_endpoint,
+                            0x50535420u, configuration_reply.folder,
+                            kConfigurationProofName,
+                            kConfigurationProofContents)) {
     Fail();
   }
   (void)Call(kClose, vfs_send);
