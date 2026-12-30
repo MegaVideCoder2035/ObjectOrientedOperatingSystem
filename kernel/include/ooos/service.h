@@ -23,6 +23,7 @@ enum class ServiceStatus {
   kPermissionDenied,
   kAlreadyMounted,
   kInvalidMount,
+  kDirectoryNotEmpty,
 };
 
 enum class FolderRequest : uint8_t {

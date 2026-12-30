@@ -244,8 +244,10 @@ Namespace and range payloads are also encoded:
   endpoint u32, first logical block u64, logical block count u64. The codec
   rejects zero endpoint/count and range overflow; the driver still verifies
   device authority and partition bounds. Unmount and Sync carry no payload.
-- `Remove` carries no payload; target object and source parent are in the
-  common header.
+- `Remove` carries one component payload: name length u8 and name bytes. Target
+  object ID, source parent ID, and expected object revision are in the common
+  header. The filesystem service rechecks the parent/name/object/revision
+  tuple before deleting the directory index and object record atomically.
 
 The request validator enforces header/payload combinations. Unused object,
 parent, revision, offset, and transaction fields are zero. Lookup uses a zero

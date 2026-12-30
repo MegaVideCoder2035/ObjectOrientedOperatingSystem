@@ -2160,4 +2160,100 @@ OofsVolumeStatus OofsVolume::Move(
   return OofsVolumeStatus::kOk;
 }
 
+OofsVolumeStatus OofsVolume::Remove(uint64_t parent_id, const uint8_t* name,
+                                    uint8_t name_length, uint64_t object_id,
+                                    uint64_t expected_revision) {
+  if (!reader_.mounted() || parent_id == 0 || object_id == 0 ||
+      expected_revision == 0 || !ValidName(name, name_length)) {
+    return OofsVolumeStatus::kInvalidArgument;
+  }
+  OofsReadOnlyEntry entry{};
+  const OofsReadOnlyStatus lookup =
+      reader_.Lookup(parent_id, name, name_length, &entry);
+  if (lookup != OofsReadOnlyStatus::kOk) return MapReaderStatus(lookup);
+  if (entry.object_id != object_id || entry.revision != expected_revision)
+    return OofsVolumeStatus::kConflict;
+  if (entry.kind == 1) {
+    OofsReadOnlyEntry child{};
+    uint16_t count = 0;
+    uint64_t next_cursor = 0;
+    const OofsReadOnlyStatus enumerated =
+        reader_.Enumerate(object_id, 0, 1, &child, 1, &count, &next_cursor);
+    if (enumerated == OofsReadOnlyStatus::kOk && count != 0)
+      return OofsVolumeStatus::kDirectoryNotEmpty;
+    if (enumerated != OofsReadOnlyStatus::kEnd &&
+        enumerated != OofsReadOnlyStatus::kOk) {
+      return MapReaderStatus(enumerated);
+    }
+  } else if (entry.kind != 2 || entry.logical_size != 0) {
+    return OofsVolumeStatus::kUnsupported;
+  }
+  if (workspace_ == nullptr) return OofsVolumeStatus::kUnsupported;
+
+  MutationBuffer<uint8_t> catalog_buffer(workspace_);
+  MutationBuffer<uint8_t> object_buffer(workspace_);
+  MutationBuffer<uint8_t> directory_buffer(workspace_);
+  if (!catalog_buffer.Initialize(kOofsV1FilesystemBlockBytes) ||
+      !object_buffer.Initialize(kOofsV1FilesystemBlockBytes) ||
+      !directory_buffer.Initialize(kOofsV1FilesystemBlockBytes)) {
+    return OofsVolumeStatus::kNoSpace;
+  }
+  uint8_t* catalog_image = catalog_buffer.begin();
+  if (!ReadVolumeBlock(kOofsV1RootCatalogBlock, catalog_image))
+    return OofsVolumeStatus::kIoError;
+  OofsV1RootCatalogView catalog{};
+  if (DecodeOofsV1RootCatalog(catalog_image, volume_block_count_, &catalog) !=
+          OofsDiskStatus::kOk ||
+      catalog.generation == UINT64_MAX) {
+    return OofsVolumeStatus::kMalformed;
+  }
+  const uint64_t generation = catalog.generation + 1;
+  uint8_t object_key[sizeof(uint64_t)]{};
+  ooos::wire::Write64(object_key, object_id);
+  uint64_t object_leaf = 0;
+  uint8_t* object_image = object_buffer.begin();
+  if (!FindLeaf(catalog.object_root, OofsV1TreeKind::kObject, object_key,
+                sizeof(object_key), &object_leaf, object_image)) {
+    return OofsVolumeStatus::kMalformed;
+  }
+  uint8_t directory_key[kOofsV1DirectoryKeyBytes]{};
+  ooos::wire::Write64(directory_key, parent_id);
+  directory_key[8] = name_length;
+  for (uint32_t index = 0; index < name_length; ++index)
+    directory_key[9 + index] = name[index];
+  uint64_t directory_leaf = 0;
+  uint8_t* directory_image = directory_buffer.begin();
+  if (!FindLeaf(catalog.directory_root, OofsV1TreeKind::kDirectory,
+                directory_key, sizeof(directory_key), &directory_leaf,
+                directory_image)) {
+    return OofsVolumeStatus::kMalformed;
+  }
+  if (!RemoveLeafEntry(object_image, object_leaf, volume_block_count_,
+                       catalog.generation, generation,
+                       OofsV1TreeKind::kObject, object_key,
+                       sizeof(object_key), kOofsV1ObjectValueBytes) ||
+      !RemoveLeafEntry(directory_image, directory_leaf, volume_block_count_,
+                       catalog.generation, generation,
+                       OofsV1TreeKind::kDirectory, directory_key,
+                       sizeof(directory_key), kOofsV1DirectoryValueBytes)) {
+    return OofsVolumeStatus::kMalformed;
+  }
+  ooos::wire::Write64(catalog_image + 8, generation);
+  OofsMetadataPlan plan;
+  if (plan.Initialize(volume_block_count_) != OofsMetadataPlanStatus::kOk ||
+      plan.AddReplacement(kOofsV1RootCatalogBlock, catalog_image) !=
+          OofsMetadataPlanStatus::kOk ||
+      plan.AddReplacement(object_leaf, object_image) !=
+          OofsMetadataPlanStatus::kOk ||
+      plan.AddReplacement(directory_leaf, directory_image) !=
+          OofsMetadataPlanStatus::kOk) {
+    return OofsVolumeStatus::kTransactionTooLarge;
+  }
+  const OofsVolumeStatus status = MapJournalStatus(journal_.Commit(plan));
+  if (status != OofsVolumeStatus::kOk) return status;
+  return RefreshReader() == OofsVolumeStatus::kOk
+             ? OofsVolumeStatus::kOk
+             : OofsVolumeStatus::kOutcomeUnknown;
+}
+
 }  // namespace ooos::module

@@ -198,6 +198,8 @@ int main(int argc, char** argv) {
     constexpr uint8_t kChildName[] = {'c', 'h', 'i', 'l', 'd'};
     constexpr uint8_t kOldFileName[] = {'o', 'l', 'd'};
     constexpr uint8_t kNewFileName[] = {'n', 'e', 'w'};
+    constexpr uint8_t kEmptyDirectoryName[] = {'e', 'm', 'p', 't', 'y', '-', 'd', 'i', 'r'};
+    constexpr uint8_t kEmptyFileName[] = {'e', 'm', 'p', 't', 'y', '-', 'f', 'i', 'l', 'e'};
     uint64_t source_id = 0;
     uint64_t destination_id = 0;
     uint64_t child_id = 0;
@@ -268,6 +270,41 @@ int main(int argc, char** argv) {
                    .c_str())) {
       return 1;
     }
+    uint64_t empty_directory_id = 0;
+    uint64_t empty_directory_revision = 0;
+    uint64_t empty_file_id = 0;
+    uint64_t empty_file_revision = 0;
+    if (!Check(volume.CreateDirectory(1, kEmptyDirectoryName,
+                                      sizeof(kEmptyDirectoryName),
+                                      &empty_directory_id,
+                                      &empty_directory_revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "empty directory setup failed") ||
+        !Check(volume.CreateFile(1, kEmptyFileName, sizeof(kEmptyFileName),
+                                 &empty_file_id, &empty_file_revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "empty file setup failed")) {
+      return 1;
+    }
+    const auto nonempty_remove_status = volume.Remove(
+        destination_id, kMovedDirectoryName, sizeof(kMovedDirectoryName),
+        source_id, nested_directory_revision);
+    if (!Check(volume.Remove(1, kEmptyFileName, sizeof(kEmptyFileName),
+                             empty_file_id, empty_file_revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "empty file remove failed") ||
+        !Check(volume.Remove(1, kEmptyDirectoryName,
+                             sizeof(kEmptyDirectoryName), empty_directory_id,
+                             empty_directory_revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "empty directory remove failed") ||
+        !Check(nonempty_remove_status ==
+                   ooos::module::OofsVolumeStatus::kDirectoryNotEmpty,
+               ("nonempty directory remove returned status=" +
+                std::to_string(static_cast<uint32_t>(nonempty_remove_status)))
+                   .c_str())) {
+      return 1;
+    }
     std::cout << "PASS oofs.journaled_file_and_directory_move\n";
     return 0;
   }
@@ -280,6 +317,8 @@ int main(int argc, char** argv) {
     constexpr uint8_t kNewFileName[] = {'n', 'e', 'w'};
     constexpr uint8_t kMovedDirectoryName[] = {
         'm', 'o', 'v', 'e', 'd', '-', 's', 'o', 'u', 'r', 'c', 'e'};
+    constexpr uint8_t kEmptyDirectoryName[] = {'e', 'm', 'p', 't', 'y', '-', 'd', 'i', 'r'};
+    constexpr uint8_t kEmptyFileName[] = {'e', 'm', 'p', 't', 'y', '-', 'f', 'i', 'l', 'e'};
     ooos::module::OofsReadOnlyEntry source{};
     ooos::module::OofsReadOnlyEntry destination{};
     ooos::module::OofsReadOnlyEntry moved_file{};
@@ -291,6 +330,14 @@ int main(int argc, char** argv) {
                              sizeof(kRenamedSourceName), &source) ==
                    ooos::module::OofsVolumeStatus::kNotFound,
                "old directory path survived nested move") ||
+        !Check(volume.Lookup(1, kEmptyDirectoryName,
+                             sizeof(kEmptyDirectoryName), &source) ==
+                   ooos::module::OofsVolumeStatus::kNotFound,
+               "removed directory survived restart") ||
+        !Check(volume.Lookup(1, kEmptyFileName, sizeof(kEmptyFileName),
+                             &source) ==
+                   ooos::module::OofsVolumeStatus::kNotFound,
+               "removed file survived restart") ||
         !Check(volume.Lookup(1, kDestinationName, sizeof(kDestinationName),
                              &destination) ==
                    ooos::module::OofsVolumeStatus::kOk,

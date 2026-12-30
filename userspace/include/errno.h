@@ -28,6 +28,7 @@ int* __ooos_errno_location(void);
 #define EOVERFLOW 75
 #define ENAMETOOLONG 36
 #define ENOSYS 38
+#define ENOTEMPTY 39
 #define EROFS 30
 #define EAGAIN 11
 #define ERANGE 34

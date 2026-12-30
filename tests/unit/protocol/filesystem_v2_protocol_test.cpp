@@ -103,6 +103,25 @@ int MovePayloadCarriesBothNamesAndDestinationParent() {
   return 0;
 }
 
+int RemoveRequiresAValidComponentPayload() {
+  uint8_t payload[] = {4, 't', 'e', 's', 't'};
+  FilesystemV2Request request{};
+  request.operation = FilesystemV2Operation::kRemove;
+  request.mount_instance = 2;
+  request.reply_endpoint = 7;
+  request.object_id = 9;
+  request.parent_id = 3;
+  request.expected_revision = 4;
+  request.payload = payload;
+  request.payload_length = sizeof(payload);
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kOk);
+  request.payload_length = 1;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kMalformed);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -115,6 +134,8 @@ int main() {
        ReadRangeLengthUsesItsDeclaredWireWidth},
       {"filesystem_v2.move_payload_carries_source_and_destination",
        MovePayloadCarriesBothNamesAndDestinationParent},
+      {"filesystem_v2.remove_carries_component",
+       RemoveRequiresAValidComponentPayload},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

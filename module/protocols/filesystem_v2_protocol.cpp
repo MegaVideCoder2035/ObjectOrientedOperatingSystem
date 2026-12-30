@@ -14,7 +14,7 @@ bool ValidOperation(FilesystemV2Operation operation) {
 
 bool ValidStatus(FilesystemV2Status status) {
   return static_cast<uint8_t>(status) <=
-         static_cast<uint8_t>(FilesystemV2Status::kTableFull);
+         static_cast<uint8_t>(FilesystemV2Status::kDirectoryNotEmpty);
 }
 
 bool ValidEntryType(FilesystemV2EntryType type) {
@@ -154,7 +154,8 @@ FilesystemV2CodecStatus DecodeFilesystemV2Reply(
       length < kFilesystemV2ReplyHeaderBytes ||
       length > kFilesystemV2MaximumMessageBytes ||
       input[0] != kFilesystemV2ProtocolVersion ||
-      input[5] > static_cast<uint8_t>(FilesystemV2Status::kTableFull) ||
+      input[5] >
+          static_cast<uint8_t>(FilesystemV2Status::kDirectoryNotEmpty) ||
       input[46] > static_cast<uint8_t>(FilesystemV2EntryType::kFile)) {
     return FilesystemV2CodecStatus::kMalformed;
   }
@@ -298,12 +299,15 @@ FilesystemV2CodecStatus ValidateFilesystemV2Request(
       return DecodeFilesystemV2MovePayload(request.payload,
                                            request.payload_length, &move);
     }
-    case FilesystemV2Operation::kRemove:
-      return request.object_id != 0 && request.parent_id != 0 &&
-                     request.expected_revision != 0 && request.offset == 0
-                 ? ValidateFilesystemV2EmptyPayload(request.payload,
-                                                    request.payload_length)
-                 : FilesystemV2CodecStatus::kInvalidFrame;
+    case FilesystemV2Operation::kRemove: {
+      if (request.object_id == 0 || request.parent_id == 0 ||
+          request.expected_revision == 0 || request.offset != 0) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      FilesystemV2ComponentRequest component{};
+      return DecodeFilesystemV2ComponentPayload(
+          request.payload, request.payload_length, &component);
+    }
     case FilesystemV2Operation::kBegin: {
       const uint8_t* save_id = nullptr;
       return request.object_id == 0 && request.parent_id == 0 &&

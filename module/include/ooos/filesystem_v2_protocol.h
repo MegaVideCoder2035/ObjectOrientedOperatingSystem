@@ -55,6 +55,7 @@ enum class FilesystemV2Status : uint8_t {
   kOutcomeUnknown = 12,
   kInvalidMount = 13,
   kTableFull = 14,
+  kDirectoryNotEmpty = 15,
 };
 
 enum class FilesystemV2EntryType : uint8_t {

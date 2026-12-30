@@ -91,6 +91,7 @@ int StatusErrno(module::VfsObjectStatus status) {
     case module::VfsObjectStatus::kIoError: return EIO;
     case module::VfsObjectStatus::kReadOnly: return EROFS;
     case module::VfsObjectStatus::kTableFull: return EMFILE;
+    case module::VfsObjectStatus::kDirectoryNotEmpty: return ENOTEMPTY;
   }
   return EIO;
 }

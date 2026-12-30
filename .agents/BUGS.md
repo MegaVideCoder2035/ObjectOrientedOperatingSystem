@@ -146,23 +146,30 @@ Status: findings 8-12 are fixed on 2026-12-24.
 - **Root rename tests missed nested directory persistence.** Extend the image
   integration sequence to rename a directory, then move it under another
   directory and check the resulting tree after a fresh mount.
+- **Directory removal returned generic conflict for a nonempty directory.**
+  Keep a dedicated `DirectoryNotEmpty` result through OOFS, filesystem v2, and
+  VFS. The image test checks a populated directory is preserved while empty
+  files and directories are removed and remain absent after remount.
 
 ### Verification
 
-- `make -C tests test` passed, including the OOFS image move/remount/check
-  sequence and the filesystem v2 Move payload codec round-trip.
+- `make -C tests test` passed, including OOFS Move/Remove image remount checks,
+  populated-directory rejection, the FolderTree removal test, and filesystem
+  v2 Move/Remove payload codec coverage.
 - `make -C kernel check` passed, including module builds and the QEMU boot and
   persistent-disk proof.
 
 ### Remaining coverage
 
 - The ring-3 VFS-to-OOFS Move request is built and compiled, but the host
-  integration test invokes `OofsVolume` directly. Add an end-to-end service
-  request test for equal client request IDs, stale source revisions, route
-  invalidation, and folder identity publication.
+  integration test invokes `OofsVolume` directly. Add end-to-end service
+  request tests for Move and Remove covering equal client request IDs, stale
+  source revisions, route invalidation, and folder identity publication.
 - Directory index splits on a full destination leaf remain unsupported and
   should be implemented with parent-propagating B+ tree splits before claiming
   unrestricted directory growth.
+- Nonempty-file removal remains unsupported. Add extent and allocation-bitmap
+  release to the same journal plan before enabling it.
 
 ## Findings (prioritized)
 

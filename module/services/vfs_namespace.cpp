@@ -153,6 +153,25 @@ ServiceStatus FolderTree::Move(FolderId folder, FolderId destination_parent,
   return ServiceStatus::kOk;
 }
 
+ServiceStatus FolderTree::Remove(FolderId folder) {
+  if (!IsValid(folder)) return ServiceStatus::kNotFound;
+  if (folder == Root()) return ServiceStatus::kPermissionDenied;
+  Folder& target = folders_[folder - 1];
+  for (const Child& child : target.children) {
+    if (child.occupied) return ServiceStatus::kDirectoryNotEmpty;
+  }
+  if (!IsValid(target.parent)) return ServiceStatus::kNotFound;
+  Folder& parent = folders_[target.parent - 1];
+  for (Child& child : parent.children) {
+    if (child.occupied && child.id == folder) {
+      child = Child{};
+      target = Folder{};
+      return ServiceStatus::kOk;
+    }
+  }
+  return ServiceStatus::kNotFound;
+}
+
 ServiceStatus FolderTree::Lookup(FolderId parent, const char* name,
                                   FolderId* folder) const {
   if (!ValidName(name, kMaximumFolderName + 1) || folder == nullptr)

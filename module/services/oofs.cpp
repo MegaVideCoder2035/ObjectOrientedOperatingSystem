@@ -249,6 +249,8 @@ ooos::module::FilesystemV2Status MapReadStatus(
       return V2Status::kNoSpace;
     case ReadStatus::kConflict:
       return V2Status::kConflict;
+    case ReadStatus::kDirectoryNotEmpty:
+      return V2Status::kDirectoryNotEmpty;
     case ReadStatus::kTransactionTooLarge:
       return V2Status::kTransactionTooLarge;
     case ReadStatus::kOutcomeUnknown:
@@ -464,6 +466,22 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
     reply.status = FindMount(request.mount_instance) >= 0
                        ? ooos::module::FilesystemV2Status::kOk
                        : ooos::module::FilesystemV2Status::kInvalidMount;
+  } else if (request.operation ==
+             ooos::module::FilesystemV2Operation::kRemove) {
+    const int slot = FindMount(request.mount_instance);
+    ooos::module::FilesystemV2ComponentRequest component{};
+    if (slot < 0) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
+    } else if (ooos::module::DecodeFilesystemV2ComponentPayload(
+                   request.payload, request.payload_length, &component) !=
+               ooos::module::FilesystemV2CodecStatus::kOk) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
+    } else {
+      reply.status = MapReadStatus(g_mounts[slot].volume.Remove(
+          request.parent_id, component.name, component.name_length,
+          request.object_id,
+          request.expected_revision));
+    }
   } else if (request.operation ==
                  ooos::module::FilesystemV2Operation::kCreateDirectory ||
              request.operation ==

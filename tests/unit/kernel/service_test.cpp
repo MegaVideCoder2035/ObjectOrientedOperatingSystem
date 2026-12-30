@@ -319,6 +319,26 @@ int FolderTreeRelativePath() {
   return 0;
 }
 
+int FolderTreeRemoveRequiresEmptyNonRootFolder() {
+  FolderTree folders;
+  folders.Initialize();
+  FolderId parent = 0;
+  FolderId child = 0;
+  OOOS_CHECK(folders.Create(folders.Root(), "parent", &parent) ==
+             ServiceStatus::kOk);
+  OOOS_CHECK(folders.Create(parent, "child", &child) == ServiceStatus::kOk);
+  OOOS_CHECK(folders.Remove(folders.Root()) ==
+             ServiceStatus::kPermissionDenied);
+  OOOS_CHECK(folders.Remove(parent) == ServiceStatus::kDirectoryNotEmpty);
+  OOOS_CHECK(folders.Remove(child) == ServiceStatus::kOk);
+  OOOS_CHECK(!folders.IsValid(child));
+  OOOS_CHECK(folders.Remove(parent) == ServiceStatus::kOk);
+  FolderId looked_up = 0;
+  OOOS_CHECK(folders.Lookup(folders.Root(), "parent", &looked_up) ==
+             ServiceStatus::kNotFound);
+  return 0;
+}
+
 int MountTableBasics() {
   MountTable mounts;
   mounts.Initialize();
@@ -421,6 +441,8 @@ int main() {
       {"service.folder_tree_move_identity_and_cycles",
        FolderTreeMovePreservesIdentityAndRejectsCycles},
       {"service.folder_tree_relative_path", FolderTreeRelativePath},
+      {"service.folder_tree_remove_empty",
+       FolderTreeRemoveRequiresEmptyNonRootFolder},
       {"service.mount_table_basics", MountTableBasics},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));

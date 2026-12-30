@@ -157,10 +157,12 @@ unsupported operations remain reserved in the envelope.
 The envelope codec assigns operation byte values in the order shown below.
 Operation-specific payloads and VFS dispatch are implemented for Lookup, List,
 CreateDirectory, CreateFile, Open, Describe, ReadRange, WriteRange, Resize,
-Move, Close, and CloseList. Native mutations route through filesystem v2;
-EROFS reads retain their v1 compatibility path. Remove payloads are specified
-and validated but removal dispatch remains pending. Get, Set, Patch, and
-transaction operations remain unsupported or incomplete.
+Move, Remove, Close, and CloseList. Native mutations route through filesystem
+v2; EROFS reads retain their v1 compatibility path. Remove currently deletes
+empty files and empty directories as one journaled update. It rejects
+nonempty directories and defers files with data until extent and bitmap release
+can be included in the same transaction. Get, Set, Patch, and transaction
+operations remain unsupported or incomplete.
 
 Move and Remove use namespace names rather than exposing driver-local object
 IDs. Remove uses the existing component payload: parent global folder ID u32,
@@ -181,6 +183,15 @@ publishes it only after the driver confirms the durable move. Cross-volume
 moves and moves that carry a mounted subtree are rejected. A destination leaf
 that cannot accept the new entry is currently reported as no space; B+ tree
 split propagation for directory indexes remains future work.
+
+Remove takes the source parent, object ID, and expected revision in the
+filesystem v2 header and the component name as a component payload. OOFS checks
+that the directory is empty or the file has logical size zero, then deletes
+the object and parent index entries together in one journal commit. VFS stages
+the corresponding folder-tree removal and invalidates open tokens after a
+confirmed commit. Nonempty directories return `DirectoryNotEmpty`; nonempty
+files remain unsupported until their extents and bitmap bits can be reclaimed
+atomically with object deletion.
 
 | Value | Operation |
 |---:|---|

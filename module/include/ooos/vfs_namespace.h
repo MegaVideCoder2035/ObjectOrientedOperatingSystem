@@ -20,6 +20,8 @@ class FolderTree {
   // Reparents a folder without changing its ID or its descendants.
   ServiceStatus Move(FolderId folder, FolderId destination_parent,
                      const char* name);
+  // Removes a non-root folder only when it has no children.
+  ServiceStatus Remove(FolderId folder);
   ServiceStatus Lookup(FolderId parent, const char* name,
                        FolderId* folder) const;
   // Returns the occupied child at a stable slot-order index.
