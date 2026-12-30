@@ -318,10 +318,13 @@ protocol and retains the decoded document; file and v4 object requests fail
 closed if that load fails. Credentialed namespace setup remains available so
 the EROFS mount can be established. All user and permission configuration is
 public under `/configuration`, and account records may store password hashes
-only. Hashing and account-record formats remain to be specified. Account data is
-separate from permission policy: `/configuration/users.oov` stores user
-records, and `/configuration/permissions.oov` stores token order and
-permission policy. The users file's internal layout is still pending.
+only. Account data is separate from permission policy:
+`/configuration/users.oov` stores versioned user records, and
+`/configuration/permissions.oov` stores token order and permission policy.
+Core validates the account-list shape, parent tree, token normalization, and
+delegation; kernel boot and VFS both validate the public EROFS file. Account
+creation, database updates, session assignment, and password verification are
+not implemented.
 `ProcessTable`
 initializes the kernel root
 with the configured strongest token and stores bounded normalized token sets

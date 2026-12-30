@@ -30,10 +30,11 @@ plaintext; account records may contain password hashes only. Hash algorithms,
 salting, and account-file format remain to be specified before authentication
 records are implemented.
 
-Account records will live in the separate public file
-`/configuration/users.oov`. This file remains a proposal until its record
-layout and authentication fields are specified; user data will not be folded
-into this permission-policy file.
+Account records live in the separate public file
+`/configuration/users.oov`, whose version 1 record shape and validation rules
+are documented in `docs/protocols/user_accounts.md`. User data is not folded
+into this permission-policy file. Password hash algorithm and verification
+remain unspecified, so authentication is not implemented.
 
 ## Value shape
 

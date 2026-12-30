@@ -496,3 +496,13 @@ allocator adapter may round up only for alignment and must fail cleanly on
 overflow or heap exhaustion. Before policy load, allow only the credentialed
 namespace operations required to establish the EROFS mount; keep file and v4
 object access closed until decode succeeds.
+
+## 2026-12-30 Public account database
+
+Keep the account file as one versioned core `Value` with a bounded account
+list. Encode u64 IDs as eight little-endian bytes because serialized integer
+values are signed. Avoid allocating a maximum-size account/token table on the
+service stack; validate each record with one bounded token array and scan
+earlier entries for parent and unique-name checks. Keep the decoded users
+document only where later account/session work needs its data. Require a
+byte-string password hash field and never serialize plaintext.

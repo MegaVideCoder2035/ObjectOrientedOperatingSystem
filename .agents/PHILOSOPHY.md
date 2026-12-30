@@ -292,7 +292,10 @@ Example: file contents and size are mutable fields, driver's type - an immutable
 50. User and permission configuration is public and stored under `/configuration`,
     using the same filesystem source as other system configuration. Account
     records may store password hashes only; plaintext passwords are never
-    persisted. Hash selection and account record details must be specified
-    before authentication is implemented. The account database is separate
+    persisted. Password hash selection must be specified before authentication
+    is implemented. The account database is separate
     from `/configuration/permissions.oov` and is named
-    `/configuration/users.oov`; its record layout remains a design decision.
+    `/configuration/users.oov`. Version 1 stores one ordered account list with
+    a monotonic next ID; non-root records contain ID, parent, unique name,
+    tokens, home, shell, and password hash. The root record has ID 1, no
+    parent, and no home, shell, or password hash.

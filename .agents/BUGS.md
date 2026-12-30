@@ -1019,3 +1019,14 @@ behavior was not exercised in QEMU during this review.
   `/configuration/permissions.oov` is read and decoded.
 - Policy loading uses bounded filesystem reads and a retained allocator-backed
   document. `make test` and the QEMU check validate the codec and boot path.
+
+## Public account database review (2026-12-30)
+
+- Finding 96 (fixed during review): a first validator draft held the maximum
+  1024 account views, each with a 128-token array, on the stack. Validation
+  now keeps one bounded account view at a time and scans earlier records for
+  parent and duplicate-name checks. The decoded file is capped at 64 KiB.
+- IDs use eight-byte little-endian values rather than signed core integers, so
+  high-bit u64 user IDs remain valid. Focused tests cover them, delegation,
+  root shape, stale next-ID, and rejecting a string-typed password field.
+  Full host tests and the QEMU check pass.

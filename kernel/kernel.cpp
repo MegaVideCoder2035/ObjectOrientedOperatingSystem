@@ -26,6 +26,7 @@
 #include "ooos/permissions.h"
 #include "ooos/kernel_event_dispatcher.h"
 #include "ooos/serialization.h"
+#include "ooos/user_database.h"
 #include "ooos/service.h"
 #include "ooos/service_manager.h"
 #include "ooos/serial.h"
@@ -47,6 +48,7 @@ constexpr uint32_t kPs2DeviceCapabilityId = 2;
 ProcessTable g_processes;
 PermissionPolicy g_boot_permission_policy;
 ValueDocument g_boot_permission_document{};
+UserDatabaseSummary g_boot_user_database_summary{};
 Scheduler g_scheduler;
 NativeMessages g_messages;
 ProcessLauncher g_launcher;
@@ -3532,6 +3534,33 @@ bool LoadBootPermissionPolicy() {
   return true;
 }
 
+bool LoadBootUserDatabase() {
+  ErofsImage image;
+  if (image.Initialize(BootErofsImageData(), BootErofsImageSize()) !=
+      ErofsStatus::kOk) {
+    return false;
+  }
+  ErofsFile file{};
+  if (image.Lookup("configuration/users.oov", &file) != ErofsStatus::kOk ||
+      file.size == 0 || file.size > 64 * 1024) {
+    return false;
+  }
+  const ValueAllocator allocator{nullptr, AllocatePermissionDocument,
+                                 ReleasePermissionDocument};
+  ValueDocument document{};
+  const SerializationLimits limits{8, 16384};
+  if (DeserializeValue(BootErofsImageData() + file.offset, file.size,
+                       allocator, &document, limits) !=
+      SerializationStatus::kOk) {
+    return false;
+  }
+  const bool valid = ValidateUserDatabase(
+      document.root, g_boot_permission_policy.order,
+      &g_boot_user_database_summary);
+  ReleaseValueDocument(allocator, &document);
+  return valid && g_boot_user_database_summary.account_count != 0;
+}
+
 [[noreturn]] void RunUserModeSmokeTest() {
   constexpr uint64_t kUserEntry = 0x8000000000ULL;
   constexpr uint64_t kFirstStackTop = 0x8000002000ULL;
@@ -3570,6 +3599,10 @@ bool LoadBootPermissionPolicy() {
     Panic("boot permission policy missing or invalid");
   }
   WriteSerialLine("OOOS: boot permission policy validated");
+  if (!LoadBootUserDatabase()) {
+    Panic("boot user database missing or invalid");
+  }
+  WriteSerialLine("OOOS: boot user database validated");
   g_processes.Initialize(&g_boot_permission_policy);
   g_scheduler.Initialize(&g_processes);
   g_sleep_queue.Initialize();

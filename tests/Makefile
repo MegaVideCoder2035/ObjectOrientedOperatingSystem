@@ -9,7 +9,7 @@ SHARED_OBJECTS := $(BUILD)/runtime.o $(BUILD)/allocator.o \
 	$(BUILD)/serialization.o $(BUILD)/folder_protocol.o \
 	$(BUILD)/file_protocol.o $(BUILD)/discovery_protocol.o \
 	$(BUILD)/discovery_service.o $(BUILD)/object.o \
-	$(BUILD)/permissions.o $(BUILD)/message.o \
+	$(BUILD)/permissions.o $(BUILD)/user_database.o $(BUILD)/message.o \
 	$(BUILD)/handle.o $(BUILD)/native_messages.o $(BUILD)/process.o \
 	$(BUILD)/process_launch.o $(BUILD)/syscall_handler.o \
 	$(BUILD)/sleep_queue.o \
@@ -220,6 +220,12 @@ $(BUILD)/object.o: $(ROOT)/core/object.cpp \
 
 $(BUILD)/permissions.o: $(ROOT)/core/permissions.cpp \
 	$(ROOT)/core/include/ooos/permissions.h | $(BUILD)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/user_database.o: $(ROOT)/core/user_database.cpp \
+	$(ROOT)/core/include/ooos/user_database.h \
+	$(ROOT)/core/include/ooos/permissions.h \
+	$(ROOT)/core/include/ooos/serialization.h | $(BUILD)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/message.o: $(ROOT)/kernel/message.cpp \

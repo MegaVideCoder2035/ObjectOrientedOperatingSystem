@@ -112,6 +112,7 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/kernel/include/ooos/iommu.h \
 	$(ROOT)/kernel/include/ooos/serial.h \
 	$(ROOT)/core/include/ooos/serialization.h $(ROOT)/kernel/include/ooos/service.h \
+	$(ROOT)/core/include/ooos/user_database.h \
 	$(ROOT)/kernel/include/ooos/syscall.h \
 	$(ROOT)/kernel/include/ooos/syscall_handler.h \
 	$(ROOT)/module/include/ooos/process_create_protocol.h \
@@ -204,6 +205,12 @@ $(BUILD)/serialization.o: $(ROOT)/core/serialization.cpp \
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/permissions.o: $(ROOT)/core/permissions.cpp \
+	$(ROOT)/core/include/ooos/permissions.h \
+	$(ROOT)/core/include/ooos/serialization.h | $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/user_database.o: $(ROOT)/core/user_database.cpp \
+	$(ROOT)/core/include/ooos/user_database.h \
 	$(ROOT)/core/include/ooos/permissions.h \
 	$(ROOT)/core/include/ooos/serialization.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -331,10 +338,17 @@ $(ROOT)/build/userspace/libc_smoke.elf: $(ROOT)/userspace/Makefile \
 $(ROOT)/build/tools/mkpermissions:
 	$(MAKE) -C $(ROOT)/tools $(ROOT)/build/tools/mkpermissions
 
+$(ROOT)/build/tools/mkusers:
+	$(MAKE) -C $(ROOT)/tools $(ROOT)/build/tools/mkusers
+
 $(BUILD)/permissions.oov: $(ROOT)/build/tools/mkpermissions | $(BUILD)
 	$(ROOT)/build/tools/mkpermissions $@
 
+$(BUILD)/users.oov: $(ROOT)/build/tools/mkusers | $(BUILD)
+	$(ROOT)/build/tools/mkusers $@
+
 $(BUILD)/boot.erofs: $(BUILD)/mkerois $(BUILD)/permissions.oov \
+	$(BUILD)/users.oov \
 	$(ROOT)/boot/etc/boot.conf \
 	$(ROOT)/build/module/abi_smoke.elf $(ROOT)/build/module/discovery.elf \
 	$(ROOT)/build/module/vfs.elf $(ROOT)/build/module/erofs.elf \
@@ -348,6 +362,7 @@ $(BUILD)/boot.erofs: $(BUILD)/mkerois $(BUILD)/permissions.oov \
 	$(BUILD)/mkerois --output $@ --file \
 		etc/boot.conf=$(ROOT)/boot/etc/boot.conf --file \
 		configuration/permissions.oov=$(BUILD)/permissions.oov --file \
+		configuration/users.oov=$(BUILD)/users.oov --file \
 		boot/abi_smoke.elf=$(ROOT)/build/module/abi_smoke.elf --file \
 		boot/discovery.elf=$(ROOT)/build/module/discovery.elf --file \
 		boot/vfs.elf=$(ROOT)/build/module/vfs.elf --file \
@@ -429,6 +444,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 	$(BUILD)/native_messages.o $(BUILD)/syscall_handler.o \
 	$(BUILD)/process_create_protocol.o \
 	$(BUILD)/serialization.o $(BUILD)/permissions.o \
+	$(BUILD)/user_database.o \
 	$(BUILD)/service.o $(BUILD)/service_process.o \
 	$(BUILD)/discovery_protocol.o \
 	$(BUILD)/erofs_image.o $(BUILD)/erofs_file_system.o $(BUILD)/boot_image.o \
@@ -448,6 +464,7 @@ $(KERNEL): $(BUILD)/boot.o $(BUILD)/boot_info.o $(BUILD)/iommu.o $(BUILD)/pci.o 
 		$(BUILD)/syscall_handler.o \
 		$(BUILD)/process_create_protocol.o \
 		$(BUILD)/serialization.o $(BUILD)/permissions.o \
+		$(BUILD)/user_database.o \
 		$(BUILD)/service.o $(BUILD)/service_process.o \
 		$(BUILD)/discovery_protocol.o \
 		$(BUILD)/erofs_image.o $(BUILD)/erofs_file_system.o $(BUILD)/boot_image.o \
@@ -524,6 +541,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	grep -F "OOOS: kernel allocator smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: message queue smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: serialization smoke test passed" "$$serial_log"; \
+	grep -F "OOOS: boot user database validated" "$$serial_log"; \
 	grep -F "OOOS: service and folder smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: folder protocol smoke test passed" "$$serial_log"; \
 	grep -F "OOOS: folder service smoke test passed" "$$serial_log"; \

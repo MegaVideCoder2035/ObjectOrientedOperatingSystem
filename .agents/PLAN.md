@@ -35,7 +35,7 @@ bugs before adding dependent features.
 | Memory | Physical allocator/mapping with ownership and teardown; kernel uses the core allocator over its fixed arena; ELF-launched user processes get independent contiguous heaps, an eight-page stack, and a guarded seven-page device-DMA window | `kernel/memory.cpp`, `kernel/kernel.cpp`, `kernel/process.cpp`, `kernel/include/ooos/module_abi.h`, `core/allocator.cpp`, `userspace/libc/stdlib.cpp`, `docs/protocols/native_message_abi.md` | Replace fixed kernel BSS arena, add allocator synchronization, and broaden process memory coverage; long-term EFER.NXE and per-page execute permissions |
 | Processes | Ring-3 services launch from EROFS; syscall 21 starts ring-3 children from bounded ELF bytes; syscall 22 provides millisecond sleep; kernel process records now attach a user ID and children inherit it; ring-0 remains kernel-only; exited processes are destroyed | `kernel/process.cpp`, `kernel/process_launch.cpp`, `kernel/sleep_queue.cpp`, `kernel/kernel.cpp`, `tests/unit/kernel/` | Distinct account/session identities, process token sets and delegated authority, VFS enforcement, parent-facing wait/join, resource policy, and threads |
 | Objects | Generic object IDs, policy types, and field access helpers are in shared core; process-scoped handle tables with rights have host tests | `core/object.cpp`, `kernel/handle.cpp`, `tests/unit/object/`, `tests/unit/kernel/handle_test.cpp` | Actual object store, fields, IDs, and wired capabilities |
-| Users and permissions | Core validates token orders and object grants. Kernel slots carry bootstrap user ID 1, inherited user-token snapshots, and delegated process-token sets. VFS receives private kernel-issued snapshots at subscription and process launch, removes them on process exit, rejects requests without a trusted sender snapshot, and reads the shared public policy from EROFS `/configuration/permissions.oov` via the filesystem protocol. Account records are planned separately in public `/configuration/users.oov`; its record layout is pending | `core/permissions.cpp`, `core/object.cpp`, `core/include/ooos/kernel_event_protocol.h`, `kernel/process.cpp`, `kernel/kernel_event_dispatcher.cpp`, `module/services/vfs.cpp`, `module/include/ooos/vfs_credentials.h`, `tests/unit/protocol/kernel_event_protocol_test.cpp`, `tests/unit/protocol/vfs_credentials_test.cpp` | Define and persist account records with password hashes only, add trusted session assignment, enforce object/VFS policy, then account bootstrap and resource quotas |
+| Users and permissions | Core validates token orders, object grants, and the public versioned account list. The kernel validates `/configuration/users.oov` at boot; VFS reads and validates the same EROFS file through its filesystem protocol. Kernel slots still carry bootstrap user ID 1, inherited user-token snapshots, and delegated process-token sets; VFS receives private snapshots and rejects requests without trusted senders | `core/permissions.cpp`, `core/user_database.cpp`, `core/include/ooos/user_database.h`, `core/object.cpp`, `kernel/process.cpp`, `kernel/kernel.cpp`, `module/services/vfs.cpp`, `tools/mkusers.cpp`, `docs/protocols/user_accounts.md`, `tests/unit/object/user_database_test.cpp` | Add durable account updates and trusted session assignment, enforce object/VFS grants, then account bootstrap and resource quotas |
 | Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-24; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO and legacy port operations, process-local heap growth, trusted service bindings, ring-3 child creation, timer sleep, and deferred private IRQ event delivery | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `kernel/kernel_event_dispatcher.cpp`, `tests/unit/kernel/`, `docs/protocols/process_events.md` | Generalize device-interrupt subscriptions and support more IRQ-backed modules |
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, and Close; file IDs are opaque VFS mappings; v2 mounts OOFS with trusted filesystem/block bindings and routes lookup, range reads, create, write, and resize; a QEMU two-boot check creates and reads a VFS file on the same virtio image after restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS integration tests and finish staged publication, remove/move, and multi-object transactions |
@@ -739,8 +739,9 @@ never a PID, user ID, or token list supplied in a message.
    not copy it. User IDs are monotonic persistent u64 values, never reused,
    and users have one immutable parent. The root process holds
    the root user's validated strongest-token snapshot; children inherit both
-   user identity and user-token snapshot. Persisted account records and
-   non-root session assignment remain future work.
+   user identity and user-token snapshot. Boot validates the public account
+   database, but the process table still initializes only the bootstrap root;
+   non-root session assignment remains future work.
 2. [partial] Add kernel-owned process token sets and enforce the
    parent-dominates-child rule in `ProcessTable`. Ordinary process creation
    inherits both the parent process set and attached user-token snapshot; the
@@ -752,9 +753,17 @@ never a PID, user ID, or token list supplied in a message.
 3. [partial] Host tests cover identity inheritance, authorized and denied
    token delegation, invalid token sets, normalization, and exited-parent
    rejection; access checks cover the inherited user-token snapshot and
-   process-token set together. Implement user-record persistence and
+   process-token set together. Implement durable account updates and
    authorized session binding, then expose read-only identity queries only
    after authorization is established.
+4. [done] Define version 1 as one public ordered account list in
+   `/configuration/users.oov`, separate from permission policy. IDs and the
+   next-ID counter use exact u64 bytes; validate root ID 1, monotonic IDs,
+   unique names, existing parent links, nonempty normalized tokens, parent
+   delegation, absolute home/shell paths, and binary password-hash fields.
+   Generate the root-only default, validate it during kernel boot, and load
+   the same file through VFS's mounted EROFS filesystem protocol. Keep
+   authentication and account mutations deferred.
 
 ### 10C. Permission enforcement at object and service boundaries
 
@@ -793,13 +802,13 @@ never a PID, user ID, or token list supplied in a message.
 
 ### 10E. Account creation and login
 
-1. Define account records and service protocols for creating users, setting
-   permissions, and starting sessions. New users receive a home directory and
-   shell; their parent must authorize their token set. Superuser is created by
-   the installer or boot image, not through ordinary user creation. Keep
-   account records in public `/configuration/users.oov`, separate from
-   `/configuration/permissions.oov`; choose the file's internal record layout
-   before implementing its codec.
+1. [partial] The versioned public record shape is specified in
+   `docs/protocols/user_accounts.md` and boot validation is implemented.
+   Define service protocols and OOFS transactions for creating users,
+   changing their metadata, and allocating durable IDs. New users receive a
+   home directory and shell; their parent must authorize their token set.
+   Superuser is created by the installer or boot image, not through ordinary
+   user creation.
 2. Add a ring-3 authentication/session service that establishes trusted user
    identity for process creation. Keep password verification outside the
    kernel. Store account and permission configuration publicly under
