@@ -13,6 +13,10 @@ KERNEL := $(BUILD)/kernel.elf
 ISO := $(BUILD)/kernel.iso
 GRUB_EARLY_CONFIG := $(BUILD)/grub-early.cfg
 VIRTIO_TEST_IMAGE := $(BUILD)/virtio-test.img
+OOFS_TEST_BLOCK_BYTES := 4096
+OOFS_TEST_VOLUME_BLOCKS := 128
+OOFS_TEST_CONFIG_START_BLOCK := $(OOFS_TEST_VOLUME_BLOCKS)
+OOFS_TEST_IMAGE_BYTES := 1M
 OOFS_TOOL := $(ROOT)/build/tools/oofs
 OOFS_IMAGE_TEST := $(ROOT)/build/tests/integration/oofs_image_test
 CONSOLE_DEMO := $(ROOT)/build/userspace/console_demo.elf
@@ -39,7 +43,7 @@ $(GRUB_EARLY_CONFIG): $(ROOT)/kernel/Makefile | $(BUILD)
 	printf 'configfile /boot/grub/grub.cfg\n' > $@
 
 $(VIRTIO_TEST_IMAGE): FORCE | $(BUILD)
-	truncate -s 64K $@
+	truncate -s $(OOFS_TEST_IMAGE_BYTES) $@
 
 FORCE:
 
@@ -503,8 +507,12 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	@$(MAKE) --no-print-directory iso
 	@set -e; serial_log="$(BUILD)/qemu-serial.log"; \
 	restart_log="$(BUILD)/qemu-persistent-restart.log"; \
-	$(OOFS_TOOL) format "$(VIRTIO_TEST_IMAGE)" 128 \
+	$(OOFS_TOOL) format-range "$(VIRTIO_TEST_IMAGE)" 0 \
+		$(OOFS_TEST_VOLUME_BLOCKS) \
 		00000000000000000000000000000007; \
+	$(OOFS_TOOL) format-range "$(VIRTIO_TEST_IMAGE)" \
+		$(OOFS_TEST_CONFIG_START_BLOCK) $(OOFS_TEST_VOLUME_BLOCKS) \
+		00000000000000000000000000000008; \
 	rm -f "$$serial_log"; \
 	timeout 15s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
@@ -583,7 +591,15 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	grep -F "OOOS: syscall rejected closed handle" "$$serial_log"; \
 	grep -F "OOOS: syscall rejected unknown syscall" "$$serial_log"; \
 	$(OOFS_IMAGE_TEST) verify-persistent "$(VIRTIO_TEST_IMAGE)"; \
-	$(OOFS_TOOL) check "$(VIRTIO_TEST_IMAGE)"; \
+	storage_check_image="$(BUILD)/oofs-storage-check.img"; \
+	config_check_image="$(BUILD)/oofs-config-check.img"; \
+	dd if="$(VIRTIO_TEST_IMAGE)" of="$$storage_check_image" \
+		bs=$(OOFS_TEST_BLOCK_BYTES) skip=0 count=$(OOFS_TEST_VOLUME_BLOCKS) status=none; \
+	$(OOFS_TOOL) check "$$storage_check_image"; \
+	dd if="$(VIRTIO_TEST_IMAGE)" of="$$config_check_image" \
+		bs=$(OOFS_TEST_BLOCK_BYTES) skip=$(OOFS_TEST_CONFIG_START_BLOCK) \
+		count=$(OOFS_TEST_VOLUME_BLOCKS) status=none; \
+	$(OOFS_TOOL) check "$$config_check_image"; \
 	rm -f "$$restart_log"; \
 	timeout 15s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
@@ -595,7 +611,13 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	grep -F "OOOS: module ABI smoke process exited" "$$restart_log"; \
 	grep -F "OOOS: userspace libc startup smoke passed" "$$restart_log"; \
 	$(OOFS_IMAGE_TEST) verify-persistent "$(VIRTIO_TEST_IMAGE)"; \
-	$(OOFS_TOOL) check "$(VIRTIO_TEST_IMAGE)"; \
+	dd if="$(VIRTIO_TEST_IMAGE)" of="$$storage_check_image" \
+		bs=$(OOFS_TEST_BLOCK_BYTES) skip=0 count=$(OOFS_TEST_VOLUME_BLOCKS) status=none; \
+	$(OOFS_TOOL) check "$$storage_check_image"; \
+	dd if="$(VIRTIO_TEST_IMAGE)" of="$$config_check_image" \
+		bs=$(OOFS_TEST_BLOCK_BYTES) skip=$(OOFS_TEST_CONFIG_START_BLOCK) \
+		count=$(OOFS_TEST_VOLUME_BLOCKS) status=none; \
+	$(OOFS_TOOL) check "$$config_check_image"; \
 	echo "QEMU boot check passed: $$serial_log"
 
 demo: $(ISO) $(DEMO_DISK)

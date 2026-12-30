@@ -57,6 +57,30 @@ int CreateStillAcceptsExpectedParentRevision() {
   return 0;
 }
 
+int ReadRangeLengthUsesItsDeclaredWireWidth() {
+  constexpr uint32_t kRequestedBytes = 513;
+  uint8_t payload[kFilesystemV2ReadRangeLengthBytes]{};
+  uint16_t payload_length = 0;
+  OOOS_CHECK(EncodeFilesystemV2ReadRangeLength(
+                 kRequestedBytes, payload, sizeof(payload), &payload_length) ==
+             FilesystemV2CodecStatus::kOk);
+  OOOS_CHECK(payload_length == kFilesystemV2ReadRangeLengthBytes);
+  OOOS_CHECK(ooos::wire::Read32(payload) == kRequestedBytes);
+
+  uint8_t undersized[kFilesystemV2ReadRangeLengthBytes - 1]{};
+  OOOS_CHECK(EncodeFilesystemV2ReadRangeLength(
+                 kRequestedBytes, undersized, sizeof(undersized),
+                 &payload_length) ==
+             FilesystemV2CodecStatus::kBufferTooSmall);
+
+  uint32_t decoded = 0;
+  OOOS_CHECK(DecodeFilesystemV2ReadRangeLength(
+                 payload, payload_length, &decoded) ==
+             FilesystemV2CodecStatus::kOk);
+  OOOS_CHECK(decoded == kRequestedBytes);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -65,6 +89,8 @@ int main() {
        CreateAllowsZeroParentRevision},
       {"filesystem_v2.create_accepts_parent_revision",
        CreateStillAcceptsExpectedParentRevision},
+      {"filesystem_v2.read_range_length_uses_declared_width",
+       ReadRangeLengthUsesItsDeclaredWireWidth},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

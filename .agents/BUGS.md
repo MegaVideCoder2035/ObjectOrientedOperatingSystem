@@ -1033,12 +1033,12 @@ behavior was not exercised in QEMU during this review.
 
 ## Writable configuration mount review (2026-12-30)
 
-- Finding 97 (open): an attempted ABI smoke mount of a second OOFS volume at
-  `/configuration` did not return a folder reply before the 15-second QEMU
-  check ended. No kernel exception was logged. The attempted smoke case was
-  removed from the passing boot check; the VFS seed/load hook remains
-  unverified end to end.
-- Next: isolate whether the stall is in the VFS mount dispatch, the OOFS
-  second-volume mount, or the seed's nested filesystem calls. Add stage-level
-  completion evidence, then restore a restart test proving the seed is copied
-  once and existing account data survives.
+- Finding 97 (fixed): the `/configuration` mount failure had two independent
+  length bugs. VFS passed `permissions.oov` as 14 bytes instead of its actual
+  15 bytes, so the lookup targeted a truncated name. After correcting that,
+  VFS still failed while reading the seeded file because the read-range codec
+  writes a 32-bit length into a caller buffer sized to 2 bytes. VFS now uses a
+  named wire-width constant for this payload, and a protocol test checks exact
+  width plus undersized-buffer rejection. Both OOFS volumes pass the QEMU
+  mount, seed/read, and restart checks; the configuration volume retains both
+  files and the storage volume retains the VFS proof file.

@@ -10,6 +10,7 @@ constexpr uint32_t kFilesystemV2RequestHeaderBytes = 56;
 constexpr uint32_t kFilesystemV2ReplyHeaderBytes = 49;
 constexpr uint32_t kFilesystemV2MaximumMessageBytes = 16 * 1024;
 constexpr uint32_t kFilesystemV2MaximumRangeBytes = 12 * 1024;
+constexpr uint32_t kFilesystemV2ReadRangeLengthBytes = sizeof(uint32_t);
 constexpr uint32_t kFilesystemV2MaximumComponentBytes = 31;
 constexpr uint32_t kFilesystemV2MaximumEnumeratedEntries = 128;
 constexpr uint32_t kFilesystemV2SaveIdBytes = 16;

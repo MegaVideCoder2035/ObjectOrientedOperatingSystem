@@ -612,17 +612,17 @@ FilesystemV2CodecStatus EncodeFilesystemV2ReadRangeLength(
       output == nullptr || length == nullptr) {
     return FilesystemV2CodecStatus::kInvalidFrame;
   }
-  if (capacity < sizeof(uint32_t))
+  if (capacity < kFilesystemV2ReadRangeLengthBytes)
     return FilesystemV2CodecStatus::kBufferTooSmall;
   wire::Write32(output, requested_length);
-  *length = sizeof(uint32_t);
+  *length = kFilesystemV2ReadRangeLengthBytes;
   return FilesystemV2CodecStatus::kOk;
 }
 
 FilesystemV2CodecStatus DecodeFilesystemV2ReadRangeLength(
     const uint8_t* payload, uint16_t length, uint32_t* requested_length) {
   if (payload == nullptr || requested_length == nullptr ||
-      length != sizeof(uint32_t)) {
+      length != kFilesystemV2ReadRangeLengthBytes) {
     return FilesystemV2CodecStatus::kMalformed;
   }
   const uint32_t value = wire::Read32(payload);

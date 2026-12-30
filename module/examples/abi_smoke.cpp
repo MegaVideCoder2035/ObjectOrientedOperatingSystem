@@ -24,6 +24,14 @@ constexpr uint64_t kOpenSendHandle = 9;
 constexpr uint8_t kDiscoveryVersion = 1;
 constexpr uint8_t kDiscoveryRegister = 2;
 constexpr uint32_t kDiscoveryRequestId = 0x534d4f4bu;
+constexpr uint64_t kOofsTestVolumeCount = 2;
+constexpr uint64_t kOofsTestVolumeSectorCount = 1024;
+constexpr uint64_t kExpectedVirtioTestSectorCount =
+    kOofsTestVolumeCount * kOofsTestVolumeSectorCount;
+constexpr char kConfigurationName[] = "configuration";
+constexpr char kUserDatabaseName[] = "users.oov";
+constexpr uint32_t kVfsObjectComponentPayloadHeaderBytes =
+    sizeof(uint32_t) + sizeof(uint8_t);
 
 uint8_t g_block_request_wire[ooos::module::kBlockMaximumMessageBytes]{};
 uint8_t g_block_reply_wire[ooos::module::kBlockMaximumMessageBytes]{};
@@ -118,17 +126,19 @@ bool VfsObjectComponentCall(
     const char* name, ooos::module::VfsObjectReply* reply) {
   uint32_t name_length = 0;
   while (name[name_length] != '\0') ++name_length;
-  uint8_t payload[5 + ooos::module::kVfsObjectMaximumComponentBytes]{};
+  uint8_t payload[kVfsObjectComponentPayloadHeaderBytes +
+                  ooos::module::kVfsObjectMaximumComponentBytes]{};
   Write32(payload, folder_id);
-  payload[4] = static_cast<uint8_t>(name_length);
+  payload[sizeof(uint32_t)] = static_cast<uint8_t>(name_length);
   for (uint32_t index = 0; index < name_length; ++index)
-    payload[5 + index] = static_cast<uint8_t>(name[index]);
+    payload[kVfsObjectComponentPayloadHeaderBytes + index] =
+        static_cast<uint8_t>(name[index]);
   ooos::module::VfsObjectRequest request{};
   request.version = ooos::module::kVfsObjectProtocolVersion;
   request.request_id = request_id;
   request.operation = operation;
   request.reply_endpoint = reply_endpoint;
-  request.payload_length = 5 + name_length;
+  request.payload_length = kVfsObjectComponentPayloadHeaderBytes + name_length;
   request.payload = payload;
   return VfsObjectCall(send_handle, reply_receive, request, reply);
 }
@@ -647,7 +657,8 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
                  &g_block_reply) ||
       g_block_reply.status != ooos::module::BlockStatus::kOk ||
-      g_block_reply.block_size != 512 || g_block_reply.total_blocks != 1024) {
+      g_block_reply.block_size != 512 ||
+      g_block_reply.total_blocks != kExpectedVirtioTestSectorCount) {
     Fail();
   }
   const uint64_t virtio_smoke_block = g_block_reply.total_blocks - 8;
@@ -1071,21 +1082,27 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   ooos::module::BlockReply geometry_reply{};
   if (!BlockCall(block_send, reply_receive, geometry, &geometry_reply) ||
       geometry_reply.status != ooos::module::BlockStatus::kOk ||
-      geometry_reply.block_size != 512 || geometry_reply.total_blocks != 1024) {
+      geometry_reply.block_size != 512 ||
+      geometry_reply.total_blocks != kExpectedVirtioTestSectorCount) {
     Fail();
   }
 
-  uint8_t mount_parameters[20]{};
-  ooos::wire::Write32(mount_parameters, block_endpoint);
-  ooos::wire::Write64(mount_parameters + 4, 0);
-  ooos::wire::Write64(mount_parameters + 12, geometry_reply.total_blocks);
+  uint8_t mount_parameters[ooos::module::kOofsV2MountParameterBytes]{};
+  ooos::module::OofsV2MountParameters storage_parameters{
+      block_endpoint, 0, kOofsTestVolumeSectorCount};
+  uint16_t storage_parameter_length = 0;
+  if (ooos::module::EncodeOofsV2MountParameters(
+          storage_parameters, mount_parameters, sizeof(mount_parameters),
+          &storage_parameter_length) !=
+      ooos::module::FilesystemV2CodecStatus::kOk)
+    Fail();
   ooos::FolderRequestMessage mount_storage{};
   mount_storage.request_id = 0x50535403u;
   mount_storage.request = ooos::FolderRequest::kMount;
   mount_storage.folder = storage_reply.folder;
   mount_storage.service = oofs_endpoint;
-  mount_storage.parameter_length = sizeof(mount_parameters);
-  for (uint32_t index = 0; index < sizeof(mount_parameters); ++index)
+  mount_storage.parameter_length = storage_parameter_length;
+  for (uint32_t index = 0; index < storage_parameter_length; ++index)
     mount_storage.parameters[index] = mount_parameters[index];
   ooos::FolderReplyMessage mount_reply{};
   if (!MountFolderWhenBindingsArrive(vfs_send, reply_receive, reply_endpoint,
@@ -1094,6 +1111,63 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     Fail();
   }
   (void)Call(kClose, block_send);
+
+  ooos::FolderRequestMessage configuration_folder{};
+  configuration_folder.request_id = 0x50535409u;
+  configuration_folder.request = ooos::FolderRequest::kLookup;
+  configuration_folder.folder = 1;
+  configuration_folder.name_length = sizeof(kConfigurationName) - 1;
+  for (uint32_t index = 0; index < configuration_folder.name_length; ++index)
+    configuration_folder.name[index] = kConfigurationName[index];
+  ooos::FolderReplyMessage configuration_reply{};
+  if (!FolderCall(vfs_send, reply_receive, reply_endpoint,
+                  configuration_folder, &configuration_reply))
+    Fail();
+  if (configuration_reply.status == ooos::ServiceStatus::kNotFound) {
+    configuration_folder.request_id++;
+    configuration_folder.request = ooos::FolderRequest::kCreate;
+    if (!FolderCall(vfs_send, reply_receive, reply_endpoint,
+                    configuration_folder, &configuration_reply))
+      Fail();
+  }
+  if (configuration_reply.status != ooos::ServiceStatus::kOk) Fail();
+  uint8_t configuration_parameters[
+      ooos::module::kOofsV2MountParameterBytes]{};
+  ooos::module::OofsV2MountParameters persistent_parameters{
+      block_endpoint, kOofsTestVolumeSectorCount,
+      kOofsTestVolumeSectorCount};
+  uint16_t configuration_parameter_length = 0;
+  if (ooos::module::EncodeOofsV2MountParameters(
+          persistent_parameters, configuration_parameters,
+          sizeof(configuration_parameters),
+          &configuration_parameter_length) !=
+      ooos::module::FilesystemV2CodecStatus::kOk)
+    Fail();
+  ooos::FolderRequestMessage mount_configuration{};
+  mount_configuration.request_id = 0x5053540Au;
+  mount_configuration.request = ooos::FolderRequest::kMount;
+  mount_configuration.folder = configuration_reply.folder;
+  mount_configuration.service = oofs_endpoint;
+  mount_configuration.parameter_length = configuration_parameter_length;
+  for (uint32_t index = 0; index < configuration_parameter_length; ++index)
+    mount_configuration.parameters[index] = configuration_parameters[index];
+  ooos::FolderReplyMessage configuration_mount_reply{};
+  if (!FolderCall(vfs_send, reply_receive, reply_endpoint,
+                  mount_configuration, &configuration_mount_reply))
+    Fail();
+  if (configuration_mount_reply.status != ooos::ServiceStatus::kOk) Fail();
+  ooos::module::VfsObjectReply user_database_reply{};
+  if (!VfsObjectComponentCall(
+          vfs_send, reply_receive, reply_endpoint, 0x5053540Bu,
+          ooos::module::VfsObjectOperation::kLookup,
+          configuration_reply.folder, kUserDatabaseName,
+          &user_database_reply) ||
+      user_database_reply.status != ooos::module::VfsObjectStatus::kOk ||
+      user_database_reply.payload_length !=
+          ooos::module::kVfsObjectLookupResultBytes ||
+      user_database_reply.payload[0] != static_cast<uint8_t>(
+          ooos::module::VfsObjectTargetKind::kFile))
+    Fail();
 
   constexpr char kProofName[] = "proof";
   constexpr char kProofContents[] = "OOOS disk survived restart\n";

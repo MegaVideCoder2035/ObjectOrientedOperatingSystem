@@ -29,6 +29,11 @@ This file tracks concrete readability and maintenance work. It complements
   for semantic validation.
 - Filesystem v2 component payloads share the 1–31 byte stored-name policy;
   range helpers enforce the 12 KiB transfer limit before driver dispatch.
+- Keep caller buffers sized from the encoded wire field width. The v2
+  ReadRange length is a u32; its named width constant drives the codec and VFS
+  buffer, and a protocol test checks successful round-trip and short-buffer
+  rejection. Derive stored filename lengths from the string definitions so
+  lookup and persistence cannot silently target truncated names.
 - Filesystem v2 mount helpers reject zero-length and overflowing block ranges,
   but device capability and partition-bound checks still belong to the driver
   and block-service boundary.

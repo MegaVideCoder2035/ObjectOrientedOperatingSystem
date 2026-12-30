@@ -161,6 +161,7 @@ $(BUILD)/abi_smoke.o: $(ROOT)/module/Makefile \
 	$(ROOT)/module/include/ooos/vfs_file_protocol.h \
 	$(ROOT)/module/include/ooos/vfs_object_protocol.h \
 	$(ROOT)/module/include/ooos/vfs_object_operations.h \
+	$(ROOT)/module/include/ooos/filesystem_v2_protocol.h \
 	$(ROOT)/module/include/ooos/boot_image_protocol.h \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
 	$(ROOT)/kernel/include/ooos/folder_protocol.h \
@@ -169,12 +170,14 @@ $(BUILD)/abi_smoke.o: $(ROOT)/module/Makefile \
 
 $(BUILD)/abi_smoke.elf: $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
 	$(BUILD)/folder_protocol.o $(BUILD)/filesystem_protocol.o \
+	$(BUILD)/filesystem_v2_protocol.o \
 	$(BUILD)/vfs_file_protocol.o $(BUILD)/vfs_object_protocol.o \
 	$(BUILD)/block_protocol.o \
 	$(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
 	$(LD) $(LDFLAGS) $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
 		$(BUILD)/folder_protocol.o $(BUILD)/filesystem_protocol.o \
+		$(BUILD)/filesystem_v2_protocol.o \
 		$(BUILD)/vfs_file_protocol.o $(BUILD)/vfs_object_protocol.o \
 		$(BUILD)/block_protocol.o \
 		$(BUILD)/erofs_runtime.o -o $@

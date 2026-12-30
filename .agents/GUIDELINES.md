@@ -17,6 +17,11 @@
   Document register assumptions, side effects, and required privilege level.
 - Name protocol fields and constants. Serialize fields explicitly; do not send
   raw C++ structs whose padding or layout can vary.
+- Avoid magic numbers for semantic lengths, capacities, indexes, and protocol
+  values. Derive string lengths with `sizeof(name) - 1`, and give other
+  values named `constexpr` constants with the protocol or hardware reason
+  documented nearby. Keep numeric literals only when they are intrinsic to a
+  clearly named encoding or operation; test important fixed values directly.
 - Make error cases explicit. Never silently truncate, drop, or reinterpret
   message data.
 
