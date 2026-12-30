@@ -409,6 +409,72 @@ int main(int argc, char** argv) {
   }
 
   const uint8_t fault_name[] = {'f', 'a', 'u', 'l', 't'};
+  if (mode == "prepare-remove-fault") {
+    uint64_t object_id = 0;
+    uint64_t revision = 0;
+    uint64_t new_revision = 0;
+    uint64_t size = 0;
+    uint8_t contents[5000]{};
+    for (uint32_t index = 0; index < sizeof(contents); ++index)
+      contents[index] = static_cast<uint8_t>(index * 19u + 5u);
+    if (!Check(volume.CreateFile(1, fault_name, sizeof(fault_name), &object_id,
+                                 &revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "remove fault fixture create failed") ||
+        !Check(volume.WriteRange(object_id, 0, contents, sizeof(contents),
+                                 revision, &new_revision, &size) ==
+                   ooos::module::OofsVolumeStatus::kOk &&
+                   size == sizeof(contents),
+               "remove fault fixture write failed")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.remove_fault_fixture\n";
+    return 0;
+  }
+
+  if (mode == "interrupt-remove-before" ||
+      mode == "interrupt-remove-after") {
+    ooos::module::OofsReadOnlyEntry entry{};
+    if (!Check(volume.Lookup(1, fault_name, sizeof(fault_name), &entry) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "remove fault file lookup failed")) {
+      return 1;
+    }
+    device.flush_count = 0;
+    device.fail_flush_at = mode == "interrupt-remove-before" ? 2 : 3;
+    const auto status = volume.Remove(1, fault_name, sizeof(fault_name),
+                                      entry.object_id, entry.revision);
+    const auto expected = device.fail_flush_at == 2
+                              ? ooos::module::OofsVolumeStatus::kIoError
+                              : ooos::module::OofsVolumeStatus::kOutcomeUnknown;
+    if (!Check(status == expected, "remove fault boundary returned wrong status"))
+      return 1;
+    std::cout << "PASS oofs.remove_journal_interruption\n";
+    return 0;
+  }
+
+  if (mode == "verify-remove-old" || mode == "verify-remove-new") {
+    ooos::module::OofsReadOnlyEntry entry{};
+    const auto status = volume.Lookup(1, fault_name, sizeof(fault_name), &entry);
+    if (mode == "verify-remove-old") {
+      uint8_t byte = 0;
+      uint32_t bytes_read = 0;
+      if (!Check(status == ooos::module::OofsVolumeStatus::kOk,
+                 "pre-commit removal lost the file") ||
+          !Check(volume.ReadRange(entry.object_id, 0, &byte, 1, &bytes_read) ==
+                     ooos::module::OofsVolumeStatus::kOk &&
+                     bytes_read == 1 && byte == 5,
+                 "pre-commit removal changed file data")) {
+        return 1;
+      }
+    } else if (!Check(status == ooos::module::OofsVolumeStatus::kNotFound,
+                      "committed removal was not recovered")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.remove_journal_recovery\n";
+    return 0;
+  }
+
   if (mode == "prepare-fault") {
     uint64_t object_id = 0;
     uint64_t revision = 0;

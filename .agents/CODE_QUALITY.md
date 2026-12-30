@@ -80,6 +80,10 @@ This file tracks concrete readability and maintenance work. It complements
   supporting extents spread across multiple leaves; do not implement deletion
   as Resize-to-zero followed by a separate delete commit. Populated directories
   return a distinct status.
+- Preserve the paired fault tests around Remove's durable marker: pre-marker
+  failure leaves file data reachable, while an uncertain post-marker failure
+  requires remount recovery and exposes the completed deletion. The host image
+  checker should run after both outcomes.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,

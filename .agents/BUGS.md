@@ -155,7 +155,9 @@ Status: findings 8-12 are fixed on 2026-12-24.
 
 - `make -C tests test` passed, including OOFS Move/Remove image remount checks,
   populated-directory rejection, the FolderTree removal test, and filesystem
-  v2 Move/Remove payload codec coverage.
+  v2 Move/Remove payload codec coverage. Remove fault tests interrupt before
+  and after marker durability and verify old-state retention or recovered
+  deletion after remount.
 - `make -C kernel check` passed, including module builds and the QEMU boot and
   persistent-disk proof.
 

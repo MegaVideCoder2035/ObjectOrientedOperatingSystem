@@ -505,7 +505,9 @@ other mounted filesystems. Application and library sources belong in
    including extent and bitmap release in the same journal plan; it returns
    `DirectoryNotEmpty` for populated directories. Host tests remove a 5,000-byte
    file and check empty-directory removal, rejection, remount persistence, and
-   structural checking. These mutations use expected object revisions. OOFS streams
+   structural checking. Fault tests interrupt removal before and after the
+   commit marker; remount retains the old file or replays the deletion. These
+   mutations use expected object revisions. OOFS streams
    copy-on-write through one 4 KiB
    buffer; exact-sized extent descriptors and per-mutation bitmap images use
    the service's core allocator and are freed after each operation. Host

@@ -78,6 +78,18 @@ test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	$(OOFS_IMAGE_TEST) interrupt-after $(BUILD)/oofs-after-marker.img; \
 	$(OOFS_IMAGE_TEST) verify-new $(BUILD)/oofs-after-marker.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-after-marker.img; \
+	$(OOFS_TOOL) format $(BUILD)/oofs-remove-before.img 32 \
+		0000000000000000000000000000000A; \
+	$(OOFS_IMAGE_TEST) prepare-remove-fault $(BUILD)/oofs-remove-before.img; \
+	$(OOFS_IMAGE_TEST) interrupt-remove-before $(BUILD)/oofs-remove-before.img; \
+	$(OOFS_IMAGE_TEST) verify-remove-old $(BUILD)/oofs-remove-before.img; \
+	$(OOFS_TOOL) check $(BUILD)/oofs-remove-before.img; \
+	$(OOFS_TOOL) format $(BUILD)/oofs-remove-after.img 32 \
+		0000000000000000000000000000000B; \
+	$(OOFS_IMAGE_TEST) prepare-remove-fault $(BUILD)/oofs-remove-after.img; \
+	$(OOFS_IMAGE_TEST) interrupt-remove-after $(BUILD)/oofs-remove-after.img; \
+	$(OOFS_IMAGE_TEST) verify-remove-new $(BUILD)/oofs-remove-after.img; \
+	$(OOFS_TOOL) check $(BUILD)/oofs-remove-after.img; \
 	$(OOFS_TOOL) format $(BUILD)/oofs-large.img 128 \
 		00000000000000000000000000000004; \
 	$(OOFS_IMAGE_TEST) large-write $(BUILD)/oofs-large.img; \

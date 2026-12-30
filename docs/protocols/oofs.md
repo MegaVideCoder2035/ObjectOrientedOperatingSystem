@@ -164,6 +164,11 @@ records are released in that same plan; a plan exceeding the journal budget is
 rejected intact. Nonempty directories are rejected. Get, Set, Patch, and
 transaction operations remain unsupported or incomplete.
 
+Host fault tests interrupt Remove before and after the journal commit marker.
+Before the marker, remount retains the complete old file and its data. After a
+possibly durable marker, remount replays the deletion and exposes no directory
+entry or allocated extents.
+
 Move and Remove use namespace names rather than exposing driver-local object
 IDs. Remove uses the existing component payload: parent global folder ID u32,
 component length u8, and component bytes. Move uses source parent global folder
