@@ -75,11 +75,11 @@ This file tracks concrete readability and maintenance work. It complements
   crossings and mounted descendants, and publishes the staged tree only after
   a confirmed successful reply. Keep uncertain replies fail-closed by fencing
   the affected mount.
-- OOFS Remove currently admits only zero-length files and empty directories.
-  Keep the object record and directory-entry deletion in the same journal
-  plan, and report populated directories distinctly. Nonempty-file removal
-  must stage extent and allocation-bitmap releases in that same plan; do not
-  implement it as Resize-to-zero followed by a separate delete commit.
+- OOFS Remove keeps object/extent/bitmap and directory-entry changes in one
+  journal plan. Preserve that atomic boundary when extending file sizes or
+  supporting extents spread across multiple leaves; do not implement deletion
+  as Resize-to-zero followed by a separate delete commit. Populated directories
+  return a distinct status.
 
 - `kernel/elf_loader.cpp` now separates segment validation from image parsing.
   It reports malformed input, unsupported permissions, address-range errors,

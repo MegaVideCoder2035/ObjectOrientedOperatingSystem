@@ -136,7 +136,11 @@ class OofsVolume {
                                    uint32_t write_length,
                                    uint64_t expected_revision,
                                    uint64_t* new_revision,
-                                   uint64_t* committed_size);
+                                   uint64_t* committed_size,
+                                   bool remove_object = false,
+                                   uint64_t remove_parent_id = 0,
+                                   const uint8_t* remove_name = nullptr,
+                                   uint8_t remove_name_length = 0);
   OofsVolumeStatus RefreshReader();
 
   OofsReadDeviceBlocks read_blocks_ = nullptr;

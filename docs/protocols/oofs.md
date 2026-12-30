@@ -158,11 +158,11 @@ The envelope codec assigns operation byte values in the order shown below.
 Operation-specific payloads and VFS dispatch are implemented for Lookup, List,
 CreateDirectory, CreateFile, Open, Describe, ReadRange, WriteRange, Resize,
 Move, Remove, Close, and CloseList. Native mutations route through filesystem
-v2; EROFS reads retain their v1 compatibility path. Remove currently deletes
-empty files and empty directories as one journaled update. It rejects
-nonempty directories and defers files with data until extent and bitmap release
-can be included in the same transaction. Get, Set, Patch, and transaction
-operations remain unsupported or incomplete.
+v2; EROFS reads retain their v1 compatibility path. Remove deletes files and
+empty directories as one journaled update. File extent and allocation bitmap
+records are released in that same plan; a plan exceeding the journal budget is
+rejected intact. Nonempty directories are rejected. Get, Set, Patch, and
+transaction operations remain unsupported or incomplete.
 
 Move and Remove use namespace names rather than exposing driver-local object
 IDs. Remove uses the existing component payload: parent global folder ID u32,
@@ -186,12 +186,12 @@ split propagation for directory indexes remains future work.
 
 Remove takes the source parent, object ID, and expected revision in the
 filesystem v2 header and the component name as a component payload. OOFS checks
-that the directory is empty or the file has logical size zero, then deletes
-the object and parent index entries together in one journal commit. VFS stages
-the corresponding folder-tree removal and invalidates open tokens after a
-confirmed commit. Nonempty directories return `DirectoryNotEmpty`; nonempty
-files remain unsupported until their extents and bitmap bits can be reclaimed
-atomically with object deletion.
+that a directory is empty, and for files stages all extent and bitmap releases
+alongside deletion of the object and parent index entries. The entire change is
+one journal commit, or it is rejected intact when metadata exceeds the journal
+budget. VFS stages the corresponding folder-tree removal and invalidates open
+tokens after a confirmed commit. Nonempty directories return
+`DirectoryNotEmpty`.
 
 | Value | Operation |
 |---:|---|

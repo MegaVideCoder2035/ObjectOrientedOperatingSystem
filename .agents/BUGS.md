@@ -168,8 +168,9 @@ Status: findings 8-12 are fixed on 2026-12-24.
 - Directory index splits on a full destination leaf remain unsupported and
   should be implemented with parent-propagating B+ tree splits before claiming
   unrestricted directory growth.
-- Nonempty-file removal remains unsupported. Add extent and allocation-bitmap
-  release to the same journal plan before enabling it.
+- Nonempty-file removal now releases extent and allocation-bitmap records in
+  the deletion journal plan. Files whose extent records span multiple leaves
+  remain unsupported until removal can stage all affected leaves.
 
 ## Findings (prioritized)
 
