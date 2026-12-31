@@ -529,7 +529,9 @@ initial bitmap tree. `format` seeds group zero; `format-eager` initializes all
 groups. Its checker walks object, directory, extent, and
 bitmap B+ tree graphs, checks leaf links and separators, validates namespace
 parentage and extent coverage/non-overlap, and reads a structurally valid
-committed journal through a read-only metadata overlay. It does not replay a
+committed journal through a read-only metadata overlay. For every nonempty
+object metadata value, it reconstructs inline or extent-backed bytes and uses
+the shared core decoder to require a serialized map. It does not replay a
 journal into the image.
 
 `module/oofs_readonly.cpp` implements a fixed-memory, callback-backed reader.

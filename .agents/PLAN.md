@@ -830,11 +830,12 @@ never a PID, user ID, or token list supplied in a message.
    preserve it per logical object. OOFS v2 now has an 80-byte B+ tree
    descriptor, 32-byte inline metadata, and high-bit copy-on-write extent
    streams for larger serialized maps. `ReadMetadata` and `SetMetadata`
-   round-trip inline and external maps across restart. v1 is deprecated and
-   has no runtime compatibility path. Next wire filesystem-protocol Get/Set,
-   validate metadata values in the image checker, remove external metadata in
-   the same journal transaction as its object, and enforce concrete grants in
-   VFS before mutation.
+   round-trip inline and external maps across restart. The image checker now
+   validates inline and extent-backed metadata through the shared serialized
+   Value decoder and requires a map. v1 is deprecated and has no runtime
+   compatibility path. Next wire filesystem-protocol Get/Set, remove external
+   metadata in the same journal transaction as its object, and enforce
+   concrete grants in VFS before mutation.
 
 ### 10D. Resource limits
 

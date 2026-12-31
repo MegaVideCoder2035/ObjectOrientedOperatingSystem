@@ -1226,5 +1226,7 @@ behavior was not exercised in QEMU during this review.
   atomic cleanup before enabling that path.
 - The v2 host suite covers inline/external/inline metadata transitions,
   restart, stale revisions, and bounded reads. The image checker recognizes
-  high-bit stream extents and verifies size coverage; validating the serialized
-  Value contents is still open.
+  high-bit stream extents, verifies size coverage, and validates inline or
+  extent-backed serialized metadata as a Value map. The integration suite
+  writes an external map, remounts the volume, and runs the checker. Atomic
+  cleanup on object removal remains open.

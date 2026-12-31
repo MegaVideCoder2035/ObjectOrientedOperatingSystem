@@ -66,6 +66,11 @@ test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	$(OOFS_IMAGE_TEST) write $(BUILD)/oofs-integration.img; \
 	$(OOFS_IMAGE_TEST) verify $(BUILD)/oofs-integration.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-integration.img; \
+	$(OOFS_TOOL) format $(BUILD)/oofs-metadata.img 32 \
+		00000000000000000000000000000009; \
+	$(OOFS_IMAGE_TEST) metadata-write $(BUILD)/oofs-metadata.img; \
+	$(OOFS_IMAGE_TEST) metadata-verify $(BUILD)/oofs-metadata.img; \
+	$(OOFS_TOOL) check $(BUILD)/oofs-metadata.img; \
 	$(OOFS_TOOL) format $(BUILD)/oofs-before-marker.img 32 \
 		00000000000000000000000000000002; \
 	$(OOFS_IMAGE_TEST) prepare-fault $(BUILD)/oofs-before-marker.img; \
@@ -125,11 +130,14 @@ $(OOFS_IMAGE_TEST): $(ROOT)/tests/integration/oofs_image_test.cpp \
 
 $(OOFS_TOOL): $(ROOT)/tools/oofs.cpp $(ROOT)/module/oofs_disk_format.cpp \
 		$(ROOT)/module/include/ooos/oofs_disk_format.h \
+		$(ROOT)/core/serialization.cpp \
+		$(ROOT)/core/include/ooos/serialization.h \
 		$(ROOT)/core/include/ooos/wire.h
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -I$(ROOT)/module/include \
 		-I$(ROOT)/core/include $(ROOT)/tools/oofs.cpp \
-		$(ROOT)/module/oofs_disk_format.cpp -o $@
+		$(ROOT)/module/oofs_disk_format.cpp \
+		$(ROOT)/core/serialization.cpp -o $@
 
 $(BUILD):
 	mkdir -p $@

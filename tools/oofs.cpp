@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "ooos/oofs_disk_format.h"
+#include "ooos/serialization.h"
 #include "ooos/wire.h"
 
 namespace {
@@ -156,6 +158,9 @@ struct ObjectRecord {
   uint64_t parent_id;
   uint64_t logical_size;
   uint64_t metadata_size;
+  uint8_t inline_metadata_length;
+  std::array<uint8_t,
+             ooos::module::kOofsV2ObjectInlineMetadataBytes> inline_metadata;
 };
 
 struct DirectoryRecord {
@@ -167,6 +172,69 @@ struct DirectoryRecord {
 struct ExtentRecord {
   ooos::module::OofsV2ExtentView extent;
 };
+
+void* AllocateValue(void*, uint64_t size, uint64_t) {
+  return std::malloc(static_cast<size_t>(size));
+}
+
+void ReleaseValue(void*, void* memory, uint64_t, uint64_t) {
+  std::free(memory);
+}
+
+bool ValidateObjectMetadata(
+    std::ifstream* input, const ooos::module::OofsV2JournalView& journal,
+    uint64_t object_id, const ObjectRecord& object,
+    const std::vector<ExtentRecord>& extents) {
+  if (object.metadata_size == 0) return true;
+  if (object.metadata_size > std::numeric_limits<uint32_t>::max() +
+                                 static_cast<uint64_t>(
+                                     ooos::kValueHeaderBytes)) {
+    return false;
+  }
+  std::vector<uint8_t> encoded(static_cast<size_t>(object.metadata_size));
+  if (object.metadata_size <=
+      ooos::module::kOofsV2ObjectInlineMetadataBytes) {
+    if (object.inline_metadata_length != object.metadata_size) return false;
+    std::copy_n(object.inline_metadata.begin(), object.inline_metadata_length,
+                encoded.begin());
+  } else {
+    const uint64_t stream_id = object_id | (1ull << 63);
+    uint64_t copied = 0;
+    for (const ExtentRecord& record : extents) {
+      const auto& extent = record.extent;
+      if (extent.object_id != stream_id) continue;
+      uint64_t remaining = extent.logical_bytes;
+      uint64_t block_index = 0;
+      while (remaining != 0) {
+        Block block{};
+        if (!ReadVolumeBlock(*input, journal,
+                             extent.physical_start_block + block_index,
+                             &block)) {
+          return false;
+        }
+        const uint32_t bytes = static_cast<uint32_t>(
+            std::min<uint64_t>(remaining, kBlockBytes));
+        const uint64_t output_offset =
+            extent.logical_offset + extent.logical_bytes - remaining;
+        if (output_offset + bytes > encoded.size()) return false;
+        std::copy_n(block.begin(), bytes,
+                    encoded.begin() + static_cast<size_t>(output_offset));
+        remaining -= bytes;
+        copied += bytes;
+        ++block_index;
+      }
+    }
+    if (copied != object.metadata_size) return false;
+  }
+  const ooos::ValueAllocator allocator{nullptr, AllocateValue, ReleaseValue};
+  ooos::ValueDocument document{};
+  const auto status = ooos::DeserializeValue(encoded.data(), encoded.size(),
+                                              allocator, &document);
+  if (status != ooos::SerializationStatus::kOk) return false;
+  const bool valid_map = document.root.type == ooos::ValueType::kMap;
+  ooos::ReleaseValueDocument(allocator, &document);
+  return valid_map;
+}
 
 struct LeafLink {
   uint64_t block;
@@ -231,14 +299,16 @@ bool WalkPage(TreeWalkState* state, uint64_t page_block, uint32_t depth,
         const uint64_t object_id = ooos::wire::Read64(entry);
         if (ooos::module::DecodeOofsV2ObjectValue(
                 object_id, entry + page.key_bytes, &object) !=
-            ooos::module::OofsDiskStatus::kOk ||
-            !state->objects->emplace(
-                object_id,
-                ObjectRecord{object.kind, object.parent_id,
-                             object.logical_size, object.metadata_size})
-                 .second) {
+            ooos::module::OofsDiskStatus::kOk) {
           return false;
         }
+        ObjectRecord record{object.kind, object.parent_id,
+                            object.logical_size, object.metadata_size,
+                            object.inline_metadata_length, {}};
+        std::copy_n(object.inline_metadata,
+                    object.inline_metadata_length,
+                    record.inline_metadata.begin());
+        if (!state->objects->emplace(object_id, record).second) return false;
       } else if (state->kind ==
                  ooos::module::OofsV2TreeKind::kDirectory) {
         ooos::module::OofsV2DirectoryKeyView key{};
@@ -830,6 +900,10 @@ bool Check(const std::string& path) {
             ooos::module::kOofsV2ObjectInlineMetadataBytes &&
         metadata_coverage != 0) {
       std::cerr << "oofs: inline metadata has external extent records\n";
+      return false;
+    }
+    if (!ValidateObjectMetadata(&input, journal, object_id, object, extents)) {
+      std::cerr << "oofs: object metadata is not a serialized map\n";
       return false;
     }
   }

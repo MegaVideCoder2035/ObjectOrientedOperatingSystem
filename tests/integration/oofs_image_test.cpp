@@ -132,6 +132,7 @@ int main(int argc, char** argv) {
   const std::string mode(argv[1]);
   const bool fault_image = mode.find("fault") != std::string::npos ||
                            mode.find("interrupt") != std::string::npos ||
+                           mode.find("metadata-") == 0 ||
                            (mode.find("verify-") == 0 &&
                             mode != "verify-persistent");
   const bool group_image = mode.find("group-") == 0;
@@ -742,6 +743,7 @@ int main(int argc, char** argv) {
   if (mode == "write") {
     uint8_t payload[kFileBytes]{};
     uint64_t first_file_id = 0;
+    uint64_t first_file_revision = 0;
     for (uint32_t file_index = 0; file_index < kFileCount; ++file_index) {
       uint8_t name[7]{};
       MakeName(file_index, name);
@@ -754,6 +756,18 @@ int main(int argc, char** argv) {
         return 1;
       }
       if (file_index == 0) first_file_id = object_id;
+      if (file_index == 0) {
+        const uint8_t metadata[] = {6, 11, 0, 0, 0, 1, 0, 0,
+                                    0, 'x', 1, 1, 0, 0, 0, 1};
+        uint64_t metadata_revision = 0;
+        if (!Check(volume.SetMetadata(object_id, metadata, sizeof(metadata),
+                                      revision, &metadata_revision) ==
+                       ooos::module::OofsVolumeStatus::kOk,
+                   "inline object metadata update failed")) {
+          return 1;
+        }
+        revision = metadata_revision;
+      }
       for (uint32_t byte = 0; byte < kFileBytes; ++byte)
         payload[byte] = PayloadByte(file_index, byte);
       uint64_t new_revision = 0;
@@ -765,13 +779,15 @@ int main(int argc, char** argv) {
           !Check(size == kFileBytes, "write returned wrong size")) {
         return 1;
       }
+      if (file_index == 0) first_file_revision = new_revision;
     }
     uint64_t revision = 0;
     uint64_t size = 0;
     for (uint32_t index = 0; index < kFileBytes; ++index)
       payload[index] = static_cast<uint8_t>(~PayloadByte(0, index));
     const auto full_status = volume.WriteRange(
-        first_file_id, 0, payload, kFileBytes, 2, &revision, &size);
+        first_file_id, 0, payload, kFileBytes, first_file_revision, &revision,
+        &size);
     if (!Check(full_status == ooos::module::OofsVolumeStatus::kNoSpace,
                "full-volume rewrite did not fail with no-space")) {
       return 1;
@@ -808,8 +824,74 @@ int main(int argc, char** argv) {
           return 1;
         }
       }
+      if (file_index == 0) {
+        uint8_t metadata[16]{};
+        uint32_t metadata_bytes = 0;
+        if (!Check(volume.ReadMetadata(entry.object_id, metadata,
+                                       sizeof(metadata), &metadata_bytes) ==
+                       ooos::module::OofsVolumeStatus::kOk,
+                   "inline metadata read after restart failed") ||
+            !Check(metadata_bytes == sizeof(metadata),
+                   "external metadata length changed after restart") ||
+            !Check(metadata[0] == 6 && metadata[1] == 11 &&
+                       metadata[9] == 'x' && metadata[10] == 1 &&
+                       metadata[15] == 1,
+                   "inline metadata changed after restart")) {
+          return 1;
+        }
+      }
     }
     std::cout << "PASS oofs.formatted_image_process_restart\n";
+    return 0;
+  }
+  if (mode == "metadata-write") {
+    const uint8_t name[] = {'m', 'e', 't', 'a'};
+    uint64_t object_id = 0;
+    uint64_t revision = 0;
+    if (!Check(volume.CreateFile(1, name, sizeof(name), &object_id, &revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "metadata file creation failed")) {
+      return 1;
+    }
+    uint8_t metadata[47]{};
+    metadata[0] = 6;
+    metadata[1] = 42;
+    metadata[5] = 1;
+    metadata[9] = 'x';
+    metadata[10] = 4;
+    metadata[11] = 32;
+    for (uint32_t index = 0; index < 32; ++index)
+      metadata[15 + index] = static_cast<uint8_t>(index + 1);
+    uint64_t next_revision = 0;
+    const auto metadata_status = volume.SetMetadata(
+        object_id, metadata, sizeof(metadata), revision, &next_revision);
+    if (!Check(metadata_status == ooos::module::OofsVolumeStatus::kOk,
+               "external metadata update failed")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.external_metadata_write\n";
+    return 0;
+  }
+  if (mode == "metadata-verify") {
+    const uint8_t name[] = {'m', 'e', 't', 'a'};
+    ooos::module::OofsReadOnlyEntry entry{};
+    uint8_t metadata[47]{};
+    uint32_t metadata_bytes = 0;
+    if (!Check(volume.Lookup(1, name, sizeof(name), &entry) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "metadata file lookup after restart failed") ||
+        !Check(volume.ReadMetadata(entry.object_id, metadata,
+                                   sizeof(metadata), &metadata_bytes) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "external metadata read after restart failed") ||
+        !Check(metadata_bytes == sizeof(metadata) && metadata[0] == 6 &&
+                   metadata[1] == 42 && metadata[9] == 'x' &&
+                   metadata[10] == 4 && metadata[11] == 32 &&
+                   metadata[46] == 32,
+               "external metadata differs after restart")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.external_metadata_restart\n";
     return 0;
   }
   std::cerr << "oofs image integration: unknown mode\n";
