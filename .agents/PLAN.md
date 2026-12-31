@@ -821,9 +821,14 @@ never a PID, user ID, or token list supplied in a message.
    check concrete grants for every traversed directory, source and destination
    parents, and target object; test allow/deny behavior and verify denials do
    not mutate persistent state.
-5. Persist VFS permission metadata through OOFS transactions. Define the
-   versioned media encoding and migration/default rules for EROFS and foreign
-   filesystems before enabling explicit grants there.
+5. [partial] Define and decode per-object permissions as the managed
+   `oo.permissions` Value map on every object kind: exactly `read`, `write`,
+   and `execute` lists of configured token IDs; missing metadata grants the
+   weakest token, empty lists deny, and malformed metadata fails closed.
+   Implemented in `core/object.cpp` with host coverage. Next add OOFS field-tree
+   persistence, load the concrete traversed object and parent policies in VFS,
+   and enforce them before mutation. Keep this field inside each object's
+   metadata even if the filesystem stores it in a separate index.
 
 ### 10D. Resource limits
 

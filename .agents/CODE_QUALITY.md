@@ -635,3 +635,12 @@ Block services should apply the same rule at the next layer: accept requests
 from their kernel-selected filesystem peer, not arbitrary clients. Keep a
 direct-call denial test and cover successful hardware I/O through the mounted
 filesystem path.
+
+## 2026-12-31 Per-object permission metadata
+
+Keep the in-memory `ObjectPermissionPolicy` and serialized `oo.permissions`
+map aligned in one core decoder. Require the exact three operation keys,
+validate each token against the loaded order, and leave the caller's output
+unchanged on failure. Test missing metadata, valid lists, unknown tokens,
+wrong value types, and duplicate or extra keys. Preserve empty lists as an
+explicit deny rather than confusing them with absent metadata.

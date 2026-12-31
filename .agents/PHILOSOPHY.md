@@ -251,6 +251,7 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     User that holds any of the tokens specified in the list has the named permission.
     Process that holds any of the tokens specified in the list has the named permission.
     Process can actually exercise the permission if it has it and it is run under a user who has the permission.
+    For filesystem objects, these lists are metadata on the object itself, represented by the managed `oo.permissions` field.
 
 39. For each resource the kernel resource usage table speficies how much each token allows of this resource to use.
     If a user holds some tokens in the list of a resource, their allowed resource is the largest value among those that are prescribed for tokens by the list.

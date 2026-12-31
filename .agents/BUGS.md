@@ -1207,3 +1207,13 @@ behavior was not exercised in QEMU during this review.
   QEMU checks pass. Added `kPermissionDenied` to the block status set; the
   first host run caught a stale decoder maximum, fixed and covered by a reply
   round-trip test.
+
+## Per-object permission metadata review (2026-12-31)
+
+- Finding 108 (open integration gap): core now strictly decodes an object's
+  `oo.permissions` field and defaults a missing field to the configured
+  weakest token. VFS still authorizes requests with the implicit grant rather
+  than loading the concrete object, traversed directories, and mutation
+  parents. OOFS does not yet persist policy fields. This remains a security
+  limitation until the field tree and VFS checks are wired; codec validation
+  alone does not provide object isolation.

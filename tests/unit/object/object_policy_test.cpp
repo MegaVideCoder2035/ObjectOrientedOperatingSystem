@@ -1,4 +1,5 @@
 #include "ooos/object.h"
+#include "ooos/serialization.h"
 #include "test_harness.h"
 
 namespace {
@@ -14,6 +15,9 @@ using ooos::PermissionKind;
 using ooos::PermissionTokenId;
 using ooos::PermissionTokenOrder;
 using ooos::Privilege;
+using ooos::Value;
+using ooos::ValueMapEntry;
+using ooos::ValueType;
 
 constexpr ooos::ObjectId kOwner = 10;
 constexpr ooos::ObjectId kOther = 20;
@@ -30,6 +34,13 @@ constexpr uint8_t kPermissionOrder[] = {
 bool InitializePermissionOrder(PermissionTokenOrder* order) {
   return order->Initialize(kPermissionTokens, 4, kPermissionOrder,
                            sizeof(kPermissionOrder), 1, 4);
+}
+
+Value IntegerValue(int64_t number) {
+  Value value{};
+  value.type = ValueType::kInteger;
+  value.integer = number;
+  return value;
 }
 
 int PublicRead() {
@@ -111,6 +122,64 @@ int ObjectPermissionGrants() {
   return 0;
 }
 
+int DecodeObjectPermissions() {
+  PermissionTokenOrder order;
+  OOOS_CHECK(InitializePermissionOrder(&order));
+  ObjectPermissionPolicy policy{};
+  OOOS_CHECK(ooos::DecodeObjectPermissionPolicy(order, nullptr, &policy));
+  OOOS_CHECK(policy.read.count == 1 && policy.read.tokens[0] == 1);
+  OOOS_CHECK(policy.write.count == 1 && policy.write.tokens[0] == 1);
+  OOOS_CHECK(policy.execute.count == 1 && policy.execute.tokens[0] == 1);
+
+  const Value read_tokens[] = {IntegerValue(2), IntegerValue(3)};
+  const Value write_tokens[] = {IntegerValue(4)};
+  const Value execute_tokens[] = {IntegerValue(1)};
+  Value read{};
+  read.type = ValueType::kList;
+  read.elements = read_tokens;
+  read.element_count = 2;
+  Value write{};
+  write.type = ValueType::kList;
+  write.elements = write_tokens;
+  write.element_count = 1;
+  Value execute{};
+  execute.type = ValueType::kList;
+  execute.elements = execute_tokens;
+  execute.element_count = 1;
+  const uint8_t read_key[] = "read";
+  const uint8_t write_key[] = "write";
+  const uint8_t execute_key[] = "execute";
+  ValueMapEntry fields[] = {{4, read_key, &read},
+                            {5, write_key, &write},
+                            {7, execute_key, &execute}};
+  Value map{};
+  map.type = ValueType::kMap;
+  map.entries = fields;
+  map.entry_count = 3;
+  OOOS_CHECK(ooos::DecodeObjectPermissionPolicy(order, &map, &policy));
+  OOOS_CHECK(policy.read.count == 2 && policy.read.tokens[0] == 2 &&
+             policy.read.tokens[1] == 3);
+  OOOS_CHECK(policy.write.count == 1 && policy.write.tokens[0] == 4);
+  OOOS_CHECK(policy.execute.count == 1 && policy.execute.tokens[0] == 1);
+
+  const Value invalid_tokens[] = {IntegerValue(99)};
+  write.elements = invalid_tokens;
+  write.element_count = 1;
+  OOOS_CHECK(!ooos::DecodeObjectPermissionPolicy(order, &map, &policy));
+  write.elements = write_tokens;
+  const uint8_t extra_key[] = "extra";
+  fields[2] = {5, extra_key, &execute};
+  OOOS_CHECK(!ooos::DecodeObjectPermissionPolicy(order, &map, &policy));
+  fields[2] = {7, execute_key, &execute};
+  fields[2] = fields[0];
+  OOOS_CHECK(!ooos::DecodeObjectPermissionPolicy(order, &map, &policy));
+  fields[2] = {7, execute_key, &execute};
+  write.type = ValueType::kInteger;
+  OOOS_CHECK(!ooos::DecodeObjectPermissionPolicy(order, &map, &policy));
+  OOOS_CHECK(!ooos::DecodeObjectPermissionPolicy(order, &map, nullptr));
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -120,6 +189,7 @@ int main() {
       {"object.mutable_write", MutableWrite},
       {"object.immutable_write", ImmutableWrite},
       {"object.permission_grants", ObjectPermissionGrants},
+      {"object.decode_permissions", DecodeObjectPermissions},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

@@ -312,12 +312,12 @@ diagnostic notation, not an encoding:
 ```text
 Directory 9   revision 20
   oo.kind       "Directory"                 immutable
-  oo.policy     {create:1, detach:1}         managed
+  oo.permissions {read:[1], write:[2], execute:[1]} managed
   oo.children   {"atlas":42, "notes":55}    indexed
 
 Document 42   revision 7   parent 9   name "atlas"
   oo.kind       "Document"                  immutable
-  oo.policy     {edit:1, move:1, remove:1}   managed
+  oo.permissions {read:[1], write:[2], execute:[]} managed
   title         "Coast survey"              mutable
   contents      <byte string, 8388608 bytes>
   layers        [{name:"soundings", depth:12}]
@@ -331,7 +331,21 @@ use u32 fields; payloads can grow to the format and allocator limits. Local
 references are not part of this encoding. References grant no authority and
 do not create extra parents. OOFS rejects duplicate field keys, invalid bounds,
 excessive nesting, and unknown mandatory tags. Reserve `oo.` for managed
-fields. Never execute methods stored on media.
+fields. Every object kind stores access policy in its own `oo.permissions`
+field. Its value is a map with exactly three keys, `read`, `write`, and
+`execute`; each value is a list of configured permission-token u32 IDs. An
+empty list denies that operation. Missing `oo.permissions` means the configured
+weakest token grants all three operations, preserving the selected bootstrap
+default. A present malformed map or unknown token makes the object invalid and
+must fail closed. VFS evaluates the field against both the trusted user and
+process token snapshots. Directory EXECUTE controls traversal, while listing
+also requires READ. Never execute methods stored on media.
+
+The field is part of the object's metadata even when its concrete filesystem
+stores fields in a separate index. OOFS persists it under the owning local
+object ID in the field tree and changes it atomically with that object's other
+metadata. Per-object field-tree persistence and VFS loading/enforcement are
+not yet implemented; the core in-memory shape and strict Value decoder are.
 
 Use a B+ tree keyed by local object ID, a directory index keyed by parent and
 component, and separate field and extent indexes for large records. Inline

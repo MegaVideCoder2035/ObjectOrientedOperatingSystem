@@ -7,6 +7,8 @@
 
 namespace ooos {
 
+struct Value;
+
 using ObjectId = uint64_t;
 
 enum class Privilege { kUser, kKernel };
@@ -38,6 +40,12 @@ bool CanWriteField(const ObjectRecord& object, ObjectId requester,
                   bool requester_is_parent, const FieldPolicy& field);
 bool ValidateObjectPermissionPolicy(const PermissionTokenOrder& order,
                                     const ObjectPermissionPolicy& policy);
+// Decodes the managed `oo.permissions` value. A null value selects the
+// configured weakest token for all operations; a present value must be a map
+// with exactly `read`, `write`, and `execute` lists of known token IDs.
+bool DecodeObjectPermissionPolicy(const PermissionTokenOrder& order,
+                                  const Value* value,
+                                  ObjectPermissionPolicy* policy);
 bool CanAccessObject(const PermissionTokenOrder& order,
                      const ObjectRecord& object,
                      const PermissionTokenId* user_tokens,

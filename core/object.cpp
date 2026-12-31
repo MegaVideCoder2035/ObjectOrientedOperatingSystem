@@ -1,5 +1,7 @@
 #include "ooos/object.h"
 
+#include "ooos/serialization.h"
+
 namespace ooos {
 
 bool CanReadField(const ObjectRecord& object, ObjectId requester,
@@ -28,6 +30,81 @@ bool ValidateObjectPermissionPolicy(const PermissionTokenOrder& order,
   return ValidateGrant(order, policy.read) &&
          ValidateGrant(order, policy.write) &&
          ValidateGrant(order, policy.execute);
+}
+
+namespace {
+
+bool MapKeyEquals(const ValueMapEntry& entry, const char* key,
+                  uint32_t key_length) {
+  if (entry.key == nullptr || entry.key_length != key_length) return false;
+  for (uint32_t index = 0; index < key_length; ++index) {
+    if (entry.key[index] != static_cast<uint8_t>(key[index])) return false;
+  }
+  return true;
+}
+
+const Value* FindMapValue(const Value& map, const char* key,
+                          uint32_t key_length) {
+  const Value* found = nullptr;
+  for (uint32_t index = 0; index < map.entry_count; ++index) {
+    if (!MapKeyEquals(map.entries[index], key, key_length)) continue;
+    if (found != nullptr) return nullptr;
+    found = map.entries[index].value;
+  }
+  return found;
+}
+
+bool DecodeGrant(const PermissionTokenOrder& order, const Value* value,
+                 PermissionTokenSet* grant) {
+  if (value == nullptr || grant == nullptr || value->type != ValueType::kList ||
+      value->element_count > PermissionTokenOrder::kMaximumTokens ||
+      (value->element_count != 0 && value->elements == nullptr)) {
+    return false;
+  }
+  grant->count = value->element_count;
+  for (uint32_t index = 0; index < value->element_count; ++index) {
+    const Value& token = value->elements[index];
+    if (token.type != ValueType::kInteger || token.integer <= 0 ||
+        static_cast<uint64_t>(token.integer) > UINT32_MAX) {
+      return false;
+    }
+    grant->tokens[index] = static_cast<PermissionTokenId>(token.integer);
+  }
+  return ValidateGrant(order, *grant);
+}
+
+}  // namespace
+
+bool DecodeObjectPermissionPolicy(const PermissionTokenOrder& order,
+                                  const Value* value,
+                                  ObjectPermissionPolicy* policy) {
+  if (policy == nullptr || order.TokenCount() == 0) return false;
+  ObjectPermissionPolicy decoded{};
+  if (value == nullptr) {
+    decoded.read.tokens[0] = order.Weakest();
+    decoded.read.count = 1;
+    decoded.write.tokens[0] = order.Weakest();
+    decoded.write.count = 1;
+    decoded.execute.tokens[0] = order.Weakest();
+    decoded.execute.count = 1;
+    *policy = decoded;
+    return true;
+  }
+  if (value->type != ValueType::kMap || value->entries == nullptr ||
+      value->entry_count != 3) {
+    return false;
+  }
+  const Value* read = FindMapValue(*value, "read", 4);
+  const Value* write = FindMapValue(*value, "write", 5);
+  const Value* execute = FindMapValue(*value, "execute", 7);
+  if (read == nullptr || write == nullptr || execute == nullptr ||
+      !DecodeGrant(order, read, &decoded.read) ||
+      !DecodeGrant(order, write, &decoded.write) ||
+      !DecodeGrant(order, execute, &decoded.execute)) {
+    return false;
+  }
+  *policy = decoded;
+  return true;
 }
 
 bool CanAccessObject(const PermissionTokenOrder& order,

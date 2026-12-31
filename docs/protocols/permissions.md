@@ -60,8 +60,9 @@ Together these checks establish the finite partial order and unique extrema.
 
 The bootstrap superuser has `UserId` 1 and holds only `strongest`; the
 strongest token implies every weaker token. Version 1 does not encode other
-accounts, passwords, per-object permission lists, or resource-share tables.
-Those remain explicit follow-up work. No quota is enforced from this file yet.
+accounts, passwords, or resource-share tables. Per-object grants live in each
+object's `oo.permissions` metadata field as specified in
+`docs/protocols/oofs.md`. No quota is enforced from this file yet.
 
 ## Decode and ownership rules
 
@@ -73,13 +74,17 @@ matrix bytes from the decoded `ValueDocument`; the document must stay alive and
 unchanged for the policy lifetime. Core permission checks use this validated
 order and reject empty or unknown token sets. VFS uses the validated policy
 order to evaluate live kernel-issued user and process credential snapshots.
-Missing per-object grant metadata currently means an implicit grant from the
-configured weakest token, preserving the selected default while persistent
-per-object metadata is being implemented.
+Missing per-object grant metadata means an implicit grant from the configured
+weakest token. A present `oo.permissions` map must contain exactly `read`,
+`write`, and `execute` lists of configured token IDs; an empty list denies
+that operation. Malformed maps and unknown token IDs fail closed. The core
+decoder is implemented, but OOFS field-tree persistence and VFS checks against
+the concrete traversed objects are not yet wired.
 
 ## Implementation
 
 - Shared policy helpers and map validation: `core/permissions.cpp`.
+- Per-object grant map decoding: `core/object.cpp`.
 - Generic value encoding: `core/serialization.cpp`.
 - Default policy generator: `tools/mkpermissions.cpp`.
 - Kernel startup integration and EROFS packaging: `kernel/kernel.cpp` and

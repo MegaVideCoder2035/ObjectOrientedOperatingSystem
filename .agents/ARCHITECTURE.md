@@ -310,9 +310,12 @@ process shares. `HasEffectivePermission` requires both user and process token
 sets to satisfy a resource grant independently. The order is a caller-owned
 row-major byte matrix with a 128-token implementation limit. These helpers
 have host coverage. `ObjectRecord` carries READ, WRITE, and EXECUTE grant
-lists; the core validator checks their bounds and known tokens, and the access
-helper fails closed on an empty grant. Object policy is not yet serialized in
-OOFS or consulted by VFS. The build embeds the serialized
+lists. The managed `oo.permissions` field is a map with exactly `read`,
+`write`, and `execute` token lists for every object kind. Missing metadata
+defaults to the configured weakest token; empty explicit lists deny, and
+malformed values or unknown tokens fail closed. Core decodes and validates
+this shape. OOFS field-tree persistence and VFS lookup/enforcement against
+concrete objects remain outstanding. The build embeds the serialized
 `/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before
 launching the first ring-3 process. VFS reads EROFS as the bootstrap source,
