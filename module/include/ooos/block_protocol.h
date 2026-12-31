@@ -27,6 +27,7 @@ enum class BlockStatus : uint8_t {
   kReadOnly = 3,
   kIoError = 4,
   kUnsupported = 5,
+  kPermissionDenied = 6,
 };
 
 struct BlockRequest {

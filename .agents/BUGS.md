@@ -1196,3 +1196,14 @@ behavior was not exercised in QEMU during this review.
   existing trusted-peer startup extension. EROFS returns `kPermissionDenied`
   to other senders. The ABI smoke verifies direct denial and then verifies the
   VFS mount/read path. Full QEMU check passes.
+
+## Virtio-blk VFS path review (2026-12-31)
+
+- Finding 107 (fixed): virtio-blk served raw geometry/read/write/flush requests
+  to any client that discovered its public endpoint, bypassing filesystem and
+  VFS policy. The kernel now starts it with the OOFS process as trusted peer;
+  other callers receive `kPermissionDenied`. ABI smoke checks direct denial,
+  and the persistent VFS/OOFS test exercises actual device I/O. Full host and
+  QEMU checks pass. Added `kPermissionDenied` to the block status set; the
+  first host run caught a stale decoder maximum, fixed and covered by a reply
+  round-trip test.

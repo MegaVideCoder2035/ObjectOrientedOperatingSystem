@@ -39,7 +39,9 @@ constexpr uint64_t kDeviceMmioWrite =
 constexpr uint64_t kRegisterBlockService =
     static_cast<uint64_t>(ooos::module::NativeSyscall::kRegisterBlockService);
 
-constexpr uint32_t kStartupInfoVersion = 2;
+constexpr uint32_t kStartupInfoVersion = 3;
+constexpr uint32_t kStartupInfoHeaderBytes = 12;
+constexpr uint32_t kStartupInfoHandleBytes = 4;
 constexpr uint32_t kQueueSize = 8;
 constexpr uint64_t kDescriptorAddress = 0x803FFEE000ULL;
 constexpr uint64_t kAvailableAddress = 0x803FFEF000ULL;
@@ -80,6 +82,7 @@ uint8_t g_reply_wire[ooos::module::kBlockMaximumMessageBytes]{};
 ooos::module::BlockRequest g_request{};
 ooos::module::BlockReply g_reply{};
 uint64_t g_total_blocks = 0;
+uint64_t g_trusted_oofs_process = 0;
 uint64_t g_descriptor_iova = 0;
 uint64_t g_available_iova = 0;
 uint64_t g_used_iova = 0;
@@ -112,6 +115,11 @@ uint32_t Read32(const uint8_t* bytes) {
          (static_cast<uint32_t>(bytes[1]) << 8) |
          (static_cast<uint32_t>(bytes[2]) << 16) |
          (static_cast<uint32_t>(bytes[3]) << 24);
+}
+
+uint64_t Read64(const uint8_t* bytes) {
+  return static_cast<uint64_t>(Read32(bytes)) |
+         (static_cast<uint64_t>(Read32(bytes + 4)) << 32);
 }
 
 void ClearPage(uint64_t address) {
@@ -512,7 +520,9 @@ void HandleRequest(uint32_t device_handle, const uint8_t* wire,
   g_reply.version = ooos::module::kBlockProtocolVersion;
   g_reply.request_id = g_request.request_id;
   g_reply.status = ooos::module::BlockStatus::kIoError;
-  if (g_request.operation == ooos::module::BlockOperation::kGeometry) {
+  if (sender != g_trusted_oofs_process) {
+    g_reply.status = ooos::module::BlockStatus::kPermissionDenied;
+  } else if (g_request.operation == ooos::module::BlockOperation::kGeometry) {
     g_reply.status = ooos::module::BlockStatus::kOk;
     g_reply.block_size = 512;
     g_reply.total_blocks = g_total_blocks;
@@ -569,15 +579,16 @@ void HandleRequest(uint32_t device_handle, const uint8_t* wire,
 }  // namespace
 
 extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
-  const uint32_t startup_version =
-      startup_info == nullptr ? 0 : Read32(startup_info);
   if (startup_info == nullptr ||
-      (startup_version != kStartupInfoVersion && startup_version != 3) ||
-      Read32(startup_info + 4) < 1 || Read32(startup_info + 8) == 0) {
+      Read32(startup_info) != kStartupInfoVersion ||
+      Read32(startup_info + 4) != 1 || Read32(startup_info + 8) == 0) {
     Fail();
   }
   const uint32_t discovery_endpoint = Read32(startup_info + 8);
   const uint32_t device_handle = Read32(startup_info + 12);
+  g_trusted_oofs_process = Read64(
+      startup_info + kStartupInfoHeaderBytes + kStartupInfoHandleBytes);
+  if (g_trusted_oofs_process == 0) Fail();
   uint32_t receive_handle = 0;
   uint32_t service_endpoint = 0;
   if (!InitializeDevice(device_handle) ||

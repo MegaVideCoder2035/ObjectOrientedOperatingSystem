@@ -51,17 +51,18 @@ The reply header is 24 bytes followed by read data when status is `kOk`.
 | 24 | variable | bytes read |
 
 Statuses are `kOk`, `kInvalidRequest`, `kOutOfRange`, `kReadOnly`, `kIoError`,
-and `kUnsupported`. Failed replies have zero transferred bytes. Geometry uses
-`kOk` and returns block size and total blocks. Successful reads and writes
-report the requested byte count; reads include those bytes as payload, while
-writes return no payload. Flush reports zero transferred bytes.
+`kUnsupported`, and `kPermissionDenied`. Failed replies have zero transferred
+bytes. Geometry uses `kOk` and returns block size and total blocks. Successful
+reads and writes report the requested byte count; reads include those bytes as
+payload, while writes return no payload. Flush reports zero transferred bytes.
 
 ## Current scope
 
 The codec and host tests cover geometry, read, write, 64-bit block numbers,
 reply geometry, malformed lengths, invalid operations, and request limits. The
-QEMU smoke checks discovery, geometry, an eight-block write and readback, and
-flush behavior. The ring-3 `virtio-blk` service validates used-ring ID and
-length plus device status. OOFS mounts through VFS over this block protocol and
-the two-boot check verifies a file written through VFS after restart. Timeout
-recovery remains future work.
+ring-3 `virtio-blk` service accepts requests only from its kernel-selected OOFS
+process. The ABI smoke verifies that a direct geometry request returns
+`kPermissionDenied`. The QEMU persistent-storage check exercises geometry,
+read, write, and flush through VFS and OOFS, then verifies a VFS-written file
+after restart. The service validates used-ring ID and length plus device
+status. Timeout recovery remains future work.

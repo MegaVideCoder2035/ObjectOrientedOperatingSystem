@@ -15,7 +15,7 @@ serialization, versioned service protocols, a ring-3 VFS, ring-3 filesystem
 and device services, a bounded EROFS reader, and a host EROFS image builder.
 The kernel embeds EROFS for boot modules. A bounded ELF64 module loader and
 module entry ABI are implemented. QEMU smoke covers discovery, VFS mount and
-path reads, and virtio-blk geometry/read/write/flush. General module process
+path reads, and VFS/OOFS-backed virtio-blk I/O. General module process
 supervision is not yet wired into boot.
 
 ## Architectural boundaries
@@ -41,8 +41,9 @@ The first hardware path uses a per-device capability with bounded PCI
 configuration, port/MMIO access, and DMA operations. DMA pages are allocated by
 the kernel and mapped only into that device's IOMMU domain; modules never
 receive arbitrary physical DMA authority. QEMU Intel VT-d is the first IOMMU
-target. A ring-3 virtio-blk module owns virtqueue policy and talks to VFS clients
-through the block protocol. Until IOMMU translation is active, no bus-mastering
+target. A ring-3 virtio-blk module owns virtqueue policy and accepts block
+requests only from its kernel-selected OOFS peer. OOFS serves VFS through the
+filesystem protocol. Until IOMMU translation is active, no bus-mastering
 device capability may be granted.
 
 The process handle table can carry opaque kernel-assigned device capabilities
@@ -52,9 +53,10 @@ kernel passes the QEMU capability to the dedicated ring-3
 `module/services/virtio_blk.cpp` process. The driver allocates kernel-owned DMA
 pages for its split queue, configures the queue, reads device capacity, and
 registers a `virtio-blk` endpoint through discovery. It serves bounded block
-geometry, read, write, and flush requests. QEMU smoke checks geometry,
-one-sector write/readback, and flush or explicit unsupported status. Syscall
-14 reads aligned values only from the assigned function's PCI configuration
+geometry, read, write, and flush requests to OOFS and denies direct client
+requests. QEMU verifies direct denial and exercises block I/O through the
+VFS/OOFS persistence path. Syscall 14 reads aligned values only from the
+assigned function's PCI configuration
 space; syscalls 15 and 16 read and write aligned 1, 2, or 4-byte values in the
 validated virtio capability regions. The kernel keeps PCI bus mastering
 disabled until the ring-3 driver has configured a virtqueue and the kernel has

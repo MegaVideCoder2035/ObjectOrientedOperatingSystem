@@ -3738,7 +3738,8 @@ bool LoadBootUserDatabase() {
   if (!g_virtio_device_ready ||
       !LaunchBootErofsProcess("boot/virtio_blk.elf", discovery_endpoint,
                               &g_virtio_block_process, 0, 0,
-                              kVirtioDeviceCapabilityId)) {
+                              kVirtioDeviceCapabilityId, nullptr, 0,
+                              g_oofs_process)) {
     Panic("unable to launch ring-3 virtio-blk service");
   }
   WriteSerialLine("OOOS: ring-3 virtio-blk service launched");

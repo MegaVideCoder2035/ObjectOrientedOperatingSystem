@@ -36,7 +36,7 @@ bool ValidRequest(const BlockRequest& request) {
 
 bool ValidStatus(BlockStatus status) {
   return static_cast<uint8_t>(status) <=
-         static_cast<uint8_t>(BlockStatus::kUnsupported);
+         static_cast<uint8_t>(BlockStatus::kPermissionDenied);
 }
 
 bool ValidReply(const BlockReply& reply) {
@@ -120,7 +120,8 @@ BlockProtocolStatus DecodeBlockReply(const uint8_t* input, uint32_t length,
   if (input == nullptr || reply == nullptr ||
       length < kBlockReplyHeaderBytes ||
       length > kBlockReplyHeaderBytes + kBlockMaximumTransferBytes ||
-      input[0] != kBlockProtocolVersion || input[5] > 5 ||
+      input[0] != kBlockProtocolVersion ||
+      input[5] > static_cast<uint8_t>(BlockStatus::kPermissionDenied) ||
       wire::Read32(input + 20) != 0) {
     return BlockProtocolStatus::kMalformed;
   }

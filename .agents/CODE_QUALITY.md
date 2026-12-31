@@ -630,3 +630,8 @@ Every filesystem driver must validate the actual IPC sender against its
 kernel-established VFS peer before dispatch. Include an end-to-end direct-call
 denial check, then test normal access through VFS so the smoke test does not
 weaken the boundary it is meant to verify.
+
+Block services should apply the same rule at the next layer: accept requests
+from their kernel-selected filesystem peer, not arbitrary clients. Keep a
+direct-call denial test and cover successful hardware I/O through the mounted
+filesystem path.

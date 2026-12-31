@@ -314,6 +314,6 @@ bound block process exits, VFS marks its OOFS mounts unavailable.
 The ring-3 EROFS process obtains the embedded image through the private
 boot-image capability, stages it in its address space, and serves read-only
 operations. The separate ring-3 `virtio-blk` service implements the block
-protocol. The ring-3 OOFS service uses it for native formatted-volume reads
-and journaled basic mutations. The older kernel folder and file services
+protocol for its trusted OOFS peer. The ring-3 OOFS service uses it for native
+formatted-volume reads and journaled basic mutations. The older kernel folder and file services
 remain transitional and are not the current ring-3 VFS route.

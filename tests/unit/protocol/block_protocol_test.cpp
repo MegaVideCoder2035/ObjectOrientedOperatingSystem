@@ -84,6 +84,17 @@ int WriteAndReplyRoundTrip() {
              BlockProtocolStatus::kOk);
   OOOS_CHECK(decoded_reply.block_size == 512 && decoded_reply.total_blocks == 64 &&
              decoded_reply.transferred_bytes == 4 && decoded_reply.data[3] == 4);
+  reply = BlockReply{};
+  reply.version = kBlockProtocolVersion;
+  reply.request_id = 9;
+  reply.status = BlockStatus::kPermissionDenied;
+  OOOS_CHECK(EncodeBlockReply(reply, wire, sizeof(wire), &length) ==
+             BlockProtocolStatus::kOk);
+  OOOS_CHECK(DecodeBlockReply(wire, length, &decoded_reply) ==
+             BlockProtocolStatus::kOk);
+  OOOS_CHECK(decoded_reply.request_id == 9 &&
+             decoded_reply.status == BlockStatus::kPermissionDenied &&
+             decoded_reply.transferred_bytes == 0);
   return 0;
 }
 

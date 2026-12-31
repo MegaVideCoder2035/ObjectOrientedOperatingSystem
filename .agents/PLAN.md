@@ -39,7 +39,7 @@ bugs before adding dependent features.
 | Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-24; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO and legacy port operations, process-local heap growth, trusted service bindings, ring-3 child creation, timer sleep, and deferred private IRQ event delivery | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `kernel/kernel_event_dispatcher.cpp`, `tests/unit/kernel/`, `docs/protocols/process_events.md` | Generalize device-interrupt subscriptions and support more IRQ-backed modules |
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, Close, same-volume Move, and Remove; file IDs are opaque VFS mappings; `FolderTree::Move` preserves IDs and `FolderTree::Remove` rejects nonempty folders; v2 routes these mutations to OOFS under trusted filesystem/block bindings; a QEMU two-volume, two-boot check mounts `/configuration`, seeds or preserves its EROFS files, then creates, writes, and reads proof files through VFS on both volumes across restart | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Add VFS end-to-end mutation tests and directory-index split propagation |
-| Storage | EROFS is mounted/read through ring-3 VFS; ring-3 virtio-blk reports successful read/write byte counts and handles bounded multi-sector transfers; OOFS mounts through VFS and virtio-blk, persists a file created via VFS across a QEMU restart, and passes image verification after both boots; host integration covers three extents, shrink/remove and restart, lazy group creation, bitmap index growth, no-space preservation, and interrupted journal recovery; OOFS allocates exact-sized extent descriptors and per-mutation bitmap staging through `core::Allocator`, bounded by its 14-image journal | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Implement transaction/receipt semantics and directory-index splits; validate interrupted writes through a device with suitable flush guarantees; support multiple new allocation groups in one mutation |
+| Storage | EROFS is mounted/read through ring-3 VFS; virtio-blk accepts block requests only from kernel-selected OOFS; ABI smoke checks direct block denial, while OOFS exercises bounded geometry/read/write/flush through VFS and persists a VFS-created file across QEMU restart; host integration covers three extents, shrink/remove and restart, lazy group creation, bitmap index growth, no-space preservation, and interrupted journal recovery; OOFS allocates exact-sized extent descriptors and per-mutation bitmap staging through `core::Allocator`, bounded by its 14-image journal | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Implement transaction/receipt semantics and directory-index splits; validate interrupted writes through a device with suitable flush guarantees; support multiple new allocation groups in one mutation |
 | Drivers/windowing | Ring-3 VGA text and VTerm launch from EROFS. The kernel routes IRQ1 through a private device-interrupt event; the PS/2 module reads via its bounded port capability and sends scan bytes to the logical keyboard service; the service reads QWERTY through VFS and publishes translated events. VTerm consumes events for canonical stdin; QEMU verifies shifted typing and backspace editing in a disk-loaded application. | `module/services/ps2_keyboard.cpp`, `module/services/keyboard.cpp`, `module/services/virtual_terminal.cpp`, `userspace/examples/keyboard_smoke.cpp`, `docs/protocols/keyboard.md`, `docs/protocols/process_events.md` | Extended-key and driver-failure input tests, generalize IRQ subscription to more devices, additional disk layouts, display recovery, framebuffer, and windowing |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 | Userspace runtime | Static `libooos_userspace.a` adds `CreateProcess`, `SleepForMilliseconds`, VTerm-backed stdout/stderr, canonical VTerm-backed stdin, and path-based `remove`, `unlink`, and `rmdir`; the disk demo reads a repository-built ELF through VFS/OOFS/virtio-blk, starts it as a ring-3 child, writes via VTerm to VGA text mode, and waits three seconds before exit. `make demo-check` seeds a two-volume disk matching the ABI smoke layout and exercises libc removal | `userspace/libc/terminal.cpp`, `userspace/libc/file_descriptor.cpp`, `userspace/examples/`, `kernel/Makefile`, `README.md`, QEMU `make demo-check` | Parent wait/join, broader libc conformance, Windows enumeration adapters, and standard-stream smoke coverage |
@@ -815,12 +815,12 @@ never a PID, user ID, or token list supplied in a message.
    require WRITE and EXECUTE. Close remains available to its token owner.
    VFS uses the core allocator for config documents and reclaims temporary
    serialized input buffers on all read/decode paths.
-4. [partial] OOFS rejects callers other than its trusted VFS process, and
-   EROFS now uses the kernel-provided trusted peer and denies direct client
-   requests. VFS is the only application filesystem route. Next check concrete
-   grants for every traversed directory, source and destination parents, and
-   target object; test allow/deny behavior and verify denials do not mutate
-   persistent state.
+4. [partial] OOFS rejects callers other than its trusted VFS process, EROFS
+   denies callers other than VFS, and virtio-blk denies callers other than
+   kernel-selected OOFS. VFS is the only application filesystem route. Next
+   check concrete grants for every traversed directory, source and destination
+   parents, and target object; test allow/deny behavior and verify denials do
+   not mutate persistent state.
 5. Persist VFS permission metadata through OOFS transactions. Define the
    versioned media encoding and migration/default rules for EROFS and foreign
    filesystems before enabling explicit grants there.
@@ -957,11 +957,11 @@ Recent storage and driver progress:
   QEMU validates the denied path and configures the driver's queue from
   approved pages before enabling bus mastering. The ring-3 `virtio-blk` service
   reads device capacity, registers `virtio-blk` with discovery, and answers
-  geometry, read, write, and flush requests through block protocol v1. A QEMU
-  smoke writes a deterministic sector pattern, flushes when supported, and
-  compares a full readback. Queue submission is serialized, and used-ring
-  ID/length plus device status are checked. Timeout recovery and VFS
-  block-backed integration remain.
+  geometry, read, write, and flush requests only from trusted OOFS through
+  block protocol v1. ABI smoke verifies direct requests are denied; QEMU
+  storage tests exercise block I/O through VFS/OOFS. Queue submission is
+  serialized, and used-ring ID/length plus device status are checked. Timeout
+  recovery remains.
   Exit cleanup disables bus mastering after queue disable, and active-queue
   exit keeps DMA pages reserved.
 

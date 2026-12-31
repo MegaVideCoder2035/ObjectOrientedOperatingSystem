@@ -24,10 +24,7 @@ constexpr uint64_t kOpenSendHandle = 9;
 constexpr uint8_t kDiscoveryVersion = 1;
 constexpr uint8_t kDiscoveryRegister = 2;
 constexpr uint32_t kDiscoveryRequestId = 0x534d4f4bu;
-constexpr uint64_t kOofsTestVolumeCount = 2;
 constexpr uint64_t kOofsTestVolumeSectorCount = 1024;
-constexpr uint64_t kExpectedVirtioTestSectorCount =
-    kOofsTestVolumeCount * kOofsTestVolumeSectorCount;
 constexpr char kConfigurationName[] = "configuration";
 constexpr char kUserDatabaseName[] = "users.oov";
 constexpr char kConfigurationProofName[] = "vfs-proof";
@@ -729,68 +726,9 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
   g_block_request.reply_endpoint = reply_endpoint;
   if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
                  &g_block_reply) ||
-      g_block_reply.status != ooos::module::BlockStatus::kOk ||
-      g_block_reply.block_size != 512 ||
-      g_block_reply.total_blocks != kExpectedVirtioTestSectorCount) {
+      g_block_reply.status !=
+          ooos::module::BlockStatus::kPermissionDenied) {
     Fail();
-  }
-  const uint64_t virtio_smoke_block = g_block_reply.total_blocks - 8;
-  g_block_request = ooos::module::BlockRequest{};
-  g_block_request.version = ooos::module::kBlockProtocolVersion;
-  g_block_request.request_id = 0x56424c21u;
-  g_block_request.operation = ooos::module::BlockOperation::kWrite;
-  g_block_request.reply_endpoint = reply_endpoint;
-  g_block_request.first_block = virtio_smoke_block;
-  g_block_request.block_count = 8;
-  g_block_request.data_length = 4096;
-  for (uint32_t index = 0; index < g_block_request.data_length; ++index)
-    g_block_request.data[index] = static_cast<uint8_t>(index ^ 0xA5);
-  if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
-                 &g_block_reply) ||
-      g_block_reply.status != ooos::module::BlockStatus::kOk ||
-      g_block_reply.transferred_bytes != 4096) {
-    Fail();
-  }
-  g_block_request = ooos::module::BlockRequest{};
-  g_block_request.version = ooos::module::kBlockProtocolVersion;
-  g_block_request.request_id = 0x56424c23u;
-  g_block_request.operation = ooos::module::BlockOperation::kFlush;
-  g_block_request.reply_endpoint = reply_endpoint;
-  if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
-                 &g_block_reply) ||
-      (g_block_reply.status != ooos::module::BlockStatus::kOk &&
-       g_block_reply.status != ooos::module::BlockStatus::kUnsupported) ||
-      g_block_reply.transferred_bytes != 0) {
-    Fail();
-  }
-  g_block_request = ooos::module::BlockRequest{};
-  g_block_request.version = ooos::module::kBlockProtocolVersion;
-  g_block_request.request_id = 0x56424c22u;
-  g_block_request.operation = ooos::module::BlockOperation::kRead;
-  g_block_request.reply_endpoint = reply_endpoint;
-  g_block_request.first_block = virtio_smoke_block;
-  g_block_request.block_count = 8;
-  if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
-                 &g_block_reply) ||
-      g_block_reply.status != ooos::module::BlockStatus::kOk ||
-      g_block_reply.transferred_bytes != 4096) {
-    Fail();
-  }
-  for (uint32_t index = 0; index < 4096; ++index) {
-    if (g_block_reply.data[index] != static_cast<uint8_t>(index ^ 0xA5))
-      Fail();
-  }
-  for (uint32_t attempt = 0; attempt < 4; ++attempt) {
-    g_block_request = ooos::module::BlockRequest{};
-    g_block_request.version = ooos::module::kBlockProtocolVersion;
-    g_block_request.operation = ooos::module::BlockOperation::kFlush;
-    g_block_request.reply_endpoint = reply_endpoint;
-    if (!BlockCall(virtio_block_send, reply_receive, g_block_request,
-                   &g_block_reply) ||
-      g_block_reply.status != ooos::module::BlockStatus::kOk ||
-      g_block_reply.transferred_bytes != 0) {
-      Fail();
-    }
   }
   (void)Call(kClose, virtio_block_send);
 
@@ -1143,24 +1081,6 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
     Fail();
   }
 
-  uint32_t block_send = 0;
-  if (Call(kOpenSendHandle, block_endpoint,
-           reinterpret_cast<uint64_t>(&block_send)) != 0) {
-    Fail();
-  }
-  ooos::module::BlockRequest geometry{};
-  geometry.version = ooos::module::kBlockProtocolVersion;
-  geometry.request_id = 0x50535402u;
-  geometry.operation = ooos::module::BlockOperation::kGeometry;
-  geometry.reply_endpoint = reply_endpoint;
-  ooos::module::BlockReply geometry_reply{};
-  if (!BlockCall(block_send, reply_receive, geometry, &geometry_reply) ||
-      geometry_reply.status != ooos::module::BlockStatus::kOk ||
-      geometry_reply.block_size != 512 ||
-      geometry_reply.total_blocks != kExpectedVirtioTestSectorCount) {
-    Fail();
-  }
-
   uint8_t mount_parameters[ooos::module::kOofsV2MountParameterBytes]{};
   ooos::module::OofsV2MountParameters storage_parameters{
       block_endpoint, 0, kOofsTestVolumeSectorCount};
@@ -1184,8 +1104,6 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       mount_reply.status != ooos::ServiceStatus::kOk) {
     Fail();
   }
-  (void)Call(kClose, block_send);
-
   ooos::FolderRequestMessage configuration_folder{};
   configuration_folder.request_id = 0x50535409u;
   configuration_folder.request = ooos::FolderRequest::kLookup;
