@@ -825,13 +825,16 @@ never a PID, user ID, or token list supplied in a message.
    `oo.permissions` Value map on every object kind: exactly `read`, `write`,
    and `execute` lists of configured token IDs; missing metadata grants the
    weakest token, empty lists deny, and malformed metadata fails closed.
-   Implemented in `core/object.cpp` with host coverage. Next add OOFS field-tree
+   Implemented in `core/object.cpp` with host coverage. Next add OOFS metadata
    persistence, load the concrete traversed object and parent policies in VFS,
    and enforce them before mutation. Keep the metadata contract independent of
    filesystem type so FAT32, ext2, and other adapters preserve it per logical
-   object. For OOFS, keep common small metadata inline in object records; first
-   settle the overflow representation because a full 128-token grant list can
-   exceed the current fixed 48-byte record.
+   object. A proposed OOFS v2 design changes the 48-byte fixed record into an
+   80-byte descriptor with up to 32 serialized metadata bytes inline and
+   larger metadata in copy-on-write extents, supporting variable-size objects.
+   It requires a user decision before media-format code changes. If accepted,
+   implement v1 read-only compatibility, an offline converter, v2 formatter
+   and checker, and crash-safe metadata replacement before enabling writes.
 
 ### 10D. Resource limits
 

@@ -345,17 +345,62 @@ The permission contract belongs to the logical VFS object and is independent
 of the backing filesystem. Each filesystem adapter must keep the metadata
 associated with that object and expose it through the filesystem protocol.
 OOFS should store common small metadata inline in the object record and update
-it atomically with that record. The current record is a fixed 48 bytes with 16
-reserved bytes; the representation for grants larger than the inline capacity
-is not yet selected. The field tree remains available for general field data,
-but is not automatically the permission storage location. Persistence and VFS
-loading/enforcement are not yet implemented; the core in-memory shape and
-strict Value decoder are.
+it atomically with that record. The concrete variable-size record proposal is
+below. Persistence and VFS loading/enforcement are not yet implemented; the
+core in-memory shape and strict Value decoder are.
+
+### Variable-size object metadata (proposed OOFS v2)
+
+The current 48-byte object value is a fixed-width index record, not a
+fundamental object-size limit. Keep the B+ tree value fixed and make it a
+descriptor for the logical object's metadata:
+
+| Offset | Width | Meaning |
+|---:|---:|---|
+| 0 | 1 | Kind: directory 1, file 2 |
+| 1 | 1 | Flags, initially zero |
+| 2 | 6 | Reserved, zero |
+| 8 | 8 | Revision |
+| 16 | 8 | Parent object ID |
+| 24 | 8 | File content size; zero for directories |
+| 32 | 8 | Serialized metadata byte length |
+| 40 | 1 | Inline metadata length: encoded length if ≤32, otherwise zero |
+| 41 | 32 | Inline metadata bytes, zero padded |
+| 73 | 7 | Reserved, zero |
+
+The value is 80 bytes. The metadata is one generic serialized `Value` map,
+including `oo.permissions`, kind-specific fields, and future object metadata.
+When its encoded length is at most 32 bytes, store it inline. When larger,
+store the full serialized value in copy-on-write extents. Use the same extent
+tree with a separate stream-ID namespace: ordinary object IDs identify file
+contents, and the high-bit form `object_id | (1 << 63)` identifies that
+object's metadata stream. Persistent object IDs must therefore remain below
+`2^63`. The descriptor's metadata length determines the stream length; reject
+gaps, overlap, malformed values, and arithmetic overflow on read.
+
+This removes a fixed record-size cap on logical metadata while keeping B+ tree
+pages bounded. Actual size is limited by the serialized-value format, volume
+space, and journal admission for the extent and allocation-index changes. A
+metadata update writes replacement payload
+blocks and flushes them first, then journals the new descriptor, extent index,
+and allocation bitmap together. Reclaim old metadata extents only after the
+new descriptor is durable. Metadata exceeding the generic serialized-value
+u32 payload limit or available volume space is rejected explicitly. File
+contents remain a distinct stream and are not embedded in the metadata map.
+
+This is an intentional incompatible on-disk change: superblock and object-page
+format versions become 2. Version-1 volumes remain readable through a legacy
+decoder and must be upgraded by an offline formatter/converter before writable
+v2 mount. The converter preserves object IDs, revisions, directory entries,
+file bytes, and v1 default permission behavior. Existing v1 readers reject v2
+images. This layout is a proposal awaiting approval; the current
+implementation does not write v2 media.
 
 Use a B+ tree keyed by local object ID, a directory index keyed by parent and
-component, and separate field and extent indexes for large records. Inline
-values up to 128 bytes. Store larger byte ranges outside the dictionary so a
-title edit does not rewrite file content. Derive size from logical content
+component, and the extent index for large metadata and file-content streams.
+Inline field values up to 128 bytes inside the serialized metadata map. Store
+larger byte ranges outside the dictionary so a title edit does not rewrite
+file content. Derive size from logical content
 length. Resize by truncate or zero extension and clear unused tails before
 re-exposing bytes. A structured document with no byte view rejects stream
 operations. Compatibility drivers may project foreign file content as one

@@ -317,9 +317,13 @@ malformed values or unknown tokens fail closed. Core decodes and validates
 this shape. This is a VFS object metadata contract, independent of the backing
 filesystem: each filesystem adapter must read and update metadata associated
 with the same logical object, while choosing storage suitable to that format.
-OOFS should keep small metadata inline in object records; its overflow rule is
-still a media-format decision. VFS lookup/enforcement against concrete objects
-remains outstanding. The build embeds the serialized
+OOFS should keep small metadata inline in object records. A proposed OOFS v2
+format uses an 80-byte B+ tree descriptor with up to 32 serialized metadata
+bytes inline and larger metadata in copy-on-write extents. This permits
+variable-size logical objects while keeping index pages bounded. It reserves
+the high bit of extent stream IDs for metadata, so object IDs must stay below
+`2^63`. VFS lookup/enforcement against concrete objects remains outstanding;
+the media-format proposal still needs approval. The build embeds the serialized
 `/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before
 launching the first ring-3 process. VFS reads EROFS as the bootstrap source,
