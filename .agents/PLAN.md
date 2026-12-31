@@ -827,8 +827,11 @@ never a PID, user ID, or token list supplied in a message.
    weakest token, empty lists deny, and malformed metadata fails closed.
    Implemented in `core/object.cpp` with host coverage. Next add OOFS field-tree
    persistence, load the concrete traversed object and parent policies in VFS,
-   and enforce them before mutation. Keep this field inside each object's
-   metadata even if the filesystem stores it in a separate index.
+   and enforce them before mutation. Keep the metadata contract independent of
+   filesystem type so FAT32, ext2, and other adapters preserve it per logical
+   object. For OOFS, keep common small metadata inline in object records; first
+   settle the overflow representation because a full 128-token grant list can
+   exceed the current fixed 48-byte record.
 
 ### 10D. Resource limits
 

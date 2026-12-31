@@ -78,8 +78,9 @@ Missing per-object grant metadata means an implicit grant from the configured
 weakest token. A present `oo.permissions` map must contain exactly `read`,
 `write`, and `execute` lists of configured token IDs; an empty list denies
 that operation. Malformed maps and unknown token IDs fail closed. The core
-decoder is implemented, but OOFS field-tree persistence and VFS checks against
-the concrete traversed objects are not yet wired.
+decoder is implemented, but filesystem persistence and VFS checks against the
+concrete traversed objects are not yet wired. Storage is a per-filesystem
+adapter concern; the logical grant metadata remains attached to the VFS object.
 
 ## Implementation
 

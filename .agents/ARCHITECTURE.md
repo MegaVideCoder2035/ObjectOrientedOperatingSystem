@@ -314,8 +314,12 @@ lists. The managed `oo.permissions` field is a map with exactly `read`,
 `write`, and `execute` token lists for every object kind. Missing metadata
 defaults to the configured weakest token; empty explicit lists deny, and
 malformed values or unknown tokens fail closed. Core decodes and validates
-this shape. OOFS field-tree persistence and VFS lookup/enforcement against
-concrete objects remain outstanding. The build embeds the serialized
+this shape. This is a VFS object metadata contract, independent of the backing
+filesystem: each filesystem adapter must read and update metadata associated
+with the same logical object, while choosing storage suitable to that format.
+OOFS should keep small metadata inline in object records; its overflow rule is
+still a media-format decision. VFS lookup/enforcement against concrete objects
+remains outstanding. The build embeds the serialized
 `/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before
 launching the first ring-3 process. VFS reads EROFS as the bootstrap source,

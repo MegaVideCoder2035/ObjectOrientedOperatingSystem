@@ -341,11 +341,16 @@ must fail closed. VFS evaluates the field against both the trusted user and
 process token snapshots. Directory EXECUTE controls traversal, while listing
 also requires READ. Never execute methods stored on media.
 
-The field is part of the object's metadata even when its concrete filesystem
-stores fields in a separate index. OOFS persists it under the owning local
-object ID in the field tree and changes it atomically with that object's other
-metadata. Per-object field-tree persistence and VFS loading/enforcement are
-not yet implemented; the core in-memory shape and strict Value decoder are.
+The permission contract belongs to the logical VFS object and is independent
+of the backing filesystem. Each filesystem adapter must keep the metadata
+associated with that object and expose it through the filesystem protocol.
+OOFS should store common small metadata inline in the object record and update
+it atomically with that record. The current record is a fixed 48 bytes with 16
+reserved bytes; the representation for grants larger than the inline capacity
+is not yet selected. The field tree remains available for general field data,
+but is not automatically the permission storage location. Persistence and VFS
+loading/enforcement are not yet implemented; the core in-memory shape and
+strict Value decoder are.
 
 Use a B+ tree keyed by local object ID, a directory index keyed by parent and
 component, and separate field and extent indexes for large records. Inline
