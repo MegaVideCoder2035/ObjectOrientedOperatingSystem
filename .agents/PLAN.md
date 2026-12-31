@@ -833,9 +833,11 @@ never a PID, user ID, or token list supplied in a message.
    round-trip inline and external maps across restart. The image checker now
    validates inline and extent-backed metadata through the shared serialized
    Value decoder and requires a map. v1 is deprecated and has no runtime
-   compatibility path. Next wire filesystem-protocol Get/Set, remove external
-   metadata in the same journal transaction as its object, and enforce
-   concrete grants in VFS before mutation.
+   compatibility path. Filesystem v2 and VFS v4 Get/Set now use
+   caller-scoped tokens and expected revisions, return serialized Values,
+   and reject writes to managed `oo.*` fields. Next remove external metadata
+   in the same journal transaction as its object, then enforce concrete grants
+   in VFS before mutation.
 
 ### 10D. Resource limits
 

@@ -251,7 +251,8 @@ FilesystemV2CodecStatus ValidateFilesystemV2Request(
     case FilesystemV2Operation::kGet: {
       FilesystemV2FieldRequest field{};
       if (request.object_id == 0 || request.parent_id != 0 ||
-          request.expected_revision != 0 || request.offset != 0) {
+          request.expected_revision != 0 || request.offset != 0 ||
+          request.transaction_id != 0) {
         return FilesystemV2CodecStatus::kInvalidFrame;
       }
       return DecodeFilesystemV2GetPayload(request.payload,
@@ -260,7 +261,8 @@ FilesystemV2CodecStatus ValidateFilesystemV2Request(
     case FilesystemV2Operation::kSet: {
       FilesystemV2FieldRequest field{};
       if (request.object_id == 0 || request.parent_id != 0 ||
-          request.expected_revision == 0 || request.offset != 0) {
+          request.expected_revision == 0 || request.offset != 0 ||
+          request.transaction_id != 0) {
         return FilesystemV2CodecStatus::kInvalidFrame;
       }
       return DecodeFilesystemV2SetPayload(request.payload,

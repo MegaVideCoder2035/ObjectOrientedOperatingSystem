@@ -1214,8 +1214,9 @@ behavior was not exercised in QEMU during this review.
   `oo.permissions` field, and OOFS v2 now persists serialized per-object
   metadata. VFS still authorizes requests with the implicit grant rather than
   loading the concrete object, traversed directories, and mutation parents.
-  This remains a security limitation until filesystem Get/Set and VFS checks
-  are wired; codec and storage validation alone do not provide isolation.
+  Filesystem v2 and VFS v4 Get/Set now expose metadata, but codec and storage
+  support alone do not provide isolation. Concrete grant enforcement remains
+  a security limitation.
 
 ## OOFS v2 variable metadata review (2026-12-31)
 

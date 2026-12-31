@@ -322,9 +322,11 @@ bytes inline and larger metadata in copy-on-write extents. This permits
 variable-size logical objects while keeping index pages bounded. The high bit
 of extent stream IDs identifies metadata, so object IDs stay below `2^63`.
 `OofsVolume::ReadMetadata` and `SetMetadata` support inline and external
-streams, including journaled replacement and restart. v1 is deprecated and no
-v1 runtime decoder remains. Filesystem-protocol field operations, concrete VFS
-grant checks, and atomic removal of external metadata remain outstanding. The
+streams, including journaled replacement and restart. Filesystem v2 and VFS
+v4 Get/Set now read or replace individual user fields through caller-scoped
+open tokens, check expected revisions, and protect managed `oo.*` fields.
+v1 is deprecated and no v1 runtime decoder remains. Concrete VFS grant checks
+and atomic removal of external metadata remain outstanding. The
 build embeds the serialized
 `/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before

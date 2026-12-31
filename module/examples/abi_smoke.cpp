@@ -250,6 +250,84 @@ bool VerifyPersistentFile(uint32_t send_handle, uint32_t reply_receive,
          reply.status == ooos::module::VfsObjectStatus::kOk;
 }
 
+bool VerifyPersistentMetadataField(uint32_t send_handle, uint32_t reply_receive,
+                                   uint32_t reply_endpoint,
+                                   uint32_t request_id, uint32_t folder_id,
+                                   const char* name) {
+  ooos::module::VfsObjectReply reply{};
+  if (!VfsObjectComponentCall(
+          send_handle, reply_receive, reply_endpoint, request_id++,
+          ooos::module::VfsObjectOperation::kOpen, folder_id, name, &reply) ||
+      reply.status != ooos::module::VfsObjectStatus::kOk ||
+      reply.payload_length != ooos::module::kVfsObjectOpenResultBytes) {
+    return false;
+  }
+  const uint64_t token = ooos::wire::Read64(reply.payload);
+  uint64_t revision = ooos::wire::Read64(reply.payload + 16);
+  if (token == 0 || revision == 0) return false;
+
+  constexpr uint8_t kFieldName[] = {'d', 'e', 'm', 'o', '.', 'n', 'o', 't', 'e'};
+  constexpr uint8_t kValue[] = {4, 4, 0, 0, 0, 'd', 'i', 's', 'k'};
+  uint8_t set_payload[18 + sizeof(kFieldName) + sizeof(kValue)]{};
+  ooos::wire::Write64(set_payload, token);
+  ooos::wire::Write64(set_payload + 8, revision);
+  ooos::wire::Write16(set_payload + 16, sizeof(kFieldName));
+  for (uint32_t index = 0; index < sizeof(kFieldName); ++index)
+    set_payload[18 + index] = kFieldName[index];
+  for (uint32_t index = 0; index < sizeof(kValue); ++index)
+    set_payload[18 + sizeof(kFieldName) + index] = kValue[index];
+  ooos::module::VfsObjectRequest set{};
+  set.version = ooos::module::kVfsObjectProtocolVersion;
+  set.request_id = request_id++;
+  set.operation = ooos::module::VfsObjectOperation::kSet;
+  set.reply_endpoint = reply_endpoint;
+  set.payload = set_payload;
+  set.payload_length = sizeof(set_payload);
+  if (!VfsObjectCall(send_handle, reply_receive, set, &reply) ||
+      reply.status != ooos::module::VfsObjectStatus::kOk ||
+      reply.payload_length != ooos::module::kVfsObjectMutationResultBytes ||
+      ooos::wire::Read64(reply.payload) <= revision) {
+    return false;
+  }
+  revision = ooos::wire::Read64(reply.payload);
+
+  uint8_t get_payload[10 + sizeof(kFieldName)]{};
+  ooos::wire::Write64(get_payload, token);
+  ooos::wire::Write16(get_payload + 8, sizeof(kFieldName));
+  for (uint32_t index = 0; index < sizeof(kFieldName); ++index)
+    get_payload[10 + index] = kFieldName[index];
+  ooos::module::VfsObjectRequest get{};
+  get.version = ooos::module::kVfsObjectProtocolVersion;
+  get.request_id = request_id++;
+  get.operation = ooos::module::VfsObjectOperation::kGet;
+  get.reply_endpoint = reply_endpoint;
+  get.payload = get_payload;
+  get.payload_length = sizeof(get_payload);
+  ooos::module::VfsObjectGetResult decoded{};
+  const bool valid = VfsObjectCall(send_handle, reply_receive, get, &reply) &&
+                     reply.status == ooos::module::VfsObjectStatus::kOk &&
+                     ooos::module::DecodeVfsObjectGetResult(
+                         reply.payload, reply.payload_length, &decoded) ==
+                         ooos::module::VfsObjectStatus::kOk &&
+                     decoded.revision == revision &&
+                     decoded.encoded_value_length == sizeof(kValue);
+  if (!valid) return false;
+  for (uint32_t index = 0; index < sizeof(kValue); ++index) {
+    if (decoded.encoded_value[index] != kValue[index]) return false;
+  }
+  uint8_t close_payload[ooos::module::kVfsObjectTokenBytes]{};
+  ooos::wire::Write64(close_payload, token);
+  ooos::module::VfsObjectRequest close{};
+  close.version = ooos::module::kVfsObjectProtocolVersion;
+  close.request_id = request_id;
+  close.operation = ooos::module::VfsObjectOperation::kClose;
+  close.reply_endpoint = reply_endpoint;
+  close.payload = close_payload;
+  close.payload_length = sizeof(close_payload);
+  return VfsObjectCall(send_handle, reply_receive, close, &reply) &&
+         reply.status == ooos::module::VfsObjectStatus::kOk;
+}
+
 bool VfsObjectListCall(uint32_t send_handle, uint32_t reply_receive,
                        uint32_t reply_endpoint, uint32_t request_id,
                        uint32_t folder_id,
@@ -1171,7 +1249,10 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       !VerifyPersistentFile(vfs_send, reply_receive, reply_endpoint,
                             0x50535420u, configuration_reply.folder,
                             kConfigurationProofName,
-                            kConfigurationProofContents)) {
+                            kConfigurationProofContents) ||
+      !VerifyPersistentMetadataField(
+          vfs_send, reply_receive, reply_endpoint, 0x50535430u,
+          configuration_reply.folder, kConfigurationProofName)) {
     Fail();
   }
   (void)Call(kClose, vfs_send);

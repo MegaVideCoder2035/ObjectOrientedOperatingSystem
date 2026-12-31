@@ -91,7 +91,8 @@ struct MountState {
 MountState g_mounts[kMaximumMounts];
 uint8_t g_request_wire[ooos::module::kFilesystemV2MaximumMessageBytes]{};
 uint8_t g_reply_wire[ooos::module::kFilesystemV2MaximumMessageBytes]{};
-uint8_t g_reply_payload[ooos::module::kFilesystemV2MaximumRangeBytes]{};
+uint8_t g_reply_payload[
+    ooos::module::kFilesystemV2MaximumReplyPayloadBytes]{};
 uint8_t g_block_request_wire[ooos::module::kBlockMaximumMessageBytes]{};
 uint8_t g_block_reply_wire[ooos::module::kBlockMaximumMessageBytes]{};
 ooos::module::BlockRequest g_block_request{};
@@ -435,6 +436,55 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
         reply.entry_type = entry.kind == 1
                                ? ooos::module::FilesystemV2EntryType::kDirectory
                                : ooos::module::FilesystemV2EntryType::kFile;
+      }
+    }
+  } else if (request.operation ==
+             ooos::module::FilesystemV2Operation::kGet) {
+    const int slot = FindMount(request.mount_instance);
+    ooos::module::FilesystemV2FieldRequest field{};
+    if (slot < 0) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
+    } else if (ooos::module::DecodeFilesystemV2GetPayload(
+                   request.payload, request.payload_length, &field) !=
+               ooos::module::FilesystemV2CodecStatus::kOk) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
+    } else {
+      uint32_t value_length = 0;
+      uint64_t revision = 0;
+      const ooos::module::OofsVolumeStatus status =
+          g_mounts[slot].volume.GetMetadataField(
+              request.object_id, field.field_name, field.field_name_length,
+              g_reply_payload, sizeof(g_reply_payload), &value_length,
+              &revision);
+      reply.status = MapReadStatus(status);
+      if (status == ooos::module::OofsVolumeStatus::kOk) {
+        reply.object_id = request.object_id;
+        reply.revision = revision;
+        reply.payload = g_reply_payload;
+        reply.payload_length = static_cast<uint16_t>(value_length);
+      }
+    }
+  } else if (request.operation ==
+             ooos::module::FilesystemV2Operation::kSet) {
+    const int slot = FindMount(request.mount_instance);
+    ooos::module::FilesystemV2FieldRequest field{};
+    if (slot < 0) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
+    } else if (ooos::module::DecodeFilesystemV2SetPayload(
+                   request.payload, request.payload_length, &field) !=
+               ooos::module::FilesystemV2CodecStatus::kOk) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
+    } else {
+      uint64_t revision = 0;
+      const ooos::module::OofsVolumeStatus status =
+          g_mounts[slot].volume.SetMetadataField(
+              request.object_id, field.field_name, field.field_name_length,
+              field.encoded_value, field.encoded_value_length,
+              request.expected_revision, &revision);
+      reply.status = MapReadStatus(status);
+      if (status == ooos::module::OofsVolumeStatus::kOk) {
+        reply.object_id = request.object_id;
+        reply.revision = revision;
       }
     }
   } else if (request.operation ==

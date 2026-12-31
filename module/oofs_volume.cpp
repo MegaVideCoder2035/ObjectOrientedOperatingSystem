@@ -22,6 +22,23 @@ void ReleaseSerializedValue(void* context, void* memory, uint64_t size,
   workspace->free(workspace->allocator_context, memory, size);
 }
 
+bool FieldNameMatches(const ooos::ValueMapEntry& entry,
+                      const uint8_t* field_name, uint16_t field_name_length) {
+  if (entry.key_length != field_name_length || entry.key == nullptr ||
+      field_name == nullptr) {
+    return false;
+  }
+  for (uint16_t index = 0; index < field_name_length; ++index) {
+    if (entry.key[index] != field_name[index]) return false;
+  }
+  return true;
+}
+
+bool IsManagedFieldName(const uint8_t* field_name, uint16_t length) {
+  return field_name != nullptr && length >= 3 && field_name[0] == 'o' &&
+         field_name[1] == 'o' && field_name[2] == '.';
+}
+
 bool IsObjectMetadataMap(OofsMutationWorkspace* workspace,
                          const uint8_t* encoded, uint32_t encoded_length) {
   if (workspace == nullptr || workspace->allocate == nullptr ||
@@ -494,6 +511,203 @@ OofsVolumeStatus OofsVolume::ReadMetadata(uint64_t object_id, uint8_t* output,
   if (!reader_.mounted()) return OofsVolumeStatus::kInvalidArgument;
   return MapReaderStatus(
       reader_.ReadMetadata(object_id, output, capacity, bytes_read));
+}
+
+OofsVolumeStatus OofsVolume::GetMetadataField(
+    uint64_t object_id, const uint8_t* field_name,
+    uint16_t field_name_length, uint8_t* encoded_value,
+    uint32_t value_capacity, uint32_t* value_length, uint64_t* revision) {
+  if (!reader_.mounted() || object_id == 0 || field_name == nullptr ||
+      field_name_length == 0 || value_length == nullptr || revision == nullptr ||
+      (value_capacity != 0 && encoded_value == nullptr)) {
+    return OofsVolumeStatus::kInvalidArgument;
+  }
+  *value_length = 0;
+  uint64_t metadata_size = 0;
+  OofsReadOnlyStatus status =
+      reader_.MetadataInfo(object_id, &metadata_size, revision);
+  if (status != OofsReadOnlyStatus::kOk) return MapReaderStatus(status);
+  if (metadata_size == 0) return OofsVolumeStatus::kNotFound;
+  if (metadata_size > UINT32_MAX || workspace_ == nullptr)
+    return OofsVolumeStatus::kUnsupported;
+  MutationBuffer<uint8_t> metadata(workspace_);
+  if (!metadata.Initialize(metadata_size)) return OofsVolumeStatus::kNoSpace;
+  uint32_t metadata_length = 0;
+  OofsVolumeStatus read_status = ReadMetadata(
+      object_id, metadata.begin(), static_cast<uint32_t>(metadata_size),
+      &metadata_length);
+  if (read_status != OofsVolumeStatus::kOk) return read_status;
+  const ooos::ValueAllocator allocator{
+      workspace_, AllocateSerializedValue, ReleaseSerializedValue};
+  ooos::ValueDocument document{};
+  if (ooos::DeserializeValue(metadata.begin(), metadata_length, allocator,
+                             &document) != ooos::SerializationStatus::kOk) {
+    return OofsVolumeStatus::kMalformed;
+  }
+  if (document.root.type != ooos::ValueType::kMap) {
+    ooos::ReleaseValueDocument(allocator, &document);
+    return OofsVolumeStatus::kMalformed;
+  }
+  const ooos::Value* selected = nullptr;
+  for (uint32_t index = 0; index < document.root.entry_count; ++index) {
+    const ooos::ValueMapEntry& entry = document.root.entries[index];
+    if (FieldNameMatches(entry, field_name, field_name_length)) {
+      selected = entry.value;
+      break;
+    }
+  }
+  if (selected == nullptr) {
+    ooos::ReleaseValueDocument(allocator, &document);
+    return OofsVolumeStatus::kNotFound;
+  }
+  ooos::SerializedValue serialized{};
+  const auto serialize_status =
+      ooos::SerializeValue(*selected, allocator, &serialized);
+  if (serialize_status != ooos::SerializationStatus::kOk) {
+    ooos::ReleaseValueDocument(allocator, &document);
+    return serialize_status == ooos::SerializationStatus::kOutOfMemory
+               ? OofsVolumeStatus::kNoSpace
+               : OofsVolumeStatus::kMalformed;
+  }
+  if (serialized.length > UINT32_MAX) {
+    ooos::ReleaseSerializedValue(allocator, &serialized);
+    ooos::ReleaseValueDocument(allocator, &document);
+    return OofsVolumeStatus::kTransactionTooLarge;
+  }
+  *value_length = static_cast<uint32_t>(serialized.length);
+  if (serialized.length > value_capacity) {
+    ooos::ReleaseSerializedValue(allocator, &serialized);
+    ooos::ReleaseValueDocument(allocator, &document);
+    return OofsVolumeStatus::kNoSpace;
+  }
+  for (uint32_t index = 0; index < *value_length; ++index)
+    encoded_value[index] = serialized.data[index];
+  ooos::ReleaseSerializedValue(allocator, &serialized);
+  ooos::ReleaseValueDocument(allocator, &document);
+  return OofsVolumeStatus::kOk;
+}
+
+OofsVolumeStatus OofsVolume::SetMetadataField(
+    uint64_t object_id, const uint8_t* field_name,
+    uint16_t field_name_length, const uint8_t* encoded_value,
+    uint16_t value_length, uint64_t expected_revision,
+    uint64_t* new_revision) {
+  if (!reader_.mounted() || object_id == 0 || field_name == nullptr ||
+      field_name_length == 0 || encoded_value == nullptr || value_length == 0 ||
+      expected_revision == 0 || new_revision == nullptr ||
+      IsManagedFieldName(field_name, field_name_length)) {
+    return OofsVolumeStatus::kInvalidArgument;
+  }
+  if (workspace_ == nullptr || workspace_->allocate == nullptr ||
+      workspace_->free == nullptr) {
+    return OofsVolumeStatus::kUnsupported;
+  }
+  const ooos::ValueAllocator allocator{
+      workspace_, AllocateSerializedValue, ReleaseSerializedValue};
+  ooos::ValueDocument new_value{};
+  if (ooos::DeserializeValue(encoded_value, value_length, allocator,
+                             &new_value) != ooos::SerializationStatus::kOk) {
+    return OofsVolumeStatus::kMalformed;
+  }
+  uint64_t metadata_size = 0;
+  uint64_t current_revision = 0;
+  OofsReadOnlyStatus info_status =
+      reader_.MetadataInfo(object_id, &metadata_size, &current_revision);
+  if (info_status != OofsReadOnlyStatus::kOk) {
+    ooos::ReleaseValueDocument(allocator, &new_value);
+    return MapReaderStatus(info_status);
+  }
+  if (current_revision != expected_revision) {
+    ooos::ReleaseValueDocument(allocator, &new_value);
+    return OofsVolumeStatus::kConflict;
+  }
+  if (metadata_size > UINT32_MAX) {
+    ooos::ReleaseValueDocument(allocator, &new_value);
+    return OofsVolumeStatus::kUnsupported;
+  }
+  MutationBuffer<uint8_t> old_bytes(workspace_);
+  if (metadata_size != 0 && !old_bytes.Initialize(metadata_size)) {
+    ooos::ReleaseValueDocument(allocator, &new_value);
+    return OofsVolumeStatus::kNoSpace;
+  }
+  ooos::ValueDocument old_document{};
+  uint32_t old_count = 0;
+  if (metadata_size != 0) {
+    uint32_t bytes_read = 0;
+    const OofsVolumeStatus read_status = ReadMetadata(
+        object_id, old_bytes.begin(), static_cast<uint32_t>(metadata_size),
+        &bytes_read);
+    if (read_status != OofsVolumeStatus::kOk ||
+        ooos::DeserializeValue(old_bytes.begin(), bytes_read, allocator,
+                               &old_document) !=
+            ooos::SerializationStatus::kOk ||
+        old_document.root.type != ooos::ValueType::kMap) {
+      if (old_document.allocation != nullptr)
+        ooos::ReleaseValueDocument(allocator, &old_document);
+      ooos::ReleaseValueDocument(allocator, &new_value);
+      return read_status == OofsVolumeStatus::kOk ? OofsVolumeStatus::kMalformed
+                                                   : read_status;
+    }
+    old_count = old_document.root.entry_count;
+  }
+  uint32_t replace_index = UINT32_MAX;
+  for (uint32_t index = 0; index < old_count; ++index) {
+    if (FieldNameMatches(old_document.root.entries[index], field_name,
+                         field_name_length)) {
+      replace_index = index;
+      break;
+    }
+  }
+  const uint32_t new_count =
+      old_count + (replace_index == UINT32_MAX ? 1u : 0u);
+  const uint64_t entries_size =
+      static_cast<uint64_t>(new_count) * sizeof(ooos::ValueMapEntry);
+  if (new_count < old_count || entries_size > UINT32_MAX) {
+    if (metadata_size != 0)
+      ooos::ReleaseValueDocument(allocator, &old_document);
+    ooos::ReleaseValueDocument(allocator, &new_value);
+    return OofsVolumeStatus::kTransactionTooLarge;
+  }
+  auto* entries = static_cast<ooos::ValueMapEntry*>(
+      workspace_->allocate(workspace_->allocator_context, entries_size));
+  if (entries == nullptr && entries_size != 0) {
+    if (metadata_size != 0)
+      ooos::ReleaseValueDocument(allocator, &old_document);
+    ooos::ReleaseValueDocument(allocator, &new_value);
+    return OofsVolumeStatus::kNoSpace;
+  }
+  for (uint32_t index = 0; index < old_count; ++index)
+    entries[index] = old_document.root.entries[index];
+  if (replace_index == UINT32_MAX) {
+    entries[old_count] =
+        ooos::ValueMapEntry{field_name_length, field_name, &new_value.root};
+  } else {
+    entries[replace_index].value = &new_value.root;
+  }
+  ooos::Value map{};
+  map.type = ooos::ValueType::kMap;
+  map.entries = entries;
+  map.entry_count = new_count;
+  ooos::SerializedValue serialized{};
+  const auto serialize_status =
+      ooos::SerializeValue(map, allocator, &serialized);
+  OofsVolumeStatus result = OofsVolumeStatus::kMalformed;
+  if (serialize_status == ooos::SerializationStatus::kOk) {
+    result = serialized.length > UINT32_MAX
+                 ? OofsVolumeStatus::kTransactionTooLarge
+                 : SetMetadata(object_id, serialized.data,
+                               static_cast<uint32_t>(serialized.length),
+                               expected_revision, new_revision);
+    ooos::ReleaseSerializedValue(allocator, &serialized);
+  } else if (serialize_status == ooos::SerializationStatus::kOutOfMemory) {
+    result = OofsVolumeStatus::kNoSpace;
+  }
+  if (entries != nullptr)
+    workspace_->free(workspace_->allocator_context, entries, entries_size);
+  if (metadata_size != 0)
+    ooos::ReleaseValueDocument(allocator, &old_document);
+  ooos::ReleaseValueDocument(allocator, &new_value);
+  return result;
 }
 
 OofsVolumeStatus OofsVolume::WriteRange(

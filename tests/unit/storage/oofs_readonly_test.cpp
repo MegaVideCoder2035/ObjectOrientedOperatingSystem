@@ -576,6 +576,56 @@ int SetObjectMetadataInlineExternalInlineAndRestart() {
   return 0;
 }
 
+int GetSetObjectMetadataFields() {
+  BuildImage();
+  OofsVolume volume;
+  volume.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                          kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  const uint8_t field_name[] = {'x'};
+  const uint8_t encoded_value[] = {1, 1, 0, 0, 0, 1};
+  uint8_t value[16]{};
+  uint32_t value_length = 0;
+  uint64_t observed_revision = 0;
+  OOOS_CHECK(volume.GetMetadataField(2, field_name, sizeof(field_name), value,
+                                     sizeof(value), &value_length,
+                                     &observed_revision) ==
+             OofsVolumeStatus::kNotFound);
+  const uint8_t malformed_value[] = {1, 2, 0, 0, 0, 1};
+  uint64_t new_revision = 0;
+  OOOS_CHECK(volume.SetMetadataField(2, field_name, sizeof(field_name),
+                                     malformed_value,
+                                     sizeof(malformed_value), 1,
+                                     &new_revision) ==
+             OofsVolumeStatus::kMalformed);
+  uint64_t revision = 0;
+  OOOS_CHECK(volume.SetMetadataField(2, field_name, sizeof(field_name),
+                                     encoded_value, sizeof(encoded_value), 1,
+                                     &revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 2);
+  OOOS_CHECK(volume.GetMetadataField(2, field_name, sizeof(field_name), value,
+                                     sizeof(value), &value_length,
+                                     &observed_revision) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(value_length == sizeof(encoded_value));
+  OOOS_CHECK(observed_revision == revision);
+  for (uint32_t index = 0; index < value_length; ++index)
+    OOOS_CHECK(value[index] == encoded_value[index]);
+  uint64_t stale_revision = 0;
+  OOOS_CHECK(volume.SetMetadataField(2, field_name, sizeof(field_name),
+                                     encoded_value, sizeof(encoded_value), 1,
+                                     &stale_revision) ==
+             OofsVolumeStatus::kConflict);
+  const uint8_t managed_name[] = {'o', 'o', '.', 'p', 'e', 'r', 'm', 'i',
+                                  's', 's', 'i', 'o', 'n', 's'};
+  OOOS_CHECK(volume.SetMetadataField(2, managed_name, sizeof(managed_name),
+                                     encoded_value, sizeof(encoded_value), 2,
+                                     &stale_revision) ==
+             OofsVolumeStatus::kInvalidArgument);
+  return 0;
+}
+
 int SplitFullExtentRootLeafAndReadAfterRestart() {
   BuildImage();
   FillExtentRootLeaf();
@@ -1167,6 +1217,8 @@ int main() {
        ReadObjectMetadataInlineAndFromExtent},
       {"oofs.set_object_metadata_inline_external_inline_restart",
        SetObjectMetadataInlineExternalInlineAndRestart},
+       {"oofs.get_set_object_metadata_fields",
+        GetSetObjectMetadataFields},
       {"oofs.split_full_extent_root_leaf_and_reopen",
        SplitFullExtentRootLeafAndReadAfterRestart},
       {"oofs.split_full_extent_leaf_updates_parent",

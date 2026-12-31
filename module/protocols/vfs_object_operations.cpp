@@ -20,6 +20,15 @@ bool ValidComponent(const uint8_t* name, uint32_t length) {
   return true;
 }
 
+bool ValidFieldName(const uint8_t* name, uint16_t length) {
+  return name != nullptr && length != 0;
+}
+
+bool ValidEncodedValue(const uint8_t* bytes, uint16_t length) {
+  return bytes != nullptr && length >= 5 && bytes[0] <= 6 &&
+         ooos::wire::Read32(bytes + 1) == length - 5;
+}
+
 }  // namespace
 
 VfsObjectStatus DecodeVfsObjectComponentRequest(
@@ -240,6 +249,85 @@ VfsObjectStatus DecodeVfsObjectResizeRequest(
   return request->token != 0 && request->expected_revision != 0
              ? VfsObjectStatus::kOk
              : VfsObjectStatus::kInvalidRequest;
+}
+
+VfsObjectStatus DecodeVfsObjectGetRequest(
+    const uint8_t* payload, uint32_t length, VfsObjectGetRequest* request) {
+  if (payload == nullptr || request == nullptr || length < 10 ||
+      length > kVfsObjectMaximumPayloadBytes) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  const uint16_t field_length = wire::Read16(payload + 8);
+  if (wire::Read64(payload) == 0 || field_length == 0 ||
+      length != 10u + field_length || !ValidFieldName(payload + 10, field_length)) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  request->token = wire::Read64(payload);
+  request->field_name = payload + 10;
+  request->field_name_length = field_length;
+  return VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus DecodeVfsObjectSetRequest(
+    const uint8_t* payload, uint32_t length, VfsObjectSetRequest* request) {
+  if (payload == nullptr || request == nullptr || length < 23 ||
+      length > kVfsObjectMaximumPayloadBytes) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  const uint16_t field_length = wire::Read16(payload + 16);
+  const uint32_t value_offset = 18u + field_length;
+  if (wire::Read64(payload) == 0 || wire::Read64(payload + 8) == 0 ||
+      field_length == 0 || value_offset >= length ||
+      length - value_offset > UINT16_MAX ||
+      !ValidFieldName(payload + 18, field_length) ||
+      !ValidEncodedValue(payload + value_offset,
+                         static_cast<uint16_t>(length - value_offset))) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  request->token = wire::Read64(payload);
+  request->expected_revision = wire::Read64(payload + 8);
+  request->field_name = payload + 18;
+  request->field_name_length = field_length;
+  request->encoded_value = payload + value_offset;
+  request->encoded_value_length = static_cast<uint16_t>(length - value_offset);
+  return VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus EncodeVfsObjectGetResult(
+    uint64_t revision, const uint8_t* encoded_value,
+    uint32_t encoded_value_length, uint8_t* output, uint32_t capacity,
+    uint32_t* length) {
+  if (revision == 0 || output == nullptr || length == nullptr ||
+      (encoded_value_length != 0 && encoded_value == nullptr) ||
+      encoded_value_length > UINT32_MAX - kVfsObjectGetResultHeaderBytes) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  const uint32_t result_length =
+      kVfsObjectGetResultHeaderBytes + encoded_value_length;
+  if (capacity < result_length) return VfsObjectStatus::kNoSpace;
+  wire::Write64(output, revision);
+  for (uint32_t index = 0; index < encoded_value_length; ++index)
+    output[kVfsObjectGetResultHeaderBytes + index] = encoded_value[index];
+  *length = result_length;
+  return VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus DecodeVfsObjectGetResult(
+    const uint8_t* payload, uint32_t length, VfsObjectGetResult* result) {
+  if (payload == nullptr || result == nullptr ||
+      length <= kVfsObjectGetResultHeaderBytes ||
+      length > kVfsObjectMaximumPayloadBytes ||
+      !ValidEncodedValue(payload + kVfsObjectGetResultHeaderBytes,
+                         static_cast<uint16_t>(
+                             length - kVfsObjectGetResultHeaderBytes)) ||
+      wire::Read64(payload) == 0) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  result->revision = wire::Read64(payload);
+  result->encoded_value = payload + kVfsObjectGetResultHeaderBytes;
+  result->encoded_value_length =
+      length - kVfsObjectGetResultHeaderBytes;
+  return VfsObjectStatus::kOk;
 }
 
 VfsObjectStatus EncodeVfsObjectMutationResult(

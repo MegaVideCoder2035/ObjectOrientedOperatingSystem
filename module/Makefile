@@ -177,6 +177,7 @@ $(BUILD)/abi_smoke.elf: $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
 	$(BUILD)/folder_protocol.o $(BUILD)/filesystem_protocol.o \
 	$(BUILD)/filesystem_v2_protocol.o \
 	$(BUILD)/vfs_file_protocol.o $(BUILD)/vfs_object_protocol.o \
+	$(BUILD)/vfs_object_operations.o \
 	$(BUILD)/block_protocol.o \
 	$(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
@@ -184,6 +185,7 @@ $(BUILD)/abi_smoke.elf: $(BUILD)/abi_smoke.o $(BUILD)/discovery_protocol.o \
 		$(BUILD)/folder_protocol.o $(BUILD)/filesystem_protocol.o \
 		$(BUILD)/filesystem_v2_protocol.o \
 		$(BUILD)/vfs_file_protocol.o $(BUILD)/vfs_object_protocol.o \
+		$(BUILD)/vfs_object_operations.o \
 		$(BUILD)/block_protocol.o \
 		$(BUILD)/erofs_runtime.o -o $@
 

@@ -125,6 +125,49 @@ int DecodeMutationPayloads() {
   return 0;
 }
 
+int FieldGetSetPayloads() {
+  const uint8_t get_payload[] = {9, 0, 0, 0, 0, 0, 0, 0,
+                                 1, 0, 'x'};
+  VfsObjectGetRequest get{};
+  OOOS_CHECK(DecodeVfsObjectGetRequest(get_payload, sizeof(get_payload),
+                                       &get) == VfsObjectStatus::kOk);
+  OOOS_CHECK(get.token == 9 && get.field_name_length == 1 &&
+             get.field_name[0] == 'x');
+  OOOS_CHECK(DecodeVfsObjectGetRequest(get_payload, sizeof(get_payload) - 1,
+                                       &get) ==
+             VfsObjectStatus::kInvalidRequest);
+
+  const uint8_t set_payload[] = {9, 0, 0, 0, 0, 0, 0, 0,
+                                 3, 0, 0, 0, 0, 0, 0, 0,
+                                 1, 0, 'x', 1, 1, 0, 0, 0, 1};
+  VfsObjectSetRequest set{};
+  OOOS_CHECK(DecodeVfsObjectSetRequest(set_payload, sizeof(set_payload),
+                                       &set) == VfsObjectStatus::kOk);
+  OOOS_CHECK(set.token == 9 && set.expected_revision == 3 &&
+             set.field_name_length == 1 && set.field_name[0] == 'x' &&
+             set.encoded_value_length == 6 && set.encoded_value[0] == 1);
+  uint8_t invalid_value[sizeof(set_payload)];
+  for (uint32_t index = 0; index < sizeof(set_payload); ++index)
+    invalid_value[index] = set_payload[index];
+  invalid_value[21] = 2;
+  OOOS_CHECK(DecodeVfsObjectSetRequest(invalid_value, sizeof(invalid_value),
+                                       &set) == VfsObjectStatus::kInvalidRequest);
+
+  const uint8_t encoded_value[] = {1, 1, 0, 0, 0, 1};
+  uint8_t result[32]{};
+  uint32_t result_length = 0;
+  OOOS_CHECK(EncodeVfsObjectGetResult(4, encoded_value, sizeof(encoded_value),
+                                      result, sizeof(result), &result_length) ==
+             VfsObjectStatus::kOk);
+  VfsObjectGetResult decoded{};
+  OOOS_CHECK(DecodeVfsObjectGetResult(result, result_length, &decoded) ==
+             VfsObjectStatus::kOk);
+  OOOS_CHECK(decoded.revision == 4 &&
+             decoded.encoded_value_length == sizeof(encoded_value) &&
+             decoded.encoded_value[5] == 1);
+  return 0;
+}
+
 struct MockStore {
   uint64_t last_sender = 0;
   uint32_t calls = 0;
@@ -393,6 +436,7 @@ int main() {
        MovePayloadUsesFolderIdsAndNames},
       {"vfs_object.encode_operation_results", EncodeOperationResults},
       {"vfs_object.mutation_payloads", DecodeMutationPayloads},
+      {"vfs_object.field_get_set_payloads", FieldGetSetPayloads},
       {"vfs_object.request_reply_round_trip", RequestAndReplyRoundTrip},
       {"vfs_object.reject_malformed_frames", RejectMalformedFrames},
       {"vfs_object.accept_maximum_frame", AcceptMaximumBoundedFrames},

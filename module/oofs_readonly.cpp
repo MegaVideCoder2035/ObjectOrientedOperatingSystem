@@ -415,6 +415,20 @@ OofsReadOnlyStatus OofsReadOnlyVolume::ReadMetadata(
                           bytes_read);
 }
 
+OofsReadOnlyStatus OofsReadOnlyVolume::MetadataInfo(
+    uint64_t object_id, uint64_t* metadata_size, uint64_t* revision) {
+  if (!mounted_ || object_id == 0 || object_id >= (1ull << 63) ||
+      metadata_size == nullptr || revision == nullptr) {
+    return OofsReadOnlyStatus::kInvalidArgument;
+  }
+  OofsV2ObjectView object{};
+  const OofsReadOnlyStatus status = ReadObject(object_id, &object);
+  if (status != OofsReadOnlyStatus::kOk) return status;
+  *metadata_size = object.metadata_size;
+  *revision = object.revision;
+  return OofsReadOnlyStatus::kOk;
+}
+
 OofsReadOnlyStatus OofsReadOnlyVolume::ReadExtentStream(
     uint64_t stream_id, uint64_t stream_size, uint64_t offset,
     uint8_t* output, uint32_t capacity, uint32_t* bytes_read) {

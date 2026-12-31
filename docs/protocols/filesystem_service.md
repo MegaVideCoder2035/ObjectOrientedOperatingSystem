@@ -1,11 +1,11 @@
 # Filesystem Service Protocol (prototype)
 
-Status: version 1 defines the message boundary between the ring-3 VFS and one
+Status: versions 1 and 2 define the message boundary between the ring-3 VFS and one
 ring-3 process for each filesystem type. The VFS owns global folder IDs and
 mount points. A filesystem service owns format-specific state for each mount
-instance. The current VFS uses mount, enumerate, lookup, and read; other
-operations are protocol-defined but are not all reachable from the client VFS
-API yet.
+instance. Filesystem v2 Get/Set are implemented for OOFS and are reachable
+through VFS v4 sender-bound file tokens. Other transaction operations remain
+protocol-defined but unavailable.
 
 Each operation is one request and one reply on the filesystem service's public
 endpoint. The requester creates a reply endpoint and includes its ID in the

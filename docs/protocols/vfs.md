@@ -4,8 +4,8 @@ Status: implemented prototype. The ring-3 VFS owns the global folder tree and
 mount table, mounts filesystem services through v1 or trusted v2 bindings,
 enumerates directories, and serves the legacy path-read protocol. Native v4
 supports create-directory/file, sender-bound open tokens, ranged reads/writes,
-resize, close, close-list, and revision-aware descriptor metadata on the
-current OOFS v2 path. Clients page directory listings through the VFS and can
+field Get/Set, resize, close, close-list, and revision-aware descriptor
+metadata on the current OOFS v2 path. Clients page directory listings through the VFS and can
 release unfinished cursors. A QEMU two-boot check verifies a file written through VFS survives
 restart on the same virtio image. Remove/move, multi-object transactions,
 broader filesystem limits, and device-level power-loss testing remain.
@@ -15,7 +15,8 @@ one public request endpoint. Folder and file records are passive data, never
 one process or endpoint per record. The v4 envelope codec and dispatcher share
 the VFS listener with the existing folder v3 and file v1 codecs; those wire
 contracts remain unchanged. V4 implements directory and file Lookup, paged
-List, CreateDirectory, file Open, Describe, bounded ReadRange, and Close.
+List, CreateDirectory, file Open, Describe, bounded ReadRange, Get, Set, and
+Close.
 CloseList releases sender-bound listing cursors. Describe returns size,
 revision, VFS file identity, and mount instance for
 descriptor metadata. File Lookup returns an opaque VFS-scoped identity backed
@@ -138,7 +139,22 @@ for durable reads and writes.
 - The host-only dictionary filesystem is a unit-test fixture. The durable
   native filesystem is the proposed OOFS service, not that fixture.
 
-Requester permissions, file create/write through VFS, unmount, lazy directory
-enumeration, concurrency, and persistent OOFS storage remain future work. V4
-open tokens currently provide the compatibility read lifetime only and do not
-yet expose mutable or typed fields.
+Get and Set use caller-owned open tokens. Get returns a serialized Value and
+the revision read; Set carries an expected revision and one serialized Value.
+Set cannot change managed `oo.*` fields. The OOFS adapter persists the updated
+map through its journal. Multi-object transactions, VFS enforcement of the
+concrete `oo.permissions` field, unmount, and broader filesystem limits remain
+future work. Other filesystem adapters may still report field operations as
+unsupported.
+
+## VFS v4 field payloads
+
+All integers are little-endian. `Get` carries token u64, field-name length u16,
+and field-name bytes. Its successful reply carries revision u64 followed by
+one complete core-serialized Value. `Set` carries token u64, expected revision
+u64, field-name length u16, field-name bytes, and one complete serialized
+Value. Its successful reply uses the existing mutation result: new revision
+u64 and unchanged file size u64. Field names are byte-exact and are not
+normalized. A returned value fits the filesystem v2 reply payload limit
+(16 KiB minus its 49-byte reply header); callers use range operations for
+large file contents.

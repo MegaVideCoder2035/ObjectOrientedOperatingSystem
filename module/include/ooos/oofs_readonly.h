@@ -68,6 +68,8 @@ class OofsReadOnlyVolume {
                                uint32_t* bytes_read);
   OofsReadOnlyStatus ReadMetadata(uint64_t object_id, uint8_t* output,
                                   uint32_t capacity, uint32_t* bytes_read);
+  OofsReadOnlyStatus MetadataInfo(uint64_t object_id, uint64_t* metadata_size,
+                                  uint64_t* revision);
 
   bool mounted() const { return mounted_; }
   uint64_t volume_block_count() const { return volume_block_count_; }

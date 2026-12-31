@@ -84,6 +84,20 @@ class OofsVolume {
                              uint32_t* bytes_read);
   OofsVolumeStatus ReadMetadata(uint64_t object_id, uint8_t* output,
                                 uint32_t capacity, uint32_t* bytes_read);
+  OofsVolumeStatus GetMetadataField(uint64_t object_id,
+                                    const uint8_t* field_name,
+                                    uint16_t field_name_length,
+                                    uint8_t* encoded_value,
+                                    uint32_t value_capacity,
+                                    uint32_t* value_length,
+                                    uint64_t* revision);
+  OofsVolumeStatus SetMetadataField(uint64_t object_id,
+                                    const uint8_t* field_name,
+                                    uint16_t field_name_length,
+                                    const uint8_t* encoded_value,
+                                    uint16_t value_length,
+                                    uint64_t expected_revision,
+                                    uint64_t* new_revision);
   OofsVolumeStatus CreateDirectory(uint64_t parent_id, const uint8_t* name,
                                    uint8_t name_length, uint64_t* object_id,
                                    uint64_t* revision);

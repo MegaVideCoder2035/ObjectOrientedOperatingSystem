@@ -1562,6 +1562,133 @@ ooos::module::VfsObjectStatus HandleObjectDescribe(
   return ooos::module::VfsObjectStatus::kOk;
 }
 
+ooos::module::VfsObjectStatus HandleObjectGet(
+    uint64_t sender, const ooos::module::VfsObjectRequest& request,
+    ooos::module::VfsObjectReply* reply) {
+  ooos::module::VfsObjectGetRequest field{};
+  ooos::module::VfsObjectStatus status =
+      ooos::module::DecodeVfsObjectGetRequest(
+          request.payload, request.payload_length, &field);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
+  const int slot = FindOpenToken(field.token);
+  if (slot < 0 || g_open_tokens[slot].owner != sender)
+    return ooos::module::VfsObjectStatus::kStaleToken;
+  OpenTokenState& token = g_open_tokens[slot];
+  ooos::MountInfo mount{};
+  if (!CurrentTokenMount(token, &mount))
+    return ooos::module::VfsObjectStatus::kInvalidMount;
+  if (mount.protocol_version != ooos::kFilesystemProtocolVersion2)
+    return ooos::module::VfsObjectStatus::kUnsupported;
+  uint8_t payload[ooos::module::kFilesystemV2MaximumMessageBytes]{ };
+  uint16_t payload_length = 0;
+  if (ooos::module::EncodeFilesystemV2GetPayload(
+          field.field_name, field.field_name_length, payload, sizeof(payload),
+          &payload_length) != ooos::module::FilesystemV2CodecStatus::kOk) {
+    return ooos::module::VfsObjectStatus::kInvalidRequest;
+  }
+  ooos::module::FilesystemV2Request get{};
+  get.request_id = request.request_id;
+  get.operation = ooos::module::FilesystemV2Operation::kGet;
+  get.mount_instance = token.mount_instance;
+  get.object_id = token.object;
+  get.payload = payload;
+  get.payload_length = payload_length;
+  ooos::module::FilesystemV2Reply result{};
+  if (!FilesystemV2Call(token.service, get, &result)) {
+    (void)g_vfs.mounts.SetMountAvailable(token.service, false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  status = MapFilesystemV2Status(result.status);
+  if (status != ooos::module::VfsObjectStatus::kOk) {
+    if (status == ooos::module::VfsObjectStatus::kOutcomeUnknown ||
+        status == ooos::module::VfsObjectStatus::kIoError)
+      (void)g_vfs.mounts.SetMountAvailable(token.service, false);
+    return status;
+  }
+  if (result.object_id != token.object || result.revision < token.revision ||
+      result.payload_length == 0 || result.payload == nullptr) {
+    (void)g_vfs.mounts.SetMountAvailable(token.service, false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  token.revision = result.revision;
+  uint32_t result_length = 0;
+  status = ooos::module::EncodeVfsObjectGetResult(
+      result.revision, result.payload, result.payload_length,
+      g_object_reply_payload, sizeof(g_object_reply_payload), &result_length);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
+  reply->payload = g_object_reply_payload;
+  reply->payload_length = result_length;
+  return ooos::module::VfsObjectStatus::kOk;
+}
+
+ooos::module::VfsObjectStatus HandleObjectSet(
+    uint64_t sender, const ooos::module::VfsObjectRequest& request,
+    ooos::module::VfsObjectReply* reply) {
+  ooos::module::VfsObjectSetRequest field{};
+  ooos::module::VfsObjectStatus status =
+      ooos::module::DecodeVfsObjectSetRequest(
+          request.payload, request.payload_length, &field);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
+  const int slot = FindOpenToken(field.token);
+  if (slot < 0 || g_open_tokens[slot].owner != sender)
+    return ooos::module::VfsObjectStatus::kStaleToken;
+  OpenTokenState& token = g_open_tokens[slot];
+  ooos::MountInfo mount{};
+  if (!CurrentTokenMount(token, &mount))
+    return ooos::module::VfsObjectStatus::kInvalidMount;
+  if (mount.protocol_version != ooos::kFilesystemProtocolVersion2)
+    return ooos::module::VfsObjectStatus::kReadOnly;
+  if (field.expected_revision != token.revision)
+    return ooos::module::VfsObjectStatus::kConflict;
+  uint8_t payload[ooos::module::kFilesystemV2MaximumMessageBytes]{};
+  uint16_t payload_length = 0;
+  if (ooos::module::EncodeFilesystemV2SetPayload(
+          field.field_name, field.field_name_length, field.encoded_value,
+          field.encoded_value_length, payload, sizeof(payload),
+          &payload_length) != ooos::module::FilesystemV2CodecStatus::kOk) {
+    return ooos::module::VfsObjectStatus::kInvalidRequest;
+  }
+  ooos::module::FilesystemV2Request set{};
+  set.request_id = request.request_id;
+  set.operation = ooos::module::FilesystemV2Operation::kSet;
+  set.mount_instance = token.mount_instance;
+  set.object_id = token.object;
+  set.expected_revision = field.expected_revision;
+  set.payload = payload;
+  set.payload_length = payload_length;
+  ooos::module::FilesystemV2Reply result{};
+  if (!FilesystemV2Call(token.service, set, &result)) {
+    (void)g_vfs.mounts.SetMountAvailable(token.service, false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  status = MapFilesystemV2Status(result.status);
+  if (status != ooos::module::VfsObjectStatus::kOk) {
+    if (status == ooos::module::VfsObjectStatus::kOutcomeUnknown ||
+        status == ooos::module::VfsObjectStatus::kIoError)
+      (void)g_vfs.mounts.SetMountAvailable(token.service, false);
+    return status;
+  }
+  if (result.object_id != token.object || result.revision <= token.revision) {
+    (void)g_vfs.mounts.SetMountAvailable(token.service, false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  for (OpenTokenState& open : g_open_tokens) {
+    if (open.occupied && open.service == token.service &&
+        open.mount_instance == token.mount_instance &&
+        open.object == token.object) {
+      open.revision = result.revision;
+    }
+  }
+  uint32_t result_length = 0;
+  status = ooos::module::EncodeVfsObjectMutationResult(
+      result.revision, token.size, g_object_reply_payload,
+      sizeof(g_object_reply_payload), &result_length);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
+  reply->payload = g_object_reply_payload;
+  reply->payload_length = result_length;
+  return ooos::module::VfsObjectStatus::kOk;
+}
+
 ooos::module::VfsObjectStatus HandleObjectReadRange(
     uint64_t sender, const ooos::module::VfsObjectRequest& request,
     ooos::module::VfsObjectReply* reply) {
@@ -2259,6 +2386,10 @@ ooos::module::VfsObjectStatus HandleObjectOperation(
       return HandleObjectOpen(sender, request, reply);
     case ooos::module::VfsObjectOperation::kDescribe:
       return HandleObjectDescribe(sender, request, reply);
+    case ooos::module::VfsObjectOperation::kGet:
+      return HandleObjectGet(sender, request, reply);
+    case ooos::module::VfsObjectOperation::kSet:
+      return HandleObjectSet(sender, request, reply);
     case ooos::module::VfsObjectOperation::kReadRange:
       return HandleObjectReadRange(sender, request, reply);
     case ooos::module::VfsObjectOperation::kWriteRange:

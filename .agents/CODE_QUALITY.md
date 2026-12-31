@@ -653,3 +653,11 @@ high-bit stream namespace. Validate the metadata map before mutation, validate
 descriptor length/inline consistency while decoding, and ensure extent
 coverage matches the descriptor after restart and in `tools/oofs check`. Never
 free an external metadata stream separately from its object-record commit.
+
+Filesystem v2 and VFS v4 field Get/Set must retain caller ownership checks and
+expected-revision checks end to end. Build map updates from decoded borrowed
+values, serialize while all source documents are alive, and release every
+temporary through the caller-provided allocator on success and failure. Keep
+managed `oo.*` fields outside the ordinary Set path. Test missing fields,
+stale revisions, malformed serialized values, large values, and the persistent
+VFS-to-OOFS route.
