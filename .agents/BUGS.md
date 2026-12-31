@@ -1210,10 +1210,21 @@ behavior was not exercised in QEMU during this review.
 
 ## Per-object permission metadata review (2026-12-31)
 
-- Finding 108 (open integration gap): core now strictly decodes an object's
-  `oo.permissions` field and defaults a missing field to the configured
-  weakest token. VFS still authorizes requests with the implicit grant rather
-  than loading the concrete object, traversed directories, and mutation
-  parents. OOFS does not yet persist policy fields. This remains a security
-  limitation until the field tree and VFS checks are wired; codec validation
-  alone does not provide object isolation.
+- Finding 108 (open integration gap): core strictly decodes an object's
+  `oo.permissions` field, and OOFS v2 now persists serialized per-object
+  metadata. VFS still authorizes requests with the implicit grant rather than
+  loading the concrete object, traversed directories, and mutation parents.
+  This remains a security limitation until filesystem Get/Set and VFS checks
+  are wired; codec and storage validation alone do not provide isolation.
+
+## OOFS v2 variable metadata review (2026-12-31)
+
+- Finding 109 (open): OOFS v2 reads and journal-replaces external metadata
+  streams, but object removal does not yet remove a high-bit metadata stream
+  in the same journal transaction. The driver returns Unsupported for removal
+  while metadata is external, avoiding an orphaned allocation. Implement
+  atomic cleanup before enabling that path.
+- The v2 host suite covers inline/external/inline metadata transitions,
+  restart, stale revisions, and bounded reads. The image checker recognizes
+  high-bit stream extents and verifies size coverage; validating the serialized
+  Value contents is still open.

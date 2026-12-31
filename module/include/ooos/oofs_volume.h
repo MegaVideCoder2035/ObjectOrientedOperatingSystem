@@ -8,9 +8,9 @@
 
 namespace ooos::module {
 
-constexpr uint32_t kOofsV1MutationFixedMetadataImageCount = 3;
-constexpr uint32_t kOofsV1MutationMaximumBitmapStates =
-    kOofsV1JournalMaximumImages - kOofsV1MutationFixedMetadataImageCount;
+constexpr uint32_t kOofsV2MutationFixedMetadataImageCount = 3;
+constexpr uint32_t kOofsV2MutationMaximumBitmapStates =
+    kOofsV2JournalMaximumImages - kOofsV2MutationFixedMetadataImageCount;
 
 using OofsAllocateMutationMemory = void* (*)(void* context, uint64_t size);
 using OofsFreeMutationMemory = void (*)(void* context, void* memory,
@@ -23,10 +23,10 @@ struct OofsMutationWorkspace {
     bool pinned;
     uint64_t group;
     uint64_t block;
-    uint8_t image[kOofsV1FilesystemBlockBytes];
+    uint8_t image[kOofsV2FilesystemBlockBytes];
   };
 
-  uint8_t data[kOofsV1FilesystemBlockBytes];
+  uint8_t data[kOofsV2FilesystemBlockBytes];
   OofsJournalScratch journal;
   OofsReadOnlyMountScratch readonly_mount;
   void* allocator_context = nullptr;
@@ -82,6 +82,8 @@ class OofsVolume {
   OofsVolumeStatus ReadRange(uint64_t object_id, uint64_t offset,
                              uint8_t* output, uint32_t capacity,
                              uint32_t* bytes_read);
+  OofsVolumeStatus ReadMetadata(uint64_t object_id, uint8_t* output,
+                                uint32_t capacity, uint32_t* bytes_read);
   OofsVolumeStatus CreateDirectory(uint64_t parent_id, const uint8_t* name,
                                    uint8_t name_length, uint64_t* object_id,
                                    uint64_t* revision);
@@ -97,6 +99,10 @@ class OofsVolume {
                           uint64_t expected_revision,
                           uint64_t* new_revision,
                           uint64_t* committed_size);
+  OofsVolumeStatus SetMetadata(uint64_t object_id, const uint8_t* encoded,
+                               uint32_t encoded_length,
+                               uint64_t expected_revision,
+                               uint64_t* new_revision);
   OofsVolumeStatus Move(uint64_t source_parent_id, const uint8_t* source_name,
                         uint8_t source_name_length,
                         uint64_t destination_parent_id,
@@ -120,7 +126,7 @@ class OofsVolume {
   static bool JournalFlush(void* context);
   bool ReadVolumeBlock(uint64_t block, uint8_t* output);
   bool WriteVolumeBlock(uint64_t block, const uint8_t* input);
-  bool FindLeaf(uint64_t root, OofsV1TreeKind kind, const uint8_t* key,
+  bool FindLeaf(uint64_t root, OofsV2TreeKind kind, const uint8_t* key,
                 uint16_t key_bytes, uint64_t* leaf_block,
                 uint8_t* leaf_image,
                 uint64_t* path_blocks = nullptr,
@@ -140,7 +146,8 @@ class OofsVolume {
                                    bool remove_object = false,
                                    uint64_t remove_parent_id = 0,
                                    const uint8_t* remove_name = nullptr,
-                                   uint8_t remove_name_length = 0);
+                                  uint8_t remove_name_length = 0,
+                                  bool metadata_update = false);
   OofsVolumeStatus RefreshReader();
 
   OofsReadDeviceBlocks read_blocks_ = nullptr;
@@ -156,7 +163,7 @@ class OofsVolume {
   uint64_t volume_block_count_ = 0;
   OofsReadOnlyVolume reader_;
   OofsJournalStore journal_;
-  uint8_t scratch_[kOofsV1FilesystemBlockBytes]{};
+  uint8_t scratch_[kOofsV2FilesystemBlockBytes]{};
   // The serialized service supplies one heap-backed workspace shared by its
   // mounted volumes. It remains valid until the service exits.
   OofsMutationWorkspace* workspace_ = nullptr;

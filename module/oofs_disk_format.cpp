@@ -27,46 +27,46 @@ bool ValidComponent(const uint8_t* name, uint32_t length) {
 }
 
 bool ValidBlockPointer(uint64_t block, uint64_t volume_block_count) {
-  return block >= kOofsV1FirstTreePageBlock &&
+  return block >= kOofsV2FirstTreePageBlock &&
          block < volume_block_count;
 }
 
-bool TreeShape(OofsV1TreeKind kind, uint16_t* key_bytes,
+bool TreeShape(OofsV2TreeKind kind, uint16_t* key_bytes,
                uint16_t* value_bytes) {
   if (key_bytes == nullptr || value_bytes == nullptr) return false;
   switch (kind) {
-    case OofsV1TreeKind::kObject:
+    case OofsV2TreeKind::kObject:
       *key_bytes = 8;
-      *value_bytes = kOofsV1ObjectValueBytes;
+      *value_bytes = kOofsV2ObjectValueBytes;
       return true;
-    case OofsV1TreeKind::kDirectory:
-      *key_bytes = kOofsV1DirectoryKeyBytes;
-      *value_bytes = kOofsV1DirectoryValueBytes;
+    case OofsV2TreeKind::kDirectory:
+      *key_bytes = kOofsV2DirectoryKeyBytes;
+      *value_bytes = kOofsV2DirectoryValueBytes;
       return true;
-    case OofsV1TreeKind::kExtent:
-      *key_bytes = kOofsV1ExtentKeyBytes;
-      *value_bytes = kOofsV1ExtentValueBytes;
+    case OofsV2TreeKind::kExtent:
+      *key_bytes = kOofsV2ExtentKeyBytes;
+      *value_bytes = kOofsV2ExtentValueBytes;
       return true;
-    case OofsV1TreeKind::kBitmap:
-      *key_bytes = kOofsV1BitmapKeyBytes;
-      *value_bytes = kOofsV1BitmapValueBytes;
+    case OofsV2TreeKind::kBitmap:
+      *key_bytes = kOofsV2BitmapKeyBytes;
+      *value_bytes = kOofsV2BitmapValueBytes;
       return true;
-    case OofsV1TreeKind::kField:
-    case OofsV1TreeKind::kReceipt:
+    case OofsV2TreeKind::kField:
+    case OofsV2TreeKind::kReceipt:
       return false;
   }
   return false;
 }
 
-int CompareKeys(OofsV1TreeKind kind, const uint8_t* left,
+int CompareKeys(OofsV2TreeKind kind, const uint8_t* left,
                 const uint8_t* right) {
-  if (kind == OofsV1TreeKind::kObject ||
-      kind == OofsV1TreeKind::kBitmap) {
+  if (kind == OofsV2TreeKind::kObject ||
+      kind == OofsV2TreeKind::kBitmap) {
     const uint64_t left_id = ooos::wire::Read64(left);
     const uint64_t right_id = ooos::wire::Read64(right);
     return left_id < right_id ? -1 : left_id > right_id ? 1 : 0;
   }
-  if (kind == OofsV1TreeKind::kExtent) {
+  if (kind == OofsV2TreeKind::kExtent) {
     const uint64_t left_object = ooos::wire::Read64(left);
     const uint64_t right_object = ooos::wire::Read64(right);
     if (left_object != right_object)
@@ -90,33 +90,33 @@ int CompareKeys(OofsV1TreeKind kind, const uint8_t* left,
   return left_length < right_length ? -1 : left_length > right_length ? 1 : 0;
 }
 
-bool ValidKey(OofsV1TreeKind kind, const uint8_t* key) {
-  if (kind == OofsV1TreeKind::kObject)
+bool ValidKey(OofsV2TreeKind kind, const uint8_t* key) {
+  if (kind == OofsV2TreeKind::kObject)
     return ooos::wire::Read64(key) != 0;
-  if (kind == OofsV1TreeKind::kExtent)
+  if (kind == OofsV2TreeKind::kExtent)
     return ooos::wire::Read64(key) != 0;
-  if (kind == OofsV1TreeKind::kBitmap) return true;
-  OofsV1DirectoryKeyView decoded{};
-  return DecodeOofsV1DirectoryKey(key, &decoded) == OofsDiskStatus::kOk;
+  if (kind == OofsV2TreeKind::kBitmap) return true;
+  OofsV2DirectoryKeyView decoded{};
+  return DecodeOofsV2DirectoryKey(key, &decoded) == OofsDiskStatus::kOk;
 }
 
 }  // namespace
 
-OofsDiskStatus DecodeOofsV1Superblock(
-    const uint8_t* block, OofsV1SuperblockView* superblock) {
+OofsDiskStatus DecodeOofsV2Superblock(
+    const uint8_t* block, OofsV2SuperblockView* superblock) {
   if (block == nullptr || superblock == nullptr)
     return OofsDiskStatus::kInvalidArgument;
-  const uint8_t magic[8] = {'O', 'O', 'F', 'S', 'v', '1', 0, 0};
+  const uint8_t magic[8] = {'O', 'O', 'F', 'S', 'v', '2', 0, 0};
   for (uint32_t index = 0; index < sizeof(magic); ++index)
     if (block[index] != magic[index]) return OofsDiskStatus::kMalformed;
-  if (ooos::wire::Read32(block + 8) != 1 ||
-      ooos::wire::Read32(block + 12) != kOofsV1FilesystemBlockBytes ||
-      ooos::wire::Read64(block + 16) <= kOofsV1FirstTreePageBlock ||
+  if (ooos::wire::Read32(block + 8) != kOofsV2FormatVersion ||
+      ooos::wire::Read32(block + 12) != kOofsV2FilesystemBlockBytes ||
+      ooos::wire::Read64(block + 16) <= kOofsV2FirstTreePageBlock ||
       ooos::wire::Read64(block + 40) != 1 ||
       ooos::wire::Read64(block + 48) != 0 ||
-      ooos::wire::Read64(block + 56) != kOofsV1RootCatalogBlock ||
+      ooos::wire::Read64(block + 56) != kOofsV2RootCatalogBlock ||
       ooos::wire::Read64(block + 64) != 1 ||
-      !IsZero(block + 72, kOofsV1FilesystemBlockBytes - 72)) {
+      !IsZero(block + 72, kOofsV2FilesystemBlockBytes - 72)) {
     return OofsDiskStatus::kMalformed;
   }
   superblock->volume_block_count = ooos::wire::Read64(block + 16);
@@ -127,16 +127,16 @@ OofsDiskStatus DecodeOofsV1Superblock(
   return OofsDiskStatus::kOk;
 }
 
-OofsDiskStatus ValidateOofsV1SuperblockPair(
+OofsDiskStatus ValidateOofsV2SuperblockPair(
     const uint8_t* first, const uint8_t* second,
-    OofsV1SuperblockView* superblock) {
+    OofsV2SuperblockView* superblock) {
   if (first == nullptr || second == nullptr || superblock == nullptr)
     return OofsDiskStatus::kInvalidArgument;
-  OofsV1SuperblockView first_view{};
-  OofsV1SuperblockView second_view{};
-  OofsDiskStatus status = DecodeOofsV1Superblock(first, &first_view);
+  OofsV2SuperblockView first_view{};
+  OofsV2SuperblockView second_view{};
+  OofsDiskStatus status = DecodeOofsV2Superblock(first, &first_view);
   if (status != OofsDiskStatus::kOk) return status;
-  status = DecodeOofsV1Superblock(second, &second_view);
+  status = DecodeOofsV2Superblock(second, &second_view);
   if (status != OofsDiskStatus::kOk) return status;
   if (first_view.volume_block_count != second_view.volume_block_count ||
       first_view.format_generation != second_view.format_generation ||
@@ -151,21 +151,22 @@ OofsDiskStatus ValidateOofsV1SuperblockPair(
   return OofsDiskStatus::kOk;
 }
 
-OofsDiskStatus DecodeOofsV1RootCatalog(
+OofsDiskStatus DecodeOofsV2RootCatalog(
     const uint8_t* block, uint64_t volume_block_count,
-    OofsV1RootCatalogView* catalog) {
+    OofsV2RootCatalogView* catalog) {
   if (block == nullptr || catalog == nullptr)
     return OofsDiskStatus::kInvalidArgument;
-  if (volume_block_count <= kOofsV1FirstTreePageBlock ||
+  if (volume_block_count <= kOofsV2FirstTreePageBlock ||
       block[0] != 'O' || block[1] != 'O' || block[2] != 'R' ||
-      block[3] != 'C' || ooos::wire::Read16(block + 4) != 1 ||
-      ooos::wire::Read16(block + 6) != kOofsV1RootCatalogHeaderBytes ||
+      block[3] != 'C' ||
+      ooos::wire::Read16(block + 4) != kOofsV2FormatVersion ||
+      ooos::wire::Read16(block + 6) != kOofsV2RootCatalogHeaderBytes ||
       ooos::wire::Read64(block + 8) == 0 ||
-      !IsZero(block + kOofsV1RootCatalogHeaderBytes,
-              kOofsV1FilesystemBlockBytes - kOofsV1RootCatalogHeaderBytes)) {
+      !IsZero(block + kOofsV2RootCatalogHeaderBytes,
+              kOofsV2FilesystemBlockBytes - kOofsV2RootCatalogHeaderBytes)) {
     return OofsDiskStatus::kMalformed;
   }
-  OofsV1RootCatalogView decoded{};
+  OofsV2RootCatalogView decoded{};
   decoded.generation = ooos::wire::Read64(block + 8);
   decoded.object_root = ooos::wire::Read64(block + 16);
   decoded.directory_root = ooos::wire::Read64(block + 24);
@@ -192,40 +193,41 @@ OofsDiskStatus DecodeOofsV1RootCatalog(
   return OofsDiskStatus::kOk;
 }
 
-OofsDiskStatus DecodeOofsV1Journal(
+OofsDiskStatus DecodeOofsV2Journal(
     const uint8_t* header_block, const uint8_t* marker_block,
-    uint64_t volume_block_count, OofsV1JournalView* journal) {
+    uint64_t volume_block_count, OofsV2JournalView* journal) {
   if (header_block == nullptr || marker_block == nullptr || journal == nullptr)
     return OofsDiskStatus::kInvalidArgument;
-  *journal = OofsV1JournalView{};
-  if (IsZero(marker_block, kOofsV1FilesystemBlockBytes))
+  *journal = OofsV2JournalView{};
+  if (IsZero(marker_block, kOofsV2FilesystemBlockBytes))
     return OofsDiskStatus::kOk;
   if (marker_block[0] != 'O' || marker_block[1] != 'O' ||
       marker_block[2] != 'O' || marker_block[3] != 'C' ||
-      ooos::wire::Read16(marker_block + 4) != 1 ||
+      ooos::wire::Read16(marker_block + 4) != kOofsV2FormatVersion ||
       !IsZero(marker_block + 6, 2) ||
       !IsZero(marker_block + 16,
-              kOofsV1FilesystemBlockBytes - 16)) {
+              kOofsV2FilesystemBlockBytes - 16)) {
     return OofsDiskStatus::kMalformed;
   }
   const uint64_t marker_sequence = ooos::wire::Read64(marker_block + 8);
   if (marker_sequence == 0 || header_block[0] != 'O' ||
       header_block[1] != 'O' || header_block[2] != 'J' ||
-      header_block[3] != 'H' || ooos::wire::Read16(header_block + 4) != 1) {
+      header_block[3] != 'H' ||
+      ooos::wire::Read16(header_block + 4) != kOofsV2FormatVersion) {
     return OofsDiskStatus::kMalformed;
   }
   const uint16_t image_count = ooos::wire::Read16(header_block + 6);
   const uint64_t header_sequence = ooos::wire::Read64(header_block + 8);
-  if (image_count == 0 || image_count > kOofsV1JournalMaximumImages ||
+  if (image_count == 0 || image_count > kOofsV2JournalMaximumImages ||
       header_sequence != marker_sequence ||
       !IsZero(header_block + 16 + image_count * 8,
-              kOofsV1FilesystemBlockBytes - 16 - image_count * 8)) {
+              kOofsV2FilesystemBlockBytes - 16 - image_count * 8)) {
     return OofsDiskStatus::kMalformed;
   }
   for (uint32_t index = 0; index < image_count; ++index) {
     const uint64_t home_block =
         ooos::wire::Read64(header_block + 16 + index * 8);
-    if (home_block < kOofsV1RootCatalogBlock ||
+    if (home_block < kOofsV2RootCatalogBlock ||
         home_block >= volume_block_count) {
       return OofsDiskStatus::kOutOfRange;
     }
@@ -241,11 +243,11 @@ OofsDiskStatus DecodeOofsV1Journal(
   return OofsDiskStatus::kOk;
 }
 
-OofsDiskStatus FindOofsV1JournalImage(
-    const OofsV1JournalView& journal, uint64_t home_block,
+OofsDiskStatus FindOofsV2JournalImage(
+    const OofsV2JournalView& journal, uint64_t home_block,
     uint64_t* journal_image_block) {
   if (!journal.committed || journal.sequence == 0 || journal.image_count == 0 ||
-      journal.image_count > kOofsV1JournalMaximumImages ||
+      journal.image_count > kOofsV2JournalMaximumImages ||
       journal_image_block == nullptr) {
     return OofsDiskStatus::kInvalidArgument;
   }
@@ -258,14 +260,15 @@ OofsDiskStatus FindOofsV1JournalImage(
   return OofsDiskStatus::kNotFound;
 }
 
-OofsDiskStatus DecodeOofsV1BtreePage(
+OofsDiskStatus DecodeOofsV2BtreePage(
     const uint8_t* block, uint64_t page_block, uint64_t volume_block_count,
-    uint64_t catalog_generation, OofsV1TreeKind expected_kind,
-    OofsV1BtreePageView* page) {
+    uint64_t catalog_generation, OofsV2TreeKind expected_kind,
+    OofsV2BtreePageView* page) {
   if (block == nullptr || page == nullptr)
     return OofsDiskStatus::kInvalidArgument;
   if (block[0] != 'O' || block[1] != 'O' || block[2] != 'B' ||
-      block[3] != 'T' || ooos::wire::Read16(block + 4) != 1 ||
+      block[3] != 'T' ||
+      ooos::wire::Read16(block + 4) != kOofsV2FormatVersion ||
       block[6] != static_cast<uint8_t>(expected_kind) ||
       !IsZero(block + 14, 2)) {
     return OofsDiskStatus::kMalformed;
@@ -302,17 +305,17 @@ OofsDiskStatus DecodeOofsV1BtreePage(
   }
   const uint32_t entry_stride = key_bytes + per_entry_value_bytes;
   if (entry_stride == 0 || count >
-          (kOofsV1FilesystemBlockBytes - kOofsV1BtreePageHeaderBytes) /
+          (kOofsV2FilesystemBlockBytes - kOofsV2BtreePageHeaderBytes) /
               entry_stride) {
     return OofsDiskStatus::kMalformed;
   }
   const uint32_t entries_bytes = static_cast<uint32_t>(count) * entry_stride;
-  if (!IsZero(block + kOofsV1BtreePageHeaderBytes + entries_bytes,
-              kOofsV1FilesystemBlockBytes -
-                  kOofsV1BtreePageHeaderBytes - entries_bytes)) {
+  if (!IsZero(block + kOofsV2BtreePageHeaderBytes + entries_bytes,
+              kOofsV2FilesystemBlockBytes -
+                  kOofsV2BtreePageHeaderBytes - entries_bytes)) {
     return OofsDiskStatus::kMalformed;
   }
-  const uint8_t* entries = block + kOofsV1BtreePageHeaderBytes;
+  const uint8_t* entries = block + kOofsV2BtreePageHeaderBytes;
   for (uint32_t index = 0; index < count; ++index) {
     const uint8_t* item = entries + index * entry_stride;
     if (!ValidKey(expected_kind, item) ||
@@ -320,25 +323,25 @@ OofsDiskStatus DecodeOofsV1BtreePage(
          CompareKeys(expected_kind, item - entry_stride, item) >= 0)) {
       return OofsDiskStatus::kMalformed;
     }
-    if (level == 0 && expected_kind == OofsV1TreeKind::kObject) {
-      OofsV1ObjectView object{};
-      if (DecodeOofsV1ObjectValue(ooos::wire::Read64(item),
+    if (level == 0 && expected_kind == OofsV2TreeKind::kObject) {
+      OofsV2ObjectView object{};
+      if (DecodeOofsV2ObjectValue(ooos::wire::Read64(item),
                                   item + key_bytes, &object) !=
           OofsDiskStatus::kOk) {
         return OofsDiskStatus::kMalformed;
       }
     } else if (level == 0 &&
-               expected_kind == OofsV1TreeKind::kDirectory) {
+               expected_kind == OofsV2TreeKind::kDirectory) {
       if (ooos::wire::Read64(item + key_bytes) == 0)
         return OofsDiskStatus::kMalformed;
-    } else if (level == 0 && expected_kind == OofsV1TreeKind::kExtent) {
-      OofsV1ExtentView extent{};
-      if (DecodeOofsV1ExtentRecord(item, item + key_bytes,
+    } else if (level == 0 && expected_kind == OofsV2TreeKind::kExtent) {
+      OofsV2ExtentView extent{};
+      if (DecodeOofsV2ExtentRecord(item, item + key_bytes,
                                    volume_block_count, &extent) !=
           OofsDiskStatus::kOk) {
         return OofsDiskStatus::kMalformed;
       }
-    } else if (level == 0 && expected_kind == OofsV1TreeKind::kBitmap) {
+    } else if (level == 0 && expected_kind == OofsV2TreeKind::kBitmap) {
       const uint64_t bitmap_block = ooos::wire::Read64(item + key_bytes);
       if (!ValidBlockPointer(bitmap_block, volume_block_count) ||
           bitmap_block == page_block) {
@@ -372,17 +375,26 @@ OofsDiskStatus DecodeOofsV1BtreePage(
   return OofsDiskStatus::kOk;
 }
 
-OofsDiskStatus DecodeOofsV1ObjectValue(
-    uint64_t object_id, const uint8_t* value, OofsV1ObjectView* object) {
+OofsDiskStatus DecodeOofsV2ObjectValue(
+    uint64_t object_id, const uint8_t* value, OofsV2ObjectView* object) {
   if (value == nullptr || object == nullptr || object_id == 0)
     return OofsDiskStatus::kInvalidArgument;
   const uint8_t kind = value[0];
   const uint64_t revision = ooos::wire::Read64(value + 8);
   const uint64_t parent_id = ooos::wire::Read64(value + 16);
   const uint64_t logical_size = ooos::wire::Read64(value + 24);
+  const uint64_t metadata_size = ooos::wire::Read64(value + 32);
+  const uint8_t inline_metadata_length = value[40];
+  const bool metadata_is_inline = metadata_size <=
+                                  kOofsV2ObjectInlineMetadataBytes;
   if ((kind != 1 && kind != 2) || value[1] != 0 ||
       !IsZero(value + 2, 6) || revision == 0 ||
-      !IsZero(value + 32, 16) ||
+      object_id >= (1ull << 63) || metadata_size > UINT32_MAX + 5ull ||
+      (metadata_is_inline && inline_metadata_length != metadata_size) ||
+      (!metadata_is_inline && inline_metadata_length != 0) ||
+      !IsZero(value + 41 + inline_metadata_length,
+              kOofsV2ObjectInlineMetadataBytes - inline_metadata_length) ||
+      !IsZero(value + 73, 7) ||
       (kind == 1 && logical_size != 0) ||
       (object_id == 1 && (kind != 1 || parent_id != 0 || logical_size != 0)) ||
       (object_id != 1 && parent_id == 0)) {
@@ -392,11 +404,14 @@ OofsDiskStatus DecodeOofsV1ObjectValue(
   object->revision = revision;
   object->parent_id = parent_id;
   object->logical_size = logical_size;
+  object->metadata_size = metadata_size;
+  object->inline_metadata_length = inline_metadata_length;
+  object->inline_metadata = value + 41;
   return OofsDiskStatus::kOk;
 }
 
-OofsDiskStatus DecodeOofsV1DirectoryKey(
-    const uint8_t* key, OofsV1DirectoryKeyView* directory_key) {
+OofsDiskStatus DecodeOofsV2DirectoryKey(
+    const uint8_t* key, OofsV2DirectoryKeyView* directory_key) {
   if (key == nullptr || directory_key == nullptr)
     return OofsDiskStatus::kInvalidArgument;
   const uint8_t name_length = key[8];
@@ -410,16 +425,16 @@ OofsDiskStatus DecodeOofsV1DirectoryKey(
   return OofsDiskStatus::kOk;
 }
 
-OofsDiskStatus DecodeOofsV1ExtentValue(
+OofsDiskStatus DecodeOofsV2ExtentValue(
     const uint8_t* value, uint64_t volume_block_count,
-    OofsV1ExtentView* extent) {
+    OofsV2ExtentView* extent) {
   if (value == nullptr || extent == nullptr)
     return OofsDiskStatus::kInvalidArgument;
   const uint64_t physical_start = ooos::wire::Read64(value);
   const uint32_t block_count = ooos::wire::Read32(value + 8);
   const uint32_t valid_bytes = ooos::wire::Read32(value + 12);
   if (block_count == 0 || valid_bytes == 0 || valid_bytes > 4096 ||
-      physical_start < kOofsV1FirstTreePageBlock ||
+      physical_start < kOofsV2FirstTreePageBlock ||
       physical_start >= volume_block_count ||
       block_count > volume_block_count - physical_start) {
     return OofsDiskStatus::kOutOfRange;
@@ -430,23 +445,23 @@ OofsDiskStatus DecodeOofsV1ExtentValue(
   return OofsDiskStatus::kOk;
 }
 
-OofsDiskStatus DecodeOofsV1ExtentRecord(
+OofsDiskStatus DecodeOofsV2ExtentRecord(
     const uint8_t* key, const uint8_t* value, uint64_t volume_block_count,
-    OofsV1ExtentView* extent) {
+    OofsV2ExtentView* extent) {
   if (key == nullptr || value == nullptr || extent == nullptr)
     return OofsDiskStatus::kInvalidArgument;
   const uint64_t object_id = ooos::wire::Read64(key);
   const uint64_t logical_offset = ooos::wire::Read64(key + 8);
   if (object_id == 0) return OofsDiskStatus::kMalformed;
-  OofsV1ExtentView decoded{};
+  OofsV2ExtentView decoded{};
   const OofsDiskStatus status =
-      DecodeOofsV1ExtentValue(value, volume_block_count, &decoded);
+      DecodeOofsV2ExtentValue(value, volume_block_count, &decoded);
   if (status != OofsDiskStatus::kOk) return status;
   decoded.object_id = object_id;
   decoded.logical_offset = logical_offset;
   decoded.logical_bytes =
       static_cast<uint64_t>(decoded.block_count - 1) *
-          kOofsV1FilesystemBlockBytes +
+          kOofsV2FilesystemBlockBytes +
       decoded.valid_bytes_in_final_block;
   if (logical_offset > UINT64_MAX - decoded.logical_bytes)
     return OofsDiskStatus::kOutOfRange;
@@ -454,19 +469,20 @@ OofsDiskStatus DecodeOofsV1ExtentRecord(
   return OofsDiskStatus::kOk;
 }
 
-OofsDiskStatus DecodeOofsV1BitmapBlock(const uint8_t* block,
+OofsDiskStatus DecodeOofsV2BitmapBlock(const uint8_t* block,
                                        uint64_t expected_group_index,
-                                       OofsV1BitmapView* bitmap) {
+                                       OofsV2BitmapView* bitmap) {
   if (block == nullptr || bitmap == nullptr)
     return OofsDiskStatus::kInvalidArgument;
   if (block[0] != 'O' || block[1] != 'O' || block[2] != 'B' ||
-      block[3] != 'M' || ooos::wire::Read16(block + 4) != 1 ||
-      ooos::wire::Read16(block + 6) != kOofsV1BitmapHeaderBytes ||
+      block[3] != 'M' ||
+      ooos::wire::Read16(block + 4) != kOofsV2FormatVersion ||
+      ooos::wire::Read16(block + 6) != kOofsV2BitmapHeaderBytes ||
       ooos::wire::Read64(block + 8) != expected_group_index) {
     return OofsDiskStatus::kMalformed;
   }
   bitmap->group_index = expected_group_index;
-  bitmap->bits = block + kOofsV1BitmapHeaderBytes;
+  bitmap->bits = block + kOofsV2BitmapHeaderBytes;
   return OofsDiskStatus::kOk;
 }
 

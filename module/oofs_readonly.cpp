@@ -50,11 +50,11 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Mount(
       (device_block_size != 512 && device_block_size != 1024 &&
        device_block_size != 2048 && device_block_size != 4096) ||
       device_first_block > UINT64_MAX - device_block_count ||
-      kOofsV1FilesystemBlockBytes % device_block_size != 0) {
+      kOofsV2FilesystemBlockBytes % device_block_size != 0) {
     return OofsReadOnlyStatus::kInvalidArgument;
   }
   const uint32_t blocks_per_volume_block =
-      kOofsV1FilesystemBlockBytes / device_block_size;
+      kOofsV2FilesystemBlockBytes / device_block_size;
   if (blocks_per_volume_block > 8 || partition_block_count == 0 ||
       partition_first_block > device_block_count ||
       partition_block_count > device_block_count - partition_first_block ||
@@ -76,7 +76,7 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Mount(
   device_block_size_ = device_block_size;
   device_blocks_per_oofs_block_ = blocks_per_volume_block;
   volume_block_count_ = partition_block_count / blocks_per_volume_block;
-  if (volume_block_count_ <= kOofsV1FirstTreePageBlock)
+  if (volume_block_count_ <= kOofsV2FirstTreePageBlock)
     return OofsReadOnlyStatus::kOutOfRange;
   uint8_t* first = mount_scratch_ == nullptr
                        ? scratch_
@@ -88,9 +88,9 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Mount(
   if (status != OofsReadOnlyStatus::kOk) return status;
   status = ReadDeviceBlock(1, false, second);
   if (status != OofsReadOnlyStatus::kOk) return status;
-  OofsV1SuperblockView superblock{};
+  OofsV2SuperblockView superblock{};
   status = MapDiskStatus(
-      ValidateOofsV1SuperblockPair(first, second, &superblock));
+      ValidateOofsV2SuperblockPair(first, second, &superblock));
   if (status != OofsReadOnlyStatus::kOk) return status;
   if (superblock.volume_block_count != volume_block_count_)
     return OofsReadOnlyStatus::kMalformed;
@@ -99,24 +99,24 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Mount(
   if (status != OofsReadOnlyStatus::kOk) return status;
   status = ReadDeviceBlock(17, false, second);
   if (status != OofsReadOnlyStatus::kOk) return status;
-  status = MapDiskStatus(DecodeOofsV1Journal(
+  status = MapDiskStatus(DecodeOofsV2Journal(
       first, second, volume_block_count_, &journal_));
   if (status != OofsReadOnlyStatus::kOk) return status;
 
-  status = ReadDeviceBlock(kOofsV1RootCatalogBlock, true, scratch_);
+  status = ReadDeviceBlock(kOofsV2RootCatalogBlock, true, scratch_);
   if (status != OofsReadOnlyStatus::kOk) return status;
-  status = MapDiskStatus(DecodeOofsV1RootCatalog(
+  status = MapDiskStatus(DecodeOofsV2RootCatalog(
       scratch_, volume_block_count_, &catalog_));
   if (status != OofsReadOnlyStatus::kOk) return status;
   catalog_generation_ = catalog_.generation;
   if (catalog_.allocation_bitmap_root != 0) {
-    OofsV1BtreePageView bitmap_root{};
+    OofsV2BtreePageView bitmap_root{};
     status = ReadPage(catalog_.allocation_bitmap_root,
-                      OofsV1TreeKind::kBitmap, &bitmap_root);
+                      OofsV2TreeKind::kBitmap, &bitmap_root);
     if (status != OofsReadOnlyStatus::kOk) return status;
   }
 
-  OofsV1ObjectView root{};
+  OofsV2ObjectView root{};
   status = ReadObject(1, &root);
   if (status != OofsReadOnlyStatus::kOk || root.kind != 1 ||
       root.parent_id != 0) {
@@ -138,7 +138,7 @@ OofsReadOnlyStatus OofsReadOnlyVolume::ReadDeviceBlock(
   if (apply_journal && journal_.committed) {
     uint64_t image_block = 0;
     const OofsDiskStatus lookup =
-        FindOofsV1JournalImage(journal_, volume_block, &image_block);
+        FindOofsV2JournalImage(journal_, volume_block, &image_block);
     if (lookup == OofsDiskStatus::kOk)
       source_block = image_block;
     else if (lookup != OofsDiskStatus::kNotFound)
@@ -160,29 +160,29 @@ OofsReadOnlyStatus OofsReadOnlyVolume::ReadDeviceBlock(
     return OofsReadOnlyStatus::kOutOfRange;
   const uint64_t first = device_first_block_ + relative_device_block;
   if (!read_blocks_(context_, first, device_blocks_per_oofs_block_, output,
-                    kOofsV1FilesystemBlockBytes)) {
+                    kOofsV2FilesystemBlockBytes)) {
     return OofsReadOnlyStatus::kIoError;
   }
   return OofsReadOnlyStatus::kOk;
 }
 
 OofsReadOnlyStatus OofsReadOnlyVolume::ReadPage(
-    uint64_t page_block, OofsV1TreeKind kind, OofsV1BtreePageView* page) {
+    uint64_t page_block, OofsV2TreeKind kind, OofsV2BtreePageView* page) {
   OofsReadOnlyStatus status = ReadDeviceBlock(page_block, true, scratch_);
   if (status != OofsReadOnlyStatus::kOk) return status;
-  return MapDiskStatus(DecodeOofsV1BtreePage(
+  return MapDiskStatus(DecodeOofsV2BtreePage(
       scratch_, page_block, volume_block_count_, catalog_generation_, kind,
       page));
 }
 
-int OofsReadOnlyVolume::CompareKey(OofsV1TreeKind kind, const uint8_t* left,
+int OofsReadOnlyVolume::CompareKey(OofsV2TreeKind kind, const uint8_t* left,
                                    const uint8_t* right) const {
-  if (kind == OofsV1TreeKind::kObject) {
+  if (kind == OofsV2TreeKind::kObject) {
     const uint64_t left_id = ooos::wire::Read64(left);
     const uint64_t right_id = ooos::wire::Read64(right);
     return left_id < right_id ? -1 : left_id > right_id ? 1 : 0;
   }
-  if (kind == OofsV1TreeKind::kExtent) {
+  if (kind == OofsV2TreeKind::kExtent) {
     const uint64_t left_id = ooos::wire::Read64(left);
     const uint64_t right_id = ooos::wire::Read64(right);
     if (left_id != right_id) return left_id < right_id ? -1 : 1;
@@ -207,8 +207,8 @@ int OofsReadOnlyVolume::CompareKey(OofsV1TreeKind kind, const uint8_t* left,
 }
 
 OofsReadOnlyStatus OofsReadOnlyVolume::FindLeaf(
-    uint64_t root, OofsV1TreeKind kind, const uint8_t* key,
-    uint16_t key_bytes, uint64_t* leaf_block, OofsV1BtreePageView* page) {
+    uint64_t root, OofsV2TreeKind kind, const uint8_t* key,
+    uint16_t key_bytes, uint64_t* leaf_block, OofsV2BtreePageView* page) {
   if (root == 0 || key == nullptr || leaf_block == nullptr || page == nullptr)
     return OofsReadOnlyStatus::kInvalidArgument;
   uint64_t current = root;
@@ -232,21 +232,21 @@ OofsReadOnlyStatus OofsReadOnlyVolume::FindLeaf(
 }
 
 OofsReadOnlyStatus OofsReadOnlyVolume::ReadObject(
-    uint64_t object_id, OofsV1ObjectView* object) {
+    uint64_t object_id, OofsV2ObjectView* object) {
   if (object_id == 0 || object == nullptr) return OofsReadOnlyStatus::kInvalidArgument;
   uint8_t key[8]{};
   ooos::wire::Write64(key, object_id);
   uint64_t leaf_block = 0;
-  OofsV1BtreePageView page{};
+  OofsV2BtreePageView page{};
   OofsReadOnlyStatus status = FindLeaf(
-      catalog_.object_root, OofsV1TreeKind::kObject, key, sizeof(key),
+      catalog_.object_root, OofsV2TreeKind::kObject, key, sizeof(key),
       &leaf_block, &page);
   if (status != OofsReadOnlyStatus::kOk) return status;
   for (uint32_t index = 0; index < page.entry_count; ++index) {
     const uint8_t* entry = page.entries + index * page.entry_stride;
-    const int order = CompareKey(OofsV1TreeKind::kObject, entry, key);
+    const int order = CompareKey(OofsV2TreeKind::kObject, entry, key);
     if (order == 0)
-      return MapDiskStatus(DecodeOofsV1ObjectValue(
+      return MapDiskStatus(DecodeOofsV2ObjectValue(
           object_id, entry + page.key_bytes, object));
     if (order > 0) break;
   }
@@ -260,24 +260,24 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Lookup(
       !IsValidComponent(name, name_length)) {
     return OofsReadOnlyStatus::kInvalidArgument;
   }
-  uint8_t key[kOofsV1DirectoryKeyBytes]{};
+  uint8_t key[kOofsV2DirectoryKeyBytes]{};
   ooos::wire::Write64(key, parent_id);
   key[8] = name_length;
   for (uint32_t index = 0; index < name_length; ++index)
     key[9 + index] = name[index];
   uint64_t leaf_block = 0;
-  OofsV1BtreePageView page{};
+  OofsV2BtreePageView page{};
   OofsReadOnlyStatus status = FindLeaf(
-      catalog_.directory_root, OofsV1TreeKind::kDirectory, key, sizeof(key),
+      catalog_.directory_root, OofsV2TreeKind::kDirectory, key, sizeof(key),
       &leaf_block, &page);
   if (status != OofsReadOnlyStatus::kOk) return status;
   for (uint32_t index = 0; index < page.entry_count; ++index) {
     const uint8_t* record = page.entries + index * page.entry_stride;
-    const int order = CompareKey(OofsV1TreeKind::kDirectory, record, key);
+    const int order = CompareKey(OofsV2TreeKind::kDirectory, record, key);
     if (order > 0) break;
     if (order != 0) continue;
     const uint64_t object_id = ooos::wire::Read64(record + page.key_bytes);
-    OofsV1ObjectView object{};
+    OofsV2ObjectView object{};
     status = ReadObject(object_id, &object);
     if (status != OofsReadOnlyStatus::kOk) return status;
     if (object.parent_id != parent_id) return OofsReadOnlyStatus::kMalformed;
@@ -285,6 +285,7 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Lookup(
     entry->object_id = object_id;
     entry->revision = object.revision;
     entry->logical_size = object.logical_size;
+    entry->metadata_size = object.metadata_size;
     entry->name_length = name_length;
     for (uint32_t byte = 0; byte < name_length; ++byte)
       entry->name[byte] = name[byte];
@@ -302,12 +303,12 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Enumerate(
       entry_capacity < maximum_entries) {
     return OofsReadOnlyStatus::kInvalidArgument;
   }
-  uint8_t key[kOofsV1DirectoryKeyBytes]{};
+  uint8_t key[kOofsV2DirectoryKeyBytes]{};
   ooos::wire::Write64(key, parent_id);
   uint64_t leaf_block = 0;
-  OofsV1BtreePageView page{};
+  OofsV2BtreePageView page{};
   OofsReadOnlyStatus status = FindLeaf(
-      catalog_.directory_root, OofsV1TreeKind::kDirectory, key, sizeof(key),
+      catalog_.directory_root, OofsV2TreeKind::kDirectory, key, sizeof(key),
       &leaf_block, &page);
   if (status != OofsReadOnlyStatus::kOk) return status;
   uint32_t index = 0;
@@ -328,7 +329,7 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Enumerate(
         ++index;
         continue;
       }
-      uint8_t record_key[kOofsV1DirectoryKeyBytes]{};
+      uint8_t record_key[kOofsV2DirectoryKeyBytes]{};
       for (uint32_t byte = 0; byte < sizeof(record_key); ++byte)
         record_key[byte] = record[byte];
       const uint64_t object_id = ooos::wire::Read64(record + page.key_bytes);
@@ -337,12 +338,12 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Enumerate(
       if (produced == maximum_entries) {
         goto finished;
       }
-      OofsV1ObjectView object{};
+      OofsV2ObjectView object{};
       status = ReadObject(object_id, &object);
       if (status != OofsReadOnlyStatus::kOk) return status;
       if (object.parent_id != parent_id) return OofsReadOnlyStatus::kMalformed;
-      OofsV1DirectoryKeyView decoded{};
-      status = MapDiskStatus(DecodeOofsV1DirectoryKey(record_key, &decoded));
+      OofsV2DirectoryKeyView decoded{};
+      status = MapDiskStatus(DecodeOofsV2DirectoryKey(record_key, &decoded));
       if (status != OofsReadOnlyStatus::kOk)
         return status;
       OofsReadOnlyEntry& result = entries[produced++];
@@ -350,18 +351,19 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Enumerate(
       result.object_id = object_id;
       result.revision = object.revision;
       result.logical_size = object.logical_size;
+      result.metadata_size = object.metadata_size;
       result.name_length = decoded.name_length;
       for (uint32_t byte = 0; byte < decoded.name_length; ++byte)
         result.name[byte] = decoded.name[byte];
       // ReadObject replaced the scratch buffer, so the page view is no longer
       // valid. Re-read this leaf before continuing with the saved index.
-      status = ReadPage(leaf_block, OofsV1TreeKind::kDirectory, &page);
+      status = ReadPage(leaf_block, OofsV2TreeKind::kDirectory, &page);
       if (status != OofsReadOnlyStatus::kOk) return status;
     }
     if (page.right_sibling == 0) break;
     leaf_block = page.right_sibling;
     if (++pages_seen > volume_block_count_) return OofsReadOnlyStatus::kMalformed;
-    status = ReadPage(leaf_block, OofsV1TreeKind::kDirectory, &page);
+    status = ReadPage(leaf_block, OofsV2TreeKind::kDirectory, &page);
     if (status != OofsReadOnlyStatus::kOk) return status;
     index = 0;
   }
@@ -381,59 +383,95 @@ OofsReadOnlyStatus OofsReadOnlyVolume::ReadRange(
     return OofsReadOnlyStatus::kInvalidArgument;
   }
   *bytes_read = 0;
-  OofsV1ObjectView object{};
+  OofsV2ObjectView object{};
   OofsReadOnlyStatus status = ReadObject(object_id, &object);
   if (status != OofsReadOnlyStatus::kOk) return status;
   if (object.kind != 2) return OofsReadOnlyStatus::kInvalidArgument;
-  if (offset > object.logical_size) return OofsReadOnlyStatus::kOutOfRange;
-  uint64_t remaining = object.logical_size - offset;
+  return ReadExtentStream(object_id, object.logical_size, offset, output,
+                          capacity, bytes_read);
+}
+
+OofsReadOnlyStatus OofsReadOnlyVolume::ReadMetadata(
+    uint64_t object_id, uint8_t* output, uint32_t capacity,
+    uint32_t* bytes_read) {
+  if (!mounted_ || object_id == 0 || object_id >= (1ull << 63) ||
+      bytes_read == nullptr || (capacity != 0 && output == nullptr)) {
+    return OofsReadOnlyStatus::kInvalidArgument;
+  }
+  *bytes_read = 0;
+  OofsV2ObjectView object{};
+  OofsReadOnlyStatus status = ReadObject(object_id, &object);
+  if (status != OofsReadOnlyStatus::kOk) return status;
+  if (object.metadata_size > UINT32_MAX) return OofsReadOnlyStatus::kOutOfRange;
+  if (object.metadata_size > capacity) return OofsReadOnlyStatus::kBufferTooSmall;
+  if (object.metadata_size <= kOofsV2ObjectInlineMetadataBytes) {
+    for (uint32_t index = 0; index < object.inline_metadata_length; ++index)
+      output[index] = object.inline_metadata[index];
+    *bytes_read = object.inline_metadata_length;
+    return OofsReadOnlyStatus::kOk;
+  }
+  return ReadExtentStream(object_id | (1ull << 63), object.metadata_size, 0,
+                          output, static_cast<uint32_t>(object.metadata_size),
+                          bytes_read);
+}
+
+OofsReadOnlyStatus OofsReadOnlyVolume::ReadExtentStream(
+    uint64_t stream_id, uint64_t stream_size, uint64_t offset,
+    uint8_t* output, uint32_t capacity, uint32_t* bytes_read) {
+  if (stream_id == 0 || bytes_read == nullptr ||
+      (capacity != 0 && output == nullptr)) {
+    return OofsReadOnlyStatus::kInvalidArgument;
+  }
+  if (offset > stream_size) return OofsReadOnlyStatus::kOutOfRange;
+  uint64_t remaining = stream_size - offset;
   if (remaining > capacity) remaining = capacity;
   if (remaining == 0) return OofsReadOnlyStatus::kOk;
 
-  uint8_t key[kOofsV1ExtentKeyBytes]{};
-  ooos::wire::Write64(key, object_id);
+  uint8_t key[kOofsV2ExtentKeyBytes]{};
+  ooos::wire::Write64(key, stream_id);
   ooos::wire::Write64(key + 8, offset);
   uint64_t leaf_block = 0;
-  OofsV1BtreePageView page{};
-  status = FindLeaf(catalog_.extent_root, OofsV1TreeKind::kExtent, key,
-                    sizeof(key), &leaf_block, &page);
+  OofsV2BtreePageView page{};
+  OofsReadOnlyStatus status =
+      FindLeaf(catalog_.extent_root, OofsV2TreeKind::kExtent, key,
+               sizeof(key), &leaf_block, &page);
   if (status != OofsReadOnlyStatus::kOk) return status;
   uint32_t index = 0;
   while (index < page.entry_count &&
-         CompareKey(OofsV1TreeKind::kExtent,
+         CompareKey(OofsV2TreeKind::kExtent,
                     page.entries + index * page.entry_stride, key) < 0) {
     ++index;
   }
   if (index != 0 &&
       (index == page.entry_count ||
-       CompareKey(OofsV1TreeKind::kExtent,
+       CompareKey(OofsV2TreeKind::kExtent,
                   page.entries + index * page.entry_stride, key) > 0)) {
     --index;
   }
 
   uint64_t logical_position = offset;
   uint64_t pages_seen = 0;
-  uint8_t data_block[kOofsV1FilesystemBlockBytes]{};
+  uint8_t data_block[kOofsV2FilesystemBlockBytes]{};
   while (remaining != 0) {
     if (index >= page.entry_count) {
       if (page.right_sibling == 0 || ++pages_seen > volume_block_count_)
         return OofsReadOnlyStatus::kMalformed;
       leaf_block = page.right_sibling;
-      status = ReadPage(leaf_block, OofsV1TreeKind::kExtent, &page);
+      status = ReadPage(leaf_block, OofsV2TreeKind::kExtent, &page);
       if (status != OofsReadOnlyStatus::kOk) return status;
       index = 0;
       continue;
     }
-    uint8_t record[kOofsV1ExtentKeyBytes + kOofsV1ExtentValueBytes]{};
+    uint8_t record[kOofsV2ExtentKeyBytes + kOofsV2ExtentValueBytes]{};
     const uint8_t* item = page.entries + index * page.entry_stride;
     for (uint32_t byte = 0; byte < sizeof(record); ++byte)
       record[byte] = item[byte];
     ++index;
-    OofsV1ExtentView extent{};
-    status = MapDiskStatus(DecodeOofsV1ExtentRecord(
-        record, record + kOofsV1ExtentKeyBytes, volume_block_count_, &extent));
+    OofsV2ExtentView extent{};
+    status = MapDiskStatus(DecodeOofsV2ExtentRecord(
+        record, record + kOofsV2ExtentKeyBytes, volume_block_count_, &extent));
     if (status != OofsReadOnlyStatus::kOk) return status;
-    if (extent.object_id != object_id) return OofsReadOnlyStatus::kMalformed;
+    if (extent.object_id != stream_id) return OofsReadOnlyStatus::kMalformed;
     if (extent.logical_offset > logical_position ||
         extent.logical_offset > UINT64_MAX - extent.logical_bytes ||
         logical_position >= extent.logical_offset + extent.logical_bytes) {
@@ -443,9 +481,9 @@ OofsReadOnlyStatus OofsReadOnlyVolume::ReadRange(
     uint64_t extent_remaining = extent.logical_bytes - within_extent;
     while (extent_remaining != 0 && remaining != 0) {
       const uint64_t block_index =
-          within_extent / kOofsV1FilesystemBlockBytes;
+          within_extent / kOofsV2FilesystemBlockBytes;
       const uint32_t block_offset = static_cast<uint32_t>(
-          within_extent % kOofsV1FilesystemBlockBytes);
+          within_extent % kOofsV2FilesystemBlockBytes);
       const uint64_t physical_block = extent.physical_start_block + block_index;
       for (uint32_t journal_index = 0; journal_index < journal_.image_count;
            ++journal_index) {
@@ -456,7 +494,7 @@ OofsReadOnlyStatus OofsReadOnlyVolume::ReadRange(
       }
       status = ReadDeviceBlock(physical_block, false, data_block);
       if (status != OofsReadOnlyStatus::kOk) return status;
-      uint64_t chunk = kOofsV1FilesystemBlockBytes - block_offset;
+      uint64_t chunk = kOofsV2FilesystemBlockBytes - block_offset;
       if (chunk > extent_remaining) chunk = extent_remaining;
       if (chunk > remaining) chunk = remaining;
       for (uint64_t byte = 0; byte < chunk; ++byte)

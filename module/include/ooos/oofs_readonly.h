@@ -28,13 +28,14 @@ struct OofsReadOnlyEntry {
   uint64_t object_id;
   uint64_t revision;
   uint64_t logical_size;
+  uint64_t metadata_size;
   uint8_t name_length;
-  uint8_t name[kOofsV1DirectoryKeyBytes - 9];
+  uint8_t name[kOofsV2DirectoryKeyBytes - 9];
 };
 
 struct OofsReadOnlyMountScratch {
-  uint8_t first_superblock[kOofsV1FilesystemBlockBytes];
-  uint8_t second_superblock[kOofsV1FilesystemBlockBytes];
+  uint8_t first_superblock[kOofsV2FilesystemBlockBytes];
+  uint8_t second_superblock[kOofsV2FilesystemBlockBytes];
 };
 
 // Bounded, read-only OOFS access over a synchronous block reader. The caller
@@ -65,6 +66,8 @@ class OofsReadOnlyVolume {
   OofsReadOnlyStatus ReadRange(uint64_t object_id, uint64_t offset,
                                uint8_t* output, uint32_t capacity,
                                uint32_t* bytes_read);
+  OofsReadOnlyStatus ReadMetadata(uint64_t object_id, uint8_t* output,
+                                  uint32_t capacity, uint32_t* bytes_read);
 
   bool mounted() const { return mounted_; }
   uint64_t volume_block_count() const { return volume_block_count_; }
@@ -72,15 +75,19 @@ class OofsReadOnlyVolume {
  private:
   OofsReadOnlyStatus ReadDeviceBlock(uint64_t volume_block,
                                      bool apply_journal, uint8_t* output);
-  OofsReadOnlyStatus ReadPage(uint64_t page_block, OofsV1TreeKind kind,
-                              OofsV1BtreePageView* page);
-  OofsReadOnlyStatus FindLeaf(uint64_t root, OofsV1TreeKind kind,
+  OofsReadOnlyStatus ReadPage(uint64_t page_block, OofsV2TreeKind kind,
+                              OofsV2BtreePageView* page);
+  OofsReadOnlyStatus FindLeaf(uint64_t root, OofsV2TreeKind kind,
                               const uint8_t* key, uint16_t key_bytes,
                               uint64_t* leaf_block,
-                              OofsV1BtreePageView* page);
+                              OofsV2BtreePageView* page);
   OofsReadOnlyStatus ReadObject(uint64_t object_id,
-                                OofsV1ObjectView* object);
-  int CompareKey(OofsV1TreeKind kind, const uint8_t* left,
+                                OofsV2ObjectView* object);
+  OofsReadOnlyStatus ReadExtentStream(uint64_t stream_id,
+                                      uint64_t stream_size, uint64_t offset,
+                                      uint8_t* output, uint32_t capacity,
+                                      uint32_t* bytes_read);
+  int CompareKey(OofsV2TreeKind kind, const uint8_t* left,
                  const uint8_t* right) const;
 
   OofsReadDeviceBlocks read_blocks_ = nullptr;
@@ -94,11 +101,11 @@ class OofsReadOnlyVolume {
   uint64_t volume_block_count_ = 0;
   uint64_t catalog_generation_ = 0;
   OofsReadOnlyMountScratch* mount_scratch_ = nullptr;
-  OofsV1RootCatalogView catalog_{};
-  OofsV1JournalView journal_{};
+  OofsV2RootCatalogView catalog_{};
+  OofsV2JournalView journal_{};
   bool mounted_ = false;
-  uint8_t scratch_[kOofsV1FilesystemBlockBytes]{};
-  uint8_t mount_scratch_fallback_[kOofsV1FilesystemBlockBytes]{};
+  uint8_t scratch_[kOofsV2FilesystemBlockBytes]{};
+  uint8_t mount_scratch_fallback_[kOofsV2FilesystemBlockBytes]{};
 };
 
 }  // namespace ooos::module

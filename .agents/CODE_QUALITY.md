@@ -644,3 +644,12 @@ validate each token against the loaded order, and leave the caller's output
 unchanged on failure. Test missing metadata, valid lists, unknown tokens,
 wrong value types, and duplicate or extra keys. Preserve empty lists as an
 explicit deny rather than confusing them with absent metadata.
+
+## 2026-12-31 OOFS v2 object metadata
+
+Keep the object B+ tree value a bounded descriptor. Store serialized metadata
+up to 32 bytes inline; larger values use copy-on-write extents in the reserved
+high-bit stream namespace. Validate the metadata map before mutation, validate
+descriptor length/inline consistency while decoding, and ensure extent
+coverage matches the descriptor after restart and in `tools/oofs check`. Never
+free an external metadata stream separately from its object-record commit.

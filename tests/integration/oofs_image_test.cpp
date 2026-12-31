@@ -10,12 +10,12 @@
 
 namespace {
 
-constexpr uint32_t kBlockBytes = ooos::module::kOofsV1FilesystemBlockBytes;
+constexpr uint32_t kBlockBytes = ooos::module::kOofsV2FilesystemBlockBytes;
 constexpr uint32_t kFileCount = 26;
 constexpr uint32_t kFileBytes = 16 * 1024;
 constexpr uint32_t kLargeFileBytes = 64 * 1024;
 constexpr uint32_t kSecondGroupFileBlocks =
-    static_cast<uint32_t>(ooos::module::kOofsV1BitmapGroupBlocks) - 22;
+    static_cast<uint32_t>(ooos::module::kOofsV2BitmapGroupBlocks) - 22;
 constexpr uint64_t kSecondGroupFileBytes =
     static_cast<uint64_t>(kSecondGroupFileBlocks) * kBlockBytes;
 
@@ -659,8 +659,8 @@ int main(int argc, char** argv) {
     uint64_t revision = 0;
     uint64_t size = 0;
     const uint8_t crossing_write[] = {'M', 'N'};
-    const uint64_t boundary = ooos::module::kOofsV1BitmapGroupBlocks *
-                              ooos::module::kOofsV1FilesystemBlockBytes;
+    const uint64_t boundary = ooos::module::kOofsV2BitmapGroupBlocks *
+                              ooos::module::kOofsV2FilesystemBlockBytes;
     const uint64_t write_offset = 2 * boundary - 1;
     if (!Check(volume.CreateFile(1, multi_name, sizeof(multi_name), &object_id,
                                  &revision) ==
@@ -680,8 +680,8 @@ int main(int argc, char** argv) {
 
   if (mode == "multi-shrink") {
     const uint8_t multi_name[] = {'m', 'u', 'l', 't', 'i'};
-    const uint64_t boundary = ooos::module::kOofsV1BitmapGroupBlocks *
-                              ooos::module::kOofsV1FilesystemBlockBytes;
+    const uint64_t boundary = ooos::module::kOofsV2BitmapGroupBlocks *
+                              ooos::module::kOofsV2FilesystemBlockBytes;
     const uint64_t write_offset = 2 * boundary - 1;
     ooos::module::OofsReadOnlyEntry entry{};
     uint8_t crossing_read[2]{};

@@ -1,4 +1,4 @@
-# OOFS: Object Oriented File System (v1 design proposal)
+# OOFS: Object Oriented File System (v2 format)
 
 **Status:** the host tool formats and checks OOFS volumes. The ring-3 OOFS
 service mounts formatted images, reads files, and uses a fixed redo journal for
@@ -344,12 +344,12 @@ also requires READ. Never execute methods stored on media.
 The permission contract belongs to the logical VFS object and is independent
 of the backing filesystem. Each filesystem adapter must keep the metadata
 associated with that object and expose it through the filesystem protocol.
-OOFS should store common small metadata inline in the object record and update
-it atomically with that record. The concrete variable-size record proposal is
-below. Persistence and VFS loading/enforcement are not yet implemented; the
-core in-memory shape and strict Value decoder are.
+OOFS stores common small metadata inline in the object record and updates it
+atomically with that record. The implemented v2 descriptor is specified below.
+Concrete VFS grant loading/enforcement are not yet implemented; the core
+in-memory shape and strict Value decoder are.
 
-### Variable-size object metadata (proposed OOFS v2)
+### Variable-size object metadata
 
 The current 48-byte object value is a fixed-width index record, not a
 fundamental object-size limit. Keep the B+ tree value fixed and make it a
@@ -388,13 +388,12 @@ new descriptor is durable. Metadata exceeding the generic serialized-value
 u32 payload limit or available volume space is rejected explicitly. File
 contents remain a distinct stream and are not embedded in the metadata map.
 
-This is an intentional incompatible on-disk change: superblock and object-page
-format versions become 2. Version-1 volumes remain readable through a legacy
-decoder and must be upgraded by an offline formatter/converter before writable
-v2 mount. The converter preserves object IDs, revisions, directory entries,
-file bytes, and v1 default permission behavior. Existing v1 readers reject v2
-images. This layout is a proposal awaiting approval; the current
-implementation does not write v2 media.
+This is an intentional incompatible on-disk change. OOFS runtime tools and
+drivers now accept v2 only; v1 is deprecated and has no runtime compatibility
+path. Existing v1 volumes must be recreated or exported before use with v2.
+There is no planned v1 runtime reader or migration utility. Existing v1 media
+must be exported by an external tool or recreated before using v2. Existing
+v1 readers reject v2 images.
 
 Use a B+ tree keyed by local object ID, a directory index keyed by parent and
 component, and the extent index for large metadata and file-content streams.
@@ -465,27 +464,27 @@ images and headers in order, flushes the commit marker before installing home
 blocks, and replays committed images idempotently during recovery. Failures
 after the marker may be durable return `kOutcomeUnknown` and require recovery.
 
-### On-disk encoding v1
+### On-disk encoding v2
 
 All integers are little-endian. Every block and record has an explicit byte
 layout; C++ structure layout is never written directly. Unknown nonzero
 reserved fields, out-of-range pointers, duplicate keys, and malformed page
-counts are rejected. There are no checksums in v1.
+counts are rejected. Checksums remain deferred.
 
 Superblocks 0 and 1 are identical immutable geometry anchors. Each begins with
 these fields; all remaining bytes through byte 4095 are zero:
 
 | Offset | Width | Field |
 |---:|---:|---|
-| 0 | 8 | Magic bytes `OOFSv1` followed by two zero bytes |
-| 8 | 4 | Format version, 1 |
+| 0 | 8 | Magic bytes `OOFSv2` followed by two zero bytes |
+| 8 | 4 | Format version, 2 |
 | 12 | 4 | Filesystem block bytes, 4096 |
 | 16 | 8 | Volume block count |
 | 24 | 16 | Volume UUID bytes |
 | 40 | 8 | Format generation, initially 1 |
-| 48 | 8 | Feature bits; exactly zero in format v1 |
-| 56 | 8 | Root catalog block, exactly 18 in v1 |
-| 64 | 8 | Root object ID, exactly 1 in v1 |
+| 48 | 8 | Feature bits; exactly zero in format v2 |
+| 56 | 8 | Root catalog block, exactly 18 in v2 |
+| 64 | 8 | Root object ID, exactly 1 in v2 |
 | 72 | 8 | Reserved, zero |
 
 Both copies must validate and match byte-for-byte in their defined fields.
@@ -524,7 +523,7 @@ The journal admission helper's reserved range continues to protect blocks
 
 `module/oofs_disk_format.cpp` implements bounded decoders for the superblock
 pair, root catalog, journal overlay map, object values, directory keys, extent
-records, bitmap blocks, and v1 B+ tree page-local invariants. `tools/oofs.cpp`
+records, bitmap blocks, and v2 B+ tree page-local invariants. `tools/oofs.cpp`
 formats a zeroed volume with the root object, empty directory index, and an
 initial bitmap tree. `format` seeds group zero; `format-eager` initializes all
 groups. Its checker walks object, directory, extent, and
@@ -581,7 +580,7 @@ The first tree shapes are:
 
 | Tree | Key | Leaf value |
 |---|---|---|
-| Object | object ID u64, numeric order | 48 bytes: kind u8, flags u8, reserved 6 bytes, revision u64, parent ID u64, logical size u64, reserved 16 bytes |
+| Object | object ID u64, numeric order | 80-byte descriptor: kind/flags, revision, parent, content size, metadata size, 32 inline metadata bytes |
 | Directory | parent ID u64, name length u8, name area 31 bytes | child object ID u64; compare parent numerically, then component bytes lexicographically with shorter prefix first |
 | Extent | object ID u64 then logical byte offset u64, numeric tuple order | physical start block u64, block count u32, valid bytes in final block u32 |
 | Bitmap index | allocation group index u64, numeric order | bitmap block address u64 |
@@ -609,10 +608,14 @@ each other. Empty files have no extents. Extent payload blocks are raw bytes;
 the last partial block's unused tail is zero. The extent key's logical offset
 plus its byte span must not overflow u64.
 
-Field and receipt tree page value formats are reserved until their v2
-operations are implemented. Both roots must be zero in format v1; a v1
-read-only mount rejects nonzero values rather than interpreting unknown
-records. The object value's reserved bytes remain zero in v1. The bounded
+Field and receipt tree page value formats remain reserved. Both roots must be
+zero in format v2; the v2 read-only mount rejects nonzero values rather than
+interpreting unknown records. `ReadMetadata` returns inline metadata or follows
+the high-bit extent stream. `SetMetadata` validates a serialized Value map and
+replaces it copy-on-write, journaling descriptor, extent-index, and bitmap
+updates together. Removing an object with external metadata currently returns
+Unsupported to avoid leaking or orphaning that metadata stream; cleanup in the
+same remove transaction is follow-up work. The bounded
 read-only path validates the bitmap root page, while writable allocation
 validates bitmap records before using their bits. Internal-node key sizes
 match their tree kind. A root pointer of zero means empty only for optional

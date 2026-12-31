@@ -16,7 +16,7 @@
 
 namespace {
 
-constexpr uint32_t kBlockBytes = ooos::module::kOofsV1FilesystemBlockBytes;
+constexpr uint32_t kBlockBytes = ooos::module::kOofsV2FilesystemBlockBytes;
 using Block = std::array<uint8_t, kBlockBytes>;
 
 void Write16(uint8_t* output, uint16_t value) {
@@ -61,7 +61,7 @@ bool ParseBlockCount(const std::string& text, uint64_t* count) {
       return false;
     value = value * 10 + numeric;
   }
-  if (value <= ooos::module::kOofsV1FirstTreePageBlock ||
+  if (value <= ooos::module::kOofsV2FirstTreePageBlock ||
       value > static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max()) /
                   kBlockBytes) {
     return false;
@@ -106,12 +106,12 @@ bool ReadBlock(std::ifstream& input, uint64_t index, Block* block) {
 }
 
 bool ReadVolumeBlock(std::ifstream& input,
-                     const ooos::module::OofsV1JournalView& journal,
+                     const ooos::module::OofsV2JournalView& journal,
                      uint64_t home_block, Block* block) {
   if (journal.committed) {
     uint64_t image_block = 0;
     const ooos::module::OofsDiskStatus status =
-        ooos::module::FindOofsV1JournalImage(journal, home_block,
+        ooos::module::FindOofsV2JournalImage(journal, home_block,
                                              &image_block);
     if (status == ooos::module::OofsDiskStatus::kOk)
       return ReadBlock(input, image_block, block);
@@ -120,15 +120,15 @@ bool ReadVolumeBlock(std::ifstream& input,
   return ReadBlock(input, home_block, block);
 }
 
-int CompareKey(ooos::module::OofsV1TreeKind kind, const uint8_t* left,
+int CompareKey(ooos::module::OofsV2TreeKind kind, const uint8_t* left,
                const uint8_t* right) {
-  if (kind == ooos::module::OofsV1TreeKind::kObject ||
-      kind == ooos::module::OofsV1TreeKind::kBitmap) {
+  if (kind == ooos::module::OofsV2TreeKind::kObject ||
+      kind == ooos::module::OofsV2TreeKind::kBitmap) {
     const uint64_t left_id = ooos::wire::Read64(left);
     const uint64_t right_id = ooos::wire::Read64(right);
     return left_id < right_id ? -1 : left_id > right_id ? 1 : 0;
   }
-  if (kind == ooos::module::OofsV1TreeKind::kExtent) {
+  if (kind == ooos::module::OofsV2TreeKind::kExtent) {
     const uint64_t left_id = ooos::wire::Read64(left);
     const uint64_t right_id = ooos::wire::Read64(right);
     if (left_id != right_id) return left_id < right_id ? -1 : 1;
@@ -155,6 +155,7 @@ struct ObjectRecord {
   uint8_t kind;
   uint64_t parent_id;
   uint64_t logical_size;
+  uint64_t metadata_size;
 };
 
 struct DirectoryRecord {
@@ -164,7 +165,7 @@ struct DirectoryRecord {
 };
 
 struct ExtentRecord {
-  ooos::module::OofsV1ExtentView extent;
+  ooos::module::OofsV2ExtentView extent;
 };
 
 struct LeafLink {
@@ -174,10 +175,10 @@ struct LeafLink {
 
 struct TreeWalkState {
   std::ifstream* input;
-  const ooos::module::OofsV1JournalView* journal;
+  const ooos::module::OofsV2JournalView* journal;
   uint64_t volume_block_count;
   uint64_t catalog_generation;
-  ooos::module::OofsV1TreeKind kind;
+  ooos::module::OofsV2TreeKind kind;
   std::set<uint64_t>* metadata_blocks;
   std::vector<LeafLink> leaves;
   std::map<uint64_t, ObjectRecord>* objects;
@@ -190,8 +191,8 @@ struct PageSummary {
   bool has_keys = false;
   uint8_t level = 0;
   uint16_t key_bytes = 0;
-  std::array<uint8_t, ooos::module::kOofsV1DirectoryKeyBytes> minimum{};
-  std::array<uint8_t, ooos::module::kOofsV1DirectoryKeyBytes> maximum{};
+  std::array<uint8_t, ooos::module::kOofsV2DirectoryKeyBytes> minimum{};
+  std::array<uint8_t, ooos::module::kOofsV2DirectoryKeyBytes> maximum{};
 };
 
 bool WalkPage(TreeWalkState* state, uint64_t page_block, uint32_t depth,
@@ -204,8 +205,8 @@ bool WalkPage(TreeWalkState* state, uint64_t page_block, uint32_t depth,
   Block block{};
   if (!ReadVolumeBlock(*state->input, *state->journal, page_block, &block))
     return false;
-  ooos::module::OofsV1BtreePageView page{};
-  if (ooos::module::DecodeOofsV1BtreePage(
+  ooos::module::OofsV2BtreePageView page{};
+  if (ooos::module::DecodeOofsV2BtreePage(
           block.data(), page_block, state->volume_block_count,
           state->catalog_generation, state->kind, &page) !=
           ooos::module::OofsDiskStatus::kOk) {
@@ -225,23 +226,23 @@ bool WalkPage(TreeWalkState* state, uint64_t page_block, uint32_t depth,
       for (uint32_t byte = 0; byte < page.key_bytes; ++byte)
         summary->maximum[byte] = entry[byte];
       summary->has_keys = true;
-      if (state->kind == ooos::module::OofsV1TreeKind::kObject) {
-        ooos::module::OofsV1ObjectView object{};
+      if (state->kind == ooos::module::OofsV2TreeKind::kObject) {
+        ooos::module::OofsV2ObjectView object{};
         const uint64_t object_id = ooos::wire::Read64(entry);
-        if (ooos::module::DecodeOofsV1ObjectValue(
+        if (ooos::module::DecodeOofsV2ObjectValue(
                 object_id, entry + page.key_bytes, &object) !=
             ooos::module::OofsDiskStatus::kOk ||
             !state->objects->emplace(
                 object_id,
                 ObjectRecord{object.kind, object.parent_id,
-                             object.logical_size})
+                             object.logical_size, object.metadata_size})
                  .second) {
           return false;
         }
       } else if (state->kind ==
-                 ooos::module::OofsV1TreeKind::kDirectory) {
-        ooos::module::OofsV1DirectoryKeyView key{};
-        if (ooos::module::DecodeOofsV1DirectoryKey(entry, &key) !=
+                 ooos::module::OofsV2TreeKind::kDirectory) {
+        ooos::module::OofsV2DirectoryKeyView key{};
+        if (ooos::module::DecodeOofsV2DirectoryKey(entry, &key) !=
             ooos::module::OofsDiskStatus::kOk) {
           return false;
         }
@@ -250,24 +251,24 @@ bool WalkPage(TreeWalkState* state, uint64_t page_block, uint32_t depth,
         state->directories->push_back(DirectoryRecord{
             key.parent_id, ooos::wire::Read64(entry + page.key_bytes),
             std::move(name)});
-      } else if (state->kind == ooos::module::OofsV1TreeKind::kExtent) {
-        ooos::module::OofsV1ExtentView extent{};
-        if (ooos::module::DecodeOofsV1ExtentRecord(
+      } else if (state->kind == ooos::module::OofsV2TreeKind::kExtent) {
+        ooos::module::OofsV2ExtentView extent{};
+        if (ooos::module::DecodeOofsV2ExtentRecord(
                 entry, entry + page.key_bytes, state->volume_block_count,
                 &extent) != ooos::module::OofsDiskStatus::kOk) {
           return false;
         }
         state->extents->push_back(ExtentRecord{extent});
       } else if (state->kind ==
-                 ooos::module::OofsV1TreeKind::kBitmap) {
+                 ooos::module::OofsV2TreeKind::kBitmap) {
         const uint64_t group = ooos::wire::Read64(entry);
         const uint64_t bitmap_block =
             ooos::wire::Read64(entry + page.key_bytes);
         const uint64_t group_count =
             state->volume_block_count /
-                ooos::module::kOofsV1BitmapGroupBlocks +
+                ooos::module::kOofsV2BitmapGroupBlocks +
             (state->volume_block_count %
-                     ooos::module::kOofsV1BitmapGroupBlocks !=
+                     ooos::module::kOofsV2BitmapGroupBlocks !=
                  0);
         if (state->bitmap_blocks == nullptr || group >= group_count ||
             !state->bitmap_blocks->emplace(group, bitmap_block).second) {
@@ -322,17 +323,17 @@ bool WalkTree(TreeWalkState* state, uint64_t root) {
 }
 
 void BuildSuperblock(uint64_t block_count, const uint8_t* uuid, Block* block) {
-  const uint8_t magic[8] = {'O', 'O', 'F', 'S', 'v', '1', 0, 0};
+  const uint8_t magic[8] = {'O', 'O', 'F', 'S', 'v', '2', 0, 0};
   for (uint32_t index = 0; index < sizeof(magic); ++index)
     (*block)[index] = magic[index];
-  Write32(block->data() + 8, 1);
+  Write32(block->data() + 8, ooos::module::kOofsV2FormatVersion);
   Write32(block->data() + 12, kBlockBytes);
   Write64(block->data() + 16, block_count);
   for (uint32_t index = 0; index < 16; ++index)
     (*block)[24 + index] = uuid[index];
   Write64(block->data() + 40, 1);
   Write64(block->data() + 48, 0);
-  Write64(block->data() + 56, ooos::module::kOofsV1RootCatalogBlock);
+  Write64(block->data() + 56, ooos::module::kOofsV2RootCatalogBlock);
   Write64(block->data() + 64, 1);
 }
 
@@ -341,9 +342,9 @@ void BuildRootCatalog(Block* block, uint64_t bitmap_root) {
   (*block)[1] = 'O';
   (*block)[2] = 'R';
   (*block)[3] = 'C';
-  Write16(block->data() + 4, 1);
+  Write16(block->data() + 4, ooos::module::kOofsV2FormatVersion);
   Write16(block->data() + 6,
-          ooos::module::kOofsV1RootCatalogHeaderBytes);
+          ooos::module::kOofsV2RootCatalogHeaderBytes);
   Write64(block->data() + 8, 1);
   Write64(block->data() + 16, 19);
   Write64(block->data() + 24, 20);
@@ -355,12 +356,12 @@ void BuildObjectRootPage(Block* block) {
   (*block)[1] = 'O';
   (*block)[2] = 'B';
   (*block)[3] = 'T';
-  Write16(block->data() + 4, 1);
-  (*block)[6] = static_cast<uint8_t>(ooos::module::OofsV1TreeKind::kObject);
+  Write16(block->data() + 4, ooos::module::kOofsV2FormatVersion);
+  (*block)[6] = static_cast<uint8_t>(ooos::module::OofsV2TreeKind::kObject);
   (*block)[7] = 0;
   Write16(block->data() + 8, 1);
   Write16(block->data() + 10, 8);
-  Write16(block->data() + 12, ooos::module::kOofsV1ObjectValueBytes);
+  Write16(block->data() + 12, ooos::module::kOofsV2ObjectValueBytes);
   Write64(block->data() + 16, 1);
   Write64(block->data() + 24, 0);
   Write64(block->data() + 32, 0);
@@ -374,14 +375,14 @@ void BuildEmptyDirectoryPage(Block* block) {
   (*block)[1] = 'O';
   (*block)[2] = 'B';
   (*block)[3] = 'T';
-  Write16(block->data() + 4, 1);
+  Write16(block->data() + 4, ooos::module::kOofsV2FormatVersion);
   (*block)[6] =
-      static_cast<uint8_t>(ooos::module::OofsV1TreeKind::kDirectory);
+      static_cast<uint8_t>(ooos::module::OofsV2TreeKind::kDirectory);
   (*block)[7] = 0;
   Write16(block->data() + 8, 0);
-  Write16(block->data() + 10, ooos::module::kOofsV1DirectoryKeyBytes);
+  Write16(block->data() + 10, ooos::module::kOofsV2DirectoryKeyBytes);
   Write16(block->data() + 12,
-          ooos::module::kOofsV1DirectoryValueBytes);
+          ooos::module::kOofsV2DirectoryValueBytes);
   Write64(block->data() + 16, 1);
 }
 
@@ -395,13 +396,13 @@ void InitializeInitialTreePage(Block* block, uint8_t level,
                                uint16_t entry_count, uint64_t first_child) {
   block->fill(0);
   (*block)[0] = 'O'; (*block)[1] = 'O'; (*block)[2] = 'B'; (*block)[3] = 'T';
-  Write16(block->data() + 4, 1);
-  (*block)[6] = static_cast<uint8_t>(ooos::module::OofsV1TreeKind::kBitmap);
+  Write16(block->data() + 4, ooos::module::kOofsV2FormatVersion);
+  (*block)[6] = static_cast<uint8_t>(ooos::module::OofsV2TreeKind::kBitmap);
   (*block)[7] = level;
   Write16(block->data() + 8, entry_count);
-  Write16(block->data() + 10, ooos::module::kOofsV1BitmapKeyBytes);
+  Write16(block->data() + 10, ooos::module::kOofsV2BitmapKeyBytes);
   Write16(block->data() + 12,
-          level == 0 ? ooos::module::kOofsV1BitmapValueBytes : 0);
+          level == 0 ? ooos::module::kOofsV2BitmapValueBytes : 0);
   Write64(block->data() + 16, 1);
   if (level != 0) Write64(block->data() + 32, first_child);
 }
@@ -411,7 +412,7 @@ bool BuildInitialBitmapTree(
     std::vector<InitialTreePage>* pages) {
   if (group_count == 0 || root_block == nullptr || pages == nullptr) return false;
   constexpr uint64_t kCapacity =
-      ooos::module::kOofsV1BitmapIndexCapacity;
+      ooos::module::kOofsV2BitmapIndexCapacity;
   uint64_t leaf_count = 1 + (group_count - 1) / kCapacity;
   if (leaf_count > std::numeric_limits<size_t>::max()) return false;
   std::vector<InitialTreePage> level;
@@ -431,12 +432,12 @@ bool BuildInitialBitmapTree(
     for (uint64_t index = 0; index < count; ++index) {
       const uint64_t group = first_group + index;
       const uint64_t entry =
-          ooos::module::kOofsV1BtreePageHeaderBytes +
-          index * (ooos::module::kOofsV1BitmapKeyBytes +
-                   ooos::module::kOofsV1BitmapValueBytes);
+          ooos::module::kOofsV2BtreePageHeaderBytes +
+          index * (ooos::module::kOofsV2BitmapKeyBytes +
+                   ooos::module::kOofsV2BitmapValueBytes);
       Write64(page.image.data() + entry, group);
       Write64(page.image.data() + entry +
-                  ooos::module::kOofsV1BitmapKeyBytes,
+                  ooos::module::kOofsV2BitmapKeyBytes,
               21 + group);
     }
     pages->push_back(page);
@@ -445,7 +446,7 @@ bool BuildInitialBitmapTree(
 
   uint8_t tree_level = 0;
   while (level.size() > 1) {
-    if (tree_level >= ooos::module::kOofsV1MaximumTreeLevel) return false;
+    if (tree_level >= ooos::module::kOofsV2MaximumTreeLevel) return false;
     std::vector<InitialTreePage> parents;
     const size_t max_children = static_cast<size_t>(kCapacity + 1);
     const size_t parent_count = 1 + (level.size() - 1) / max_children;
@@ -464,12 +465,12 @@ bool BuildInitialBitmapTree(
           static_cast<uint16_t>(child_count - 1), level[child_start].block);
       for (size_t index = 1; index < child_count; ++index) {
         const uint64_t entry =
-            ooos::module::kOofsV1BtreePageHeaderBytes +
+            ooos::module::kOofsV2BtreePageHeaderBytes +
             (index - 1) *
-                (ooos::module::kOofsV1BitmapKeyBytes + sizeof(uint64_t));
+                (ooos::module::kOofsV2BitmapKeyBytes + sizeof(uint64_t));
         Write64(parent.image.data() + entry, level[child_start + index].first_key);
         Write64(parent.image.data() + entry +
-                    ooos::module::kOofsV1BitmapKeyBytes,
+                    ooos::module::kOofsV2BitmapKeyBytes,
                 level[child_start + index].block);
       }
       pages->push_back(parent);
@@ -488,17 +489,17 @@ void BuildInitialBitmapBlock(Block* block, uint64_t group,
                              const std::vector<InitialTreePage>& index_pages) {
   block->fill(0);
   (*block)[0] = 'O'; (*block)[1] = 'O'; (*block)[2] = 'B'; (*block)[3] = 'M';
-  Write16(block->data() + 4, 1);
-  Write16(block->data() + 6, ooos::module::kOofsV1BitmapHeaderBytes);
+  Write16(block->data() + 4, ooos::module::kOofsV2FormatVersion);
+  Write16(block->data() + 6, ooos::module::kOofsV2BitmapHeaderBytes);
   Write64(block->data() + 8, group);
   const uint64_t group_start =
-      group * ooos::module::kOofsV1BitmapGroupBlocks;
+      group * ooos::module::kOofsV2BitmapGroupBlocks;
   const uint64_t group_end = group_start +
-      ooos::module::kOofsV1BitmapGroupBlocks;
+      ooos::module::kOofsV2BitmapGroupBlocks;
   auto mark = [block, group_start, group_end](uint64_t volume_block) {
     if (volume_block < group_start || volume_block >= group_end) return;
     const uint64_t bit = volume_block - group_start;
-    (*block)[ooos::module::kOofsV1BitmapHeaderBytes + bit / 8] |=
+    (*block)[ooos::module::kOofsV2BitmapHeaderBytes + bit / 8] |=
         static_cast<uint8_t>(1u << (bit % 8));
   };
   for (uint64_t reserved = 0; reserved <= 20; ++reserved) mark(reserved);
@@ -538,7 +539,7 @@ bool Format(const std::string& path, uint64_t block_count, const uint8_t* uuid,
     return false;
   }
   const uint64_t volume_group_count =
-      1 + (block_count - 1) / ooos::module::kOofsV1BitmapGroupBlocks;
+      1 + (block_count - 1) / ooos::module::kOofsV2BitmapGroupBlocks;
   const uint64_t indexed_group_count =
       initialize_all_bitmap_groups || volume_group_count == 1
           ? volume_group_count
@@ -561,7 +562,7 @@ bool Format(const std::string& path, uint64_t block_count, const uint8_t* uuid,
   BuildEmptyDirectoryPage(&directory_root);
   if (!WriteBlock(output, 0, superblock) ||
       !WriteBlock(output, 1, superblock) ||
-      !WriteBlock(output, ooos::module::kOofsV1RootCatalogBlock, catalog) ||
+      !WriteBlock(output, ooos::module::kOofsV2RootCatalogBlock, catalog) ||
       !WriteBlock(output, 19, object_root) ||
       !WriteBlock(output, 20, directory_root)) {
     std::cerr << "oofs: failed while writing format metadata\n";
@@ -671,16 +672,16 @@ bool Check(const std::string& path) {
     std::cerr << "oofs: truncated metadata blocks\n";
     return false;
   }
-  ooos::module::OofsV1SuperblockView superblock{};
-  if (ooos::module::ValidateOofsV1SuperblockPair(
+  ooos::module::OofsV2SuperblockView superblock{};
+  if (ooos::module::ValidateOofsV2SuperblockPair(
           first.data(), second.data(), &superblock) !=
           ooos::module::OofsDiskStatus::kOk ||
       superblock.volume_block_count != physical_block_count) {
     std::cerr << "oofs: invalid superblock pair or volume size\n";
     return false;
   }
-  ooos::module::OofsV1JournalView journal{};
-  if (ooos::module::DecodeOofsV1Journal(
+  ooos::module::OofsV2JournalView journal{};
+  if (ooos::module::DecodeOofsV2Journal(
           header_block.data(), marker_block.data(), physical_block_count,
           &journal) != ooos::module::OofsDiskStatus::kOk) {
     std::cerr << "oofs: invalid journal\n";
@@ -690,15 +691,15 @@ bool Check(const std::string& path) {
     std::cerr << "oofs: cannot read effective root catalog\n";
     return false;
   }
-  ooos::module::OofsV1RootCatalogView catalog{};
-  if (ooos::module::DecodeOofsV1RootCatalog(
+  ooos::module::OofsV2RootCatalogView catalog{};
+  if (ooos::module::DecodeOofsV2RootCatalog(
           catalog_block.data(), physical_block_count, &catalog) !=
       ooos::module::OofsDiskStatus::kOk) {
     std::cerr << "oofs: invalid root catalog\n";
     return false;
   }
   std::set<uint64_t> metadata_blocks;
-  metadata_blocks.insert(ooos::module::kOofsV1RootCatalogBlock);
+  metadata_blocks.insert(ooos::module::kOofsV2RootCatalogBlock);
   std::map<uint64_t, ObjectRecord> objects;
   std::vector<DirectoryRecord> directories;
   std::vector<ExtentRecord> extents;
@@ -708,17 +709,17 @@ bool Check(const std::string& path) {
   object_tree.journal = &journal;
   object_tree.volume_block_count = physical_block_count;
   object_tree.catalog_generation = catalog.generation;
-  object_tree.kind = ooos::module::OofsV1TreeKind::kObject;
+  object_tree.kind = ooos::module::OofsV2TreeKind::kObject;
   object_tree.metadata_blocks = &metadata_blocks;
   object_tree.objects = &objects;
   object_tree.directories = &directories;
   object_tree.extents = &extents;
   TreeWalkState directory_tree = object_tree;
-  directory_tree.kind = ooos::module::OofsV1TreeKind::kDirectory;
+  directory_tree.kind = ooos::module::OofsV2TreeKind::kDirectory;
   TreeWalkState extent_tree = object_tree;
-  extent_tree.kind = ooos::module::OofsV1TreeKind::kExtent;
+  extent_tree.kind = ooos::module::OofsV2TreeKind::kExtent;
   TreeWalkState bitmap_tree = object_tree;
-  bitmap_tree.kind = ooos::module::OofsV1TreeKind::kBitmap;
+  bitmap_tree.kind = ooos::module::OofsV2TreeKind::kBitmap;
   bitmap_tree.bitmap_blocks = &bitmap_blocks;
   if (!WalkTree(&object_tree, catalog.object_root) ||
       !WalkTree(&directory_tree, catalog.directory_root) ||
@@ -781,13 +782,22 @@ bool Check(const std::string& path) {
   std::vector<std::pair<uint64_t, uint64_t>> physical_ranges;
   for (uint32_t index = 0; index < extents.size(); ++index) {
     const auto& extent = extents[index].extent;
-    const auto object = objects.find(extent.object_id);
-    if (object == objects.end() || object->second.kind != 2 ||
+    const bool metadata_stream = (extent.object_id >> 63) != 0;
+    const uint64_t object_id = extent.object_id & ~(1ull << 63);
+    const auto object = objects.find(object_id);
+    if (object == objects.end() ||
+        (!metadata_stream && object->second.kind != 2) ||
+        (metadata_stream && object->second.metadata_size <=
+                                ooos::module::kOofsV2ObjectInlineMetadataBytes) ||
         extent.logical_offset != next_logical_offset[extent.object_id] ||
-        extent.logical_offset > object->second.logical_size ||
-        extent.logical_bytes > object->second.logical_size -
+        extent.logical_offset > (metadata_stream
+                                     ? object->second.metadata_size
+                                     : object->second.logical_size) ||
+        extent.logical_bytes > (metadata_stream
+                                    ? object->second.metadata_size
+                                    : object->second.logical_size) -
                                    extent.logical_offset) {
-      std::cerr << "oofs: file extents are missing, overlapping, or oversized\n";
+      std::cerr << "oofs: object extents are missing, overlapping, or oversized\n";
       return false;
     }
     if (extent.valid_bytes_in_final_block != kBlockBytes &&
@@ -805,6 +815,21 @@ bool Check(const std::string& path) {
     if (object.kind == 2 &&
         next_logical_offset[object_id] != object.logical_size) {
       std::cerr << "oofs: file extent coverage does not match logical size\n";
+      return false;
+    }
+    const uint64_t metadata_stream_id = object_id | (1ull << 63);
+    const uint64_t metadata_coverage =
+        next_logical_offset[metadata_stream_id];
+    if (object.metadata_size >
+            ooos::module::kOofsV2ObjectInlineMetadataBytes &&
+        metadata_coverage != object.metadata_size) {
+      std::cerr << "oofs: metadata extent coverage does not match object size\n";
+      return false;
+    }
+    if (object.metadata_size <=
+            ooos::module::kOofsV2ObjectInlineMetadataBytes &&
+        metadata_coverage != 0) {
+      std::cerr << "oofs: inline metadata has external extent records\n";
       return false;
     }
   }
@@ -826,9 +851,9 @@ bool Check(const std::string& path) {
   std::map<uint64_t, Block> bitmap_images;
   for (const auto& [group, bitmap_block] : bitmap_blocks) {
     Block block{};
-    ooos::module::OofsV1BitmapView bitmap{};
+    ooos::module::OofsV2BitmapView bitmap{};
     if (!ReadVolumeBlock(input, journal, bitmap_block, &block) ||
-        ooos::module::DecodeOofsV1BitmapBlock(block.data(), group, &bitmap) !=
+        ooos::module::DecodeOofsV2BitmapBlock(block.data(), group, &bitmap) !=
             ooos::module::OofsDiskStatus::kOk ||
         !metadata_blocks.insert(bitmap_block).second) {
       std::cerr << "oofs: malformed or reused allocation bitmap block\n";
@@ -838,13 +863,13 @@ bool Check(const std::string& path) {
   }
   auto allocation_bit_set = [&bitmap_images](uint64_t block) {
     const uint64_t group =
-        block / ooos::module::kOofsV1BitmapGroupBlocks;
+        block / ooos::module::kOofsV2BitmapGroupBlocks;
     const uint64_t bit =
-        block % ooos::module::kOofsV1BitmapGroupBlocks;
+        block % ooos::module::kOofsV2BitmapGroupBlocks;
     const auto found = bitmap_images.find(group);
     if (found == bitmap_images.end()) return false;
     const uint8_t value = found->second[
-        ooos::module::kOofsV1BitmapHeaderBytes + bit / 8];
+        ooos::module::kOofsV2BitmapHeaderBytes + bit / 8];
     return ((value >> (bit % 8)) & 1u) != 0;
   };
   if (!bitmap_blocks.empty()) {
@@ -869,7 +894,7 @@ bool Check(const std::string& path) {
       }
     }
   }
-  std::cout << "valid OOFS v1 image: " << physical_block_count
+  std::cout << "valid OOFS v2 image: " << physical_block_count
             << " blocks, " << objects.size() << " objects, "
             << directories.size() << " directory entries\n";
   return true;

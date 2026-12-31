@@ -317,13 +317,15 @@ malformed values or unknown tokens fail closed. Core decodes and validates
 this shape. This is a VFS object metadata contract, independent of the backing
 filesystem: each filesystem adapter must read and update metadata associated
 with the same logical object, while choosing storage suitable to that format.
-OOFS should keep small metadata inline in object records. A proposed OOFS v2
-format uses an 80-byte B+ tree descriptor with up to 32 serialized metadata
+OOFS v2 uses an 80-byte B+ tree descriptor with up to 32 serialized metadata
 bytes inline and larger metadata in copy-on-write extents. This permits
-variable-size logical objects while keeping index pages bounded. It reserves
-the high bit of extent stream IDs for metadata, so object IDs must stay below
-`2^63`. VFS lookup/enforcement against concrete objects remains outstanding;
-the media-format proposal still needs approval. The build embeds the serialized
+variable-size logical objects while keeping index pages bounded. The high bit
+of extent stream IDs identifies metadata, so object IDs stay below `2^63`.
+`OofsVolume::ReadMetadata` and `SetMetadata` support inline and external
+streams, including journaled replacement and restart. v1 is deprecated and no
+v1 runtime decoder remains. Filesystem-protocol field operations, concrete VFS
+grant checks, and atomic removal of external metadata remain outstanding. The
+build embeds the serialized
 `/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before
 launching the first ring-3 process. VFS reads EROFS as the bootstrap source,
@@ -547,7 +549,7 @@ transitional. Requester
 capability tokens and per-driver namespaces are open work; see
 `docs/protocols/vfs.md` and `docs/protocols/filesystem_service.md`.
 
-OOFS is the native durable filesystem. Its v1 design uses passive
+OOFS is the native durable filesystem. Its v2 design uses passive
 dictionary records, B+ tree indexes, 4 KiB blocks, and a 64 KiB redo journal
 with at most 14 replacement metadata blocks per transaction. The ring-3 OOFS
 service supports lookup/list/range reads, create-directory/file, write/resize,
@@ -558,7 +560,7 @@ tree splits, on-demand group creation, remove/move, multi-object transactions,
 and device-level power-loss validation remain future work. Its format and
 failure boundaries are in `docs/protocols/oofs.md`. Compatibility
 filesystems can project foreign file
-contents as one byte-string field. V1 fields are public; permission checks are
+contents as one byte-string field. Object fields are public; permission checks are
 single-user policy and do not provide application confidentiality.
 
 EROFS is mounted first and supplies executable bytes to the module loader.

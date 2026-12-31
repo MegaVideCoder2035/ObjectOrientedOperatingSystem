@@ -66,7 +66,7 @@ enum class OofsJournalStatus {
   kTransactionTooLarge,
 };
 
-// Implements the fixed OOFS v1 redo area. A successful Commit includes home
+// Implements the fixed OOFS v2 redo area. A successful Commit includes home
 // installation and marker cleanup. kOutcomeUnknown means the commit marker
 // may be durable and Recover must run before another write is attempted.
 class OofsJournalStore {
@@ -80,7 +80,7 @@ class OofsJournalStore {
   OofsJournalStatus Commit(const OofsMetadataPlan& plan);
 
  private:
-  OofsJournalStatus ReadJournal(OofsV1JournalView* journal,
+  OofsJournalStatus ReadJournal(OofsV2JournalView* journal,
                                 uint8_t* header, uint8_t* marker);
   OofsJournalReadBlock read_block_ = nullptr;
   OofsJournalWriteBlock write_block_ = nullptr;

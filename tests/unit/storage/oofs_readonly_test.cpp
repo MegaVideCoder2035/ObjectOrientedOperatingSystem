@@ -12,7 +12,7 @@ namespace {
 
 using namespace ooos::module;
 
-constexpr uint32_t kBlockBytes = kOofsV1FilesystemBlockBytes;
+constexpr uint32_t kBlockBytes = kOofsV2FilesystemBlockBytes;
 constexpr uint64_t kBlockCount = 32;
 uint8_t g_image[kBlockCount][kBlockBytes]{};
 void* AllocateMutationMemory(void*, uint64_t size) {
@@ -84,10 +84,10 @@ bool FlushImage(void*) {
   return g_fail_flush_at == 0 || g_flush_count != g_fail_flush_at;
 }
 
-void BuildPageHeader(uint8_t* block, OofsV1TreeKind kind, uint16_t count,
+void BuildPageHeader(uint8_t* block, OofsV2TreeKind kind, uint16_t count,
                      uint16_t key_bytes, uint16_t value_bytes) {
   block[0] = 'O'; block[1] = 'O'; block[2] = 'B'; block[3] = 'T';
-  ooos::wire::Write16(block + 4, 1);
+  ooos::wire::Write16(block + 4, kOofsV2FormatVersion);
   block[6] = static_cast<uint8_t>(kind);
   block[7] = 0;
   ooos::wire::Write16(block + 8, count);
@@ -105,21 +105,21 @@ void BuildImage(uint64_t block_count = kBlockCount) {
     for (uint32_t byte = 0; byte < kBlockBytes; ++byte)
       g_image[block][byte] = 0;
   uint8_t* superblock = g_image[0];
-  const uint8_t magic[8] = {'O', 'O', 'F', 'S', 'v', '1', 0, 0};
+  const uint8_t magic[8] = {'O', 'O', 'F', 'S', 'v', '2', 0, 0};
   for (uint32_t i = 0; i < sizeof(magic); ++i) superblock[i] = magic[i];
-  ooos::wire::Write32(superblock + 8, 1);
+  ooos::wire::Write32(superblock + 8, kOofsV2FormatVersion);
   ooos::wire::Write32(superblock + 12, kBlockBytes);
   ooos::wire::Write64(superblock + 16, block_count);
   superblock[24] = 0x42;
   ooos::wire::Write64(superblock + 40, 1);
-  ooos::wire::Write64(superblock + 56, kOofsV1RootCatalogBlock);
+  ooos::wire::Write64(superblock + 56, kOofsV2RootCatalogBlock);
   ooos::wire::Write64(superblock + 64, 1);
   for (uint32_t i = 0; i < kBlockBytes; ++i) g_image[1][i] = superblock[i];
 
-  uint8_t* catalog = g_image[kOofsV1RootCatalogBlock];
+  uint8_t* catalog = g_image[kOofsV2RootCatalogBlock];
   catalog[0] = 'O'; catalog[1] = 'O'; catalog[2] = 'R'; catalog[3] = 'C';
-  ooos::wire::Write16(catalog + 4, 1);
-  ooos::wire::Write16(catalog + 6, kOofsV1RootCatalogHeaderBytes);
+  ooos::wire::Write16(catalog + 4, kOofsV2FormatVersion);
+  ooos::wire::Write16(catalog + 6, kOofsV2RootCatalogHeaderBytes);
   ooos::wire::Write64(catalog + 8, 1);
   ooos::wire::Write64(catalog + 16, 19);
   ooos::wire::Write64(catalog + 24, 20);
@@ -127,39 +127,41 @@ void BuildImage(uint64_t block_count = kBlockCount) {
   ooos::wire::Write64(catalog + 48, 22);
 
   uint8_t* objects = g_image[19];
-  BuildPageHeader(objects, OofsV1TreeKind::kObject, 2, 8,
-                  kOofsV1ObjectValueBytes);
-  uint8_t* root = objects + kOofsV1BtreePageHeaderBytes;
+  BuildPageHeader(objects, OofsV2TreeKind::kObject, 2, 8,
+                  kOofsV2ObjectValueBytes);
+  uint8_t* root = objects + kOofsV2BtreePageHeaderBytes;
   ooos::wire::Write64(root, 1);
   root[8] = 1;
   ooos::wire::Write64(root + 16, 1);
-  ooos::wire::Write64(root + 56, 2);
-  root[64] = 2;
-  ooos::wire::Write64(root + 72, 1);
-  ooos::wire::Write64(root + 80, 1);
-  ooos::wire::Write64(root + 88, 10);
+  constexpr uint32_t kSecondObjectOffset =
+      sizeof(uint64_t) + kOofsV2ObjectValueBytes;
+  ooos::wire::Write64(root + kSecondObjectOffset, 2);
+  root[kSecondObjectOffset + sizeof(uint64_t)] = 2;
+  ooos::wire::Write64(root + kSecondObjectOffset + 16, 1);
+  ooos::wire::Write64(root + kSecondObjectOffset + 24, 1);
+  ooos::wire::Write64(root + kSecondObjectOffset + 32, 10);
 
   uint8_t* directory = g_image[20];
-  BuildPageHeader(directory, OofsV1TreeKind::kDirectory, 1,
-                  kOofsV1DirectoryKeyBytes, kOofsV1DirectoryValueBytes);
-  uint8_t* directory_entry = directory + kOofsV1BtreePageHeaderBytes;
+  BuildPageHeader(directory, OofsV2TreeKind::kDirectory, 1,
+                  kOofsV2DirectoryKeyBytes, kOofsV2DirectoryValueBytes);
+  uint8_t* directory_entry = directory + kOofsV2BtreePageHeaderBytes;
   ooos::wire::Write64(directory_entry, 1);
   directory_entry[8] = 4;
   directory_entry[9] = 'n'; directory_entry[10] = 'o';
   directory_entry[11] = 't'; directory_entry[12] = 'e';
-  ooos::wire::Write64(directory_entry + kOofsV1DirectoryKeyBytes, 2);
+  ooos::wire::Write64(directory_entry + kOofsV2DirectoryKeyBytes, 2);
 
   uint8_t* extents = g_image[21];
-  BuildPageHeader(extents, OofsV1TreeKind::kExtent, 1,
-                  kOofsV1ExtentKeyBytes, kOofsV1ExtentValueBytes);
-  uint8_t* extent = extents + kOofsV1BtreePageHeaderBytes;
+  BuildPageHeader(extents, OofsV2TreeKind::kExtent, 1,
+                  kOofsV2ExtentKeyBytes, kOofsV2ExtentValueBytes);
+  uint8_t* extent = extents + kOofsV2BtreePageHeaderBytes;
   ooos::wire::Write64(extent, 2);
   ooos::wire::Write64(extent + 8, 0);
   const uint64_t data_block =
-      block_count > kOofsV1BitmapGroupBlocks ? 25 : 24;
-  ooos::wire::Write64(extent + kOofsV1ExtentKeyBytes, data_block);
-  ooos::wire::Write32(extent + kOofsV1ExtentKeyBytes + 8, 1);
-  ooos::wire::Write32(extent + kOofsV1ExtentKeyBytes + 12, 10);
+      block_count > kOofsV2BitmapGroupBlocks ? 25 : 24;
+  ooos::wire::Write64(extent + kOofsV2ExtentKeyBytes, data_block);
+  ooos::wire::Write32(extent + kOofsV2ExtentKeyBytes + 8, 1);
+  ooos::wire::Write32(extent + kOofsV2ExtentKeyBytes + 12, 10);
   const uint8_t contents[] = "hello OOOS";
   for (uint32_t i = 0; i < sizeof(contents) - 1; ++i)
     if (data_block < kBlockCount)
@@ -168,34 +170,34 @@ void BuildImage(uint64_t block_count = kBlockCount) {
       g_extra_blocks[data_block][i] = contents[i];
 
   uint8_t* bitmap_index = g_image[22];
-  BuildPageHeader(bitmap_index, OofsV1TreeKind::kBitmap, 1,
-                  kOofsV1BitmapKeyBytes, kOofsV1BitmapValueBytes);
-  const bool multiple_groups = block_count > kOofsV1BitmapGroupBlocks;
+  BuildPageHeader(bitmap_index, OofsV2TreeKind::kBitmap, 1,
+                  kOofsV2BitmapKeyBytes, kOofsV2BitmapValueBytes);
+  const bool multiple_groups = block_count > kOofsV2BitmapGroupBlocks;
   const uint16_t groups = multiple_groups ? 2 : 1;
   ooos::wire::Write16(bitmap_index + 8, groups);
-  ooos::wire::Write64(bitmap_index + kOofsV1BtreePageHeaderBytes, 0);
-  ooos::wire::Write64(bitmap_index + kOofsV1BtreePageHeaderBytes + 8, 23);
+  ooos::wire::Write64(bitmap_index + kOofsV2BtreePageHeaderBytes, 0);
+  ooos::wire::Write64(bitmap_index + kOofsV2BtreePageHeaderBytes + 8, 23);
   if (multiple_groups) {
-    ooos::wire::Write64(bitmap_index + kOofsV1BtreePageHeaderBytes + 16, 1);
-    ooos::wire::Write64(bitmap_index + kOofsV1BtreePageHeaderBytes + 24, 24);
+    ooos::wire::Write64(bitmap_index + kOofsV2BtreePageHeaderBytes + 16, 1);
+    ooos::wire::Write64(bitmap_index + kOofsV2BtreePageHeaderBytes + 24, 24);
   }
   uint8_t* bitmap = g_image[23];
   bitmap[0] = 'O'; bitmap[1] = 'O'; bitmap[2] = 'B'; bitmap[3] = 'M';
-  ooos::wire::Write16(bitmap + 4, 1);
-  ooos::wire::Write16(bitmap + 6, kOofsV1BitmapHeaderBytes);
+  ooos::wire::Write16(bitmap + 4, kOofsV2FormatVersion);
+  ooos::wire::Write16(bitmap + 6, kOofsV2BitmapHeaderBytes);
   ooos::wire::Write64(bitmap + 8, 0);
   const uint64_t group_zero_end =
-      multiple_groups ? kOofsV1BitmapGroupBlocks : 25;
+      multiple_groups ? kOofsV2BitmapGroupBlocks : 25;
   for (uint64_t block = 0; block < group_zero_end; ++block)
-    bitmap[kOofsV1BitmapHeaderBytes + block / 8] |=
+    bitmap[kOofsV2BitmapHeaderBytes + block / 8] |=
         static_cast<uint8_t>(1u << (block % 8));
   if (multiple_groups) {
     uint8_t* second_bitmap = g_image[24];
     second_bitmap[0] = 'O'; second_bitmap[1] = 'O';
     second_bitmap[2] = 'B'; second_bitmap[3] = 'M';
-    ooos::wire::Write16(second_bitmap + 4, 1);
+    ooos::wire::Write16(second_bitmap + 4, kOofsV2FormatVersion);
     ooos::wire::Write16(second_bitmap + 6,
-                        kOofsV1BitmapHeaderBytes);
+                        kOofsV2BitmapHeaderBytes);
     ooos::wire::Write64(second_bitmap + 8, 1);
   }
 }
@@ -203,93 +205,93 @@ void BuildImage(uint64_t block_count = kBlockCount) {
 void RemoveSecondBitmapIndexEntry() {
   uint8_t* index = g_image[22];
   ooos::wire::Write16(index + 8, 1);
-  for (uint32_t byte = kOofsV1BtreePageHeaderBytes +
-                       kOofsV1BitmapKeyBytes + kOofsV1BitmapValueBytes;
+  for (uint32_t byte = kOofsV2BtreePageHeaderBytes +
+                       kOofsV2BitmapKeyBytes + kOofsV2BitmapValueBytes;
        byte < kBlockBytes; ++byte) {
     index[byte] = 0;
   }
 }
 
 uint64_t BuildFullBitmapIndexWithMissingNextGroup() {
-  const uint64_t indexed_group_count = kOofsV1BitmapIndexCapacity;
+  const uint64_t indexed_group_count = kOofsV2BitmapIndexCapacity;
   const uint64_t block_count =
-      (indexed_group_count + 1) * kOofsV1BitmapGroupBlocks + 10;
+      (indexed_group_count + 1) * kOofsV2BitmapGroupBlocks + 10;
   BuildImage(block_count);
   uint8_t* index = g_image[22];
   for (uint32_t byte = 0; byte < kBlockBytes; ++byte) index[byte] = 0;
-  BuildPageHeader(index, OofsV1TreeKind::kBitmap,
-                  kOofsV1BitmapIndexCapacity, kOofsV1BitmapKeyBytes,
-                  kOofsV1BitmapValueBytes);
+  BuildPageHeader(index, OofsV2TreeKind::kBitmap,
+                  kOofsV2BitmapIndexCapacity, kOofsV2BitmapKeyBytes,
+                  kOofsV2BitmapValueBytes);
   for (uint64_t group = 0; group < indexed_group_count; ++group) {
     const uint64_t bitmap_block =
-        group == 0 ? 23 : group * kOofsV1BitmapGroupBlocks;
+        group == 0 ? 23 : group * kOofsV2BitmapGroupBlocks;
     uint8_t* bitmap =
         group == 0 ? g_image[23] : ExtraImageBlock(bitmap_block);
     for (uint32_t byte = 0; byte < kBlockBytes; ++byte) bitmap[byte] = 0;
     bitmap[0] = 'O'; bitmap[1] = 'O'; bitmap[2] = 'B'; bitmap[3] = 'M';
-    ooos::wire::Write16(bitmap + 4, 1);
-    ooos::wire::Write16(bitmap + 6, kOofsV1BitmapHeaderBytes);
+    ooos::wire::Write16(bitmap + 4, kOofsV2FormatVersion);
+    ooos::wire::Write16(bitmap + 6, kOofsV2BitmapHeaderBytes);
     ooos::wire::Write64(bitmap + 8, group);
-    for (uint32_t byte = kOofsV1BitmapHeaderBytes; byte < kBlockBytes; ++byte)
+    for (uint32_t byte = kOofsV2BitmapHeaderBytes; byte < kBlockBytes; ++byte)
       bitmap[byte] = 0xFF;
-    uint8_t* entry = index + kOofsV1BtreePageHeaderBytes +
-                     group * (kOofsV1BitmapKeyBytes +
-                              kOofsV1BitmapValueBytes);
+    uint8_t* entry = index + kOofsV2BtreePageHeaderBytes +
+                     group * (kOofsV2BitmapKeyBytes +
+                              kOofsV2BitmapValueBytes);
     ooos::wire::Write64(entry, group);
-    ooos::wire::Write64(entry + kOofsV1BitmapKeyBytes, bitmap_block);
+    ooos::wire::Write64(entry + kOofsV2BitmapKeyBytes, bitmap_block);
   }
   return block_count;
 }
 
 uint64_t BuildFullBitmapIndexUnderFullInternalRoot() {
-  const uint64_t indexed_group_count = kOofsV1BitmapIndexCapacity;
+  const uint64_t indexed_group_count = kOofsV2BitmapIndexCapacity;
   const uint64_t block_count =
-      (indexed_group_count + 1) * kOofsV1BitmapGroupBlocks + 10;
+      (indexed_group_count + 1) * kOofsV2BitmapGroupBlocks + 10;
   BuildImage(block_count);
   uint8_t* root = g_image[22];
   for (uint32_t byte = 0; byte < kBlockBytes; ++byte) root[byte] = 0;
-  BuildPageHeader(root, OofsV1TreeKind::kBitmap,
-                  kOofsV1BitmapIndexCapacity, kOofsV1BitmapKeyBytes, 0);
+  BuildPageHeader(root, OofsV2TreeKind::kBitmap,
+                  kOofsV2BitmapIndexCapacity, kOofsV2BitmapKeyBytes, 0);
   root[7] = 1;
   ooos::wire::Write64(root + 32, 30);
-  for (uint32_t index = 0; index < kOofsV1BitmapIndexCapacity; ++index) {
+  for (uint32_t index = 0; index < kOofsV2BitmapIndexCapacity; ++index) {
     uint8_t* separator =
-        root + kOofsV1BtreePageHeaderBytes +
-        index * (kOofsV1BitmapKeyBytes + sizeof(uint64_t));
+        root + kOofsV2BtreePageHeaderBytes +
+        index * (kOofsV2BitmapKeyBytes + sizeof(uint64_t));
     ooos::wire::Write64(separator, 1000 + index);
-    ooos::wire::Write64(separator + kOofsV1BitmapKeyBytes, 31 + index);
+    ooos::wire::Write64(separator + kOofsV2BitmapKeyBytes, 31 + index);
   }
   uint8_t* leaf = g_image[30];
   for (uint32_t byte = 0; byte < kBlockBytes; ++byte) leaf[byte] = 0;
-  BuildPageHeader(leaf, OofsV1TreeKind::kBitmap,
-                  kOofsV1BitmapIndexCapacity, kOofsV1BitmapKeyBytes,
-                  kOofsV1BitmapValueBytes);
+  BuildPageHeader(leaf, OofsV2TreeKind::kBitmap,
+                  kOofsV2BitmapIndexCapacity, kOofsV2BitmapKeyBytes,
+                  kOofsV2BitmapValueBytes);
   for (uint64_t group = 0; group < indexed_group_count; ++group) {
     const uint64_t bitmap_block =
-        group == 0 ? 23 : group * kOofsV1BitmapGroupBlocks;
+        group == 0 ? 23 : group * kOofsV2BitmapGroupBlocks;
     uint8_t* bitmap =
         group == 0 ? g_image[23] : ExtraImageBlock(bitmap_block);
     for (uint32_t byte = 0; byte < kBlockBytes; ++byte) bitmap[byte] = 0;
     bitmap[0] = 'O'; bitmap[1] = 'O'; bitmap[2] = 'B'; bitmap[3] = 'M';
-    ooos::wire::Write16(bitmap + 4, 1);
-    ooos::wire::Write16(bitmap + 6, kOofsV1BitmapHeaderBytes);
+    ooos::wire::Write16(bitmap + 4, kOofsV2FormatVersion);
+    ooos::wire::Write16(bitmap + 6, kOofsV2BitmapHeaderBytes);
     ooos::wire::Write64(bitmap + 8, group);
-    for (uint32_t byte = kOofsV1BitmapHeaderBytes; byte < kBlockBytes; ++byte)
+    for (uint32_t byte = kOofsV2BitmapHeaderBytes; byte < kBlockBytes; ++byte)
       bitmap[byte] = 0xFF;
-    uint8_t* entry = leaf + kOofsV1BtreePageHeaderBytes +
-                     group * (kOofsV1BitmapKeyBytes +
-                              kOofsV1BitmapValueBytes);
+    uint8_t* entry = leaf + kOofsV2BtreePageHeaderBytes +
+                     group * (kOofsV2BitmapKeyBytes +
+                              kOofsV2BitmapValueBytes);
     ooos::wire::Write64(entry, group);
-    ooos::wire::Write64(entry + kOofsV1BitmapKeyBytes, bitmap_block);
+    ooos::wire::Write64(entry + kOofsV2BitmapKeyBytes, bitmap_block);
   }
   return block_count;
 }
 
 void BuildTwoLevelObjectTree() {
-  uint8_t root_object[kOofsV1ObjectValueBytes + sizeof(uint64_t)]{};
-  uint8_t file_object[kOofsV1ObjectValueBytes + sizeof(uint64_t)]{};
+  uint8_t root_object[kOofsV2ObjectValueBytes + sizeof(uint64_t)]{};
+  uint8_t file_object[kOofsV2ObjectValueBytes + sizeof(uint64_t)]{};
   const uint8_t* existing_entries =
-      g_image[19] + kOofsV1BtreePageHeaderBytes;
+      g_image[19] + kOofsV2BtreePageHeaderBytes;
   for (uint32_t byte = 0; byte < sizeof(root_object); ++byte) {
     root_object[byte] = existing_entries[byte];
     file_object[byte] = existing_entries[sizeof(root_object) + byte];
@@ -297,47 +299,47 @@ void BuildTwoLevelObjectTree() {
 
   uint8_t* root = g_image[19];
   for (uint32_t byte = 0; byte < kBlockBytes; ++byte) root[byte] = 0;
-  BuildPageHeader(root, OofsV1TreeKind::kObject, 1, sizeof(uint64_t), 0);
+  BuildPageHeader(root, OofsV2TreeKind::kObject, 1, sizeof(uint64_t), 0);
   root[7] = 1;
   ooos::wire::Write64(root + 32, 25);
-  uint8_t* separator = root + kOofsV1BtreePageHeaderBytes;
+  uint8_t* separator = root + kOofsV2BtreePageHeaderBytes;
   ooos::wire::Write64(separator, 2);
   ooos::wire::Write64(separator + sizeof(uint64_t), 26);
 
   uint8_t* left = g_image[25];
-  BuildPageHeader(left, OofsV1TreeKind::kObject, 1, sizeof(uint64_t),
-                  kOofsV1ObjectValueBytes);
+  BuildPageHeader(left, OofsV2TreeKind::kObject, 1, sizeof(uint64_t),
+                  kOofsV2ObjectValueBytes);
   ooos::wire::Write64(left + 24, 26);
-  uint8_t* left_entry = left + kOofsV1BtreePageHeaderBytes;
+  uint8_t* left_entry = left + kOofsV2BtreePageHeaderBytes;
   for (uint32_t byte = 0; byte < sizeof(root_object); ++byte)
     left_entry[byte] = root_object[byte];
 
   uint8_t* right = g_image[26];
-  BuildPageHeader(right, OofsV1TreeKind::kObject, 1, sizeof(uint64_t),
-                  kOofsV1ObjectValueBytes);
-  uint8_t* right_entry = right + kOofsV1BtreePageHeaderBytes;
+  BuildPageHeader(right, OofsV2TreeKind::kObject, 1, sizeof(uint64_t),
+                  kOofsV2ObjectValueBytes);
+  uint8_t* right_entry = right + kOofsV2BtreePageHeaderBytes;
   for (uint32_t byte = 0; byte < sizeof(file_object); ++byte)
     right_entry[byte] = file_object[byte];
 }
 
 void FillExtentRootLeaf() {
   uint8_t* file_record =
-      g_image[19] + kOofsV1BtreePageHeaderBytes +
-      (sizeof(uint64_t) + kOofsV1ObjectValueBytes) + sizeof(uint64_t);
+      g_image[19] + kOofsV2BtreePageHeaderBytes +
+      (sizeof(uint64_t) + kOofsV2ObjectValueBytes) + sizeof(uint64_t);
   ooos::wire::Write64(file_record + 24, 0);
   uint8_t* page = g_image[21];
-  BuildPageHeader(page, OofsV1TreeKind::kExtent,
-                  kOofsV1ExtentLeafCapacity, kOofsV1ExtentKeyBytes,
-                  kOofsV1ExtentValueBytes);
-  uint8_t* entry = page + kOofsV1BtreePageHeaderBytes;
-  for (uint32_t index = 0; index < kOofsV1ExtentLeafCapacity; ++index) {
+  BuildPageHeader(page, OofsV2TreeKind::kExtent,
+                  kOofsV2ExtentLeafCapacity, kOofsV2ExtentKeyBytes,
+                  kOofsV2ExtentValueBytes);
+  uint8_t* entry = page + kOofsV2BtreePageHeaderBytes;
+  for (uint32_t index = 0; index < kOofsV2ExtentLeafCapacity; ++index) {
     uint8_t* key = entry + index *
-        (kOofsV1ExtentKeyBytes + kOofsV1ExtentValueBytes);
+        (kOofsV2ExtentKeyBytes + kOofsV2ExtentValueBytes);
     ooos::wire::Write64(key, 10 + index);
     ooos::wire::Write64(key + 8, 0);
-    ooos::wire::Write64(key + kOofsV1ExtentKeyBytes, 30);
-    ooos::wire::Write32(key + kOofsV1ExtentKeyBytes + 8, 1);
-    ooos::wire::Write32(key + kOofsV1ExtentKeyBytes + 12, 1);
+    ooos::wire::Write64(key + kOofsV2ExtentKeyBytes, 30);
+    ooos::wire::Write32(key + kOofsV2ExtentKeyBytes + 8, 1);
+    ooos::wire::Write32(key + kOofsV2ExtentKeyBytes + 12, 1);
   }
 }
 
@@ -354,45 +356,45 @@ void BuildFullExtentLeafUnderInternalRoot(bool fill_parent) {
   const uint16_t parent_count =
       fill_parent
           ? static_cast<uint16_t>(
-                (kOofsV1FilesystemBlockBytes -
-                 kOofsV1BtreePageHeaderBytes) /
-                (kOofsV1ExtentKeyBytes + sizeof(uint64_t)))
+                (kOofsV2FilesystemBlockBytes -
+                 kOofsV2BtreePageHeaderBytes) /
+                (kOofsV2ExtentKeyBytes + sizeof(uint64_t)))
           : 1;
   uint8_t* root = g_image[21];
   for (uint32_t byte = 0; byte < kBlockBytes; ++byte) root[byte] = 0;
-  BuildPageHeader(root, OofsV1TreeKind::kExtent, parent_count,
-                  kOofsV1ExtentKeyBytes, 0);
+  BuildPageHeader(root, OofsV2TreeKind::kExtent, parent_count,
+                  kOofsV2ExtentKeyBytes, 0);
   root[7] = 1;
   ooos::wire::Write64(root + 32, 40);
   for (uint32_t index = 0; index < parent_count; ++index) {
-    uint8_t* separator = root + kOofsV1BtreePageHeaderBytes +
-                         index * (kOofsV1ExtentKeyBytes + sizeof(uint64_t));
+    uint8_t* separator = root + kOofsV2BtreePageHeaderBytes +
+                         index * (kOofsV2ExtentKeyBytes + sizeof(uint64_t));
     ooos::wire::Write64(separator, 1000 + index);
     ooos::wire::Write64(separator + 8, 0);
-    ooos::wire::Write64(separator + kOofsV1ExtentKeyBytes, 41 + index);
+    ooos::wire::Write64(separator + kOofsV2ExtentKeyBytes, 41 + index);
   }
   uint8_t* leaf = ExtraImageBlock(40);
   for (uint32_t byte = 0; byte < kBlockBytes; ++byte) leaf[byte] = 0;
   uint8_t* file_record =
-      g_image[19] + kOofsV1BtreePageHeaderBytes +
-      (sizeof(uint64_t) + kOofsV1ObjectValueBytes) + sizeof(uint64_t);
+      g_image[19] + kOofsV2BtreePageHeaderBytes +
+      (sizeof(uint64_t) + kOofsV2ObjectValueBytes) + sizeof(uint64_t);
   ooos::wire::Write64(file_record + 24, 0);
-  BuildPageHeader(leaf, OofsV1TreeKind::kExtent,
-                  kOofsV1ExtentLeafCapacity, kOofsV1ExtentKeyBytes,
-                  kOofsV1ExtentValueBytes);
-  for (uint32_t index = 0; index < kOofsV1ExtentLeafCapacity; ++index) {
-    uint8_t* entry = leaf + kOofsV1BtreePageHeaderBytes +
-                     index * (kOofsV1ExtentKeyBytes +
-                              kOofsV1ExtentValueBytes);
+  BuildPageHeader(leaf, OofsV2TreeKind::kExtent,
+                  kOofsV2ExtentLeafCapacity, kOofsV2ExtentKeyBytes,
+                  kOofsV2ExtentValueBytes);
+  for (uint32_t index = 0; index < kOofsV2ExtentLeafCapacity; ++index) {
+    uint8_t* entry = leaf + kOofsV2BtreePageHeaderBytes +
+                     index * (kOofsV2ExtentKeyBytes +
+                              kOofsV2ExtentValueBytes);
     ooos::wire::Write64(entry, 10 + index);
     ooos::wire::Write64(entry + 8, 0);
-    ooos::wire::Write64(entry + kOofsV1ExtentKeyBytes, 400);
-    ooos::wire::Write32(entry + kOofsV1ExtentKeyBytes + 8, 1);
-    ooos::wire::Write32(entry + kOofsV1ExtentKeyBytes + 12, 1);
+    ooos::wire::Write64(entry + kOofsV2ExtentKeyBytes, 400);
+    ooos::wire::Write32(entry + kOofsV2ExtentKeyBytes + 8, 1);
+    ooos::wire::Write32(entry + kOofsV2ExtentKeyBytes + 12, 1);
   }
   for (uint32_t index = 0; index <= parent_count; ++index) {
     const uint64_t child_block = 40 + index;
-    g_image[23][kOofsV1BitmapHeaderBytes + child_block / 8] |=
+    g_image[23][kOofsV2BitmapHeaderBytes + child_block / 8] |=
         static_cast<uint8_t>(1u << (child_block % 8));
   }
 }
@@ -450,6 +452,130 @@ int ReadFileThroughInternalObjectIndex() {
   return 0;
 }
 
+int ReadObjectMetadataInlineAndFromExtent() {
+  BuildImage();
+  uint8_t* object_value =
+      g_image[19] + kOofsV2BtreePageHeaderBytes +
+      sizeof(uint64_t) + kOofsV2ObjectValueBytes + sizeof(uint64_t);
+  const uint8_t inline_value[] = {0x41, 0x42, 0x43, 0x44};
+  ooos::wire::Write64(object_value + 32, sizeof(inline_value));
+  object_value[40] = sizeof(inline_value);
+  for (uint32_t index = 0; index < sizeof(inline_value); ++index)
+    object_value[41 + index] = inline_value[index];
+
+  OofsReadOnlyVolume volume;
+  volume.SetMountScratch(&g_mutation_workspace.readonly_mount);
+  OOOS_CHECK(volume.Mount(ReadImage, nullptr, 0, kBlockCount, kBlockBytes, 0,
+                          kBlockCount) == OofsReadOnlyStatus::kOk);
+  uint8_t output[40]{};
+  uint32_t bytes_read = 0;
+  OOOS_CHECK(volume.ReadMetadata(2, output, sizeof(output), &bytes_read) ==
+             OofsReadOnlyStatus::kOk);
+  OOOS_CHECK(bytes_read == sizeof(inline_value));
+  for (uint32_t index = 0; index < bytes_read; ++index)
+    OOOS_CHECK(output[index] == inline_value[index]);
+
+  BuildImage();
+  object_value = g_image[19] + kOofsV2BtreePageHeaderBytes +
+                 sizeof(uint64_t) + kOofsV2ObjectValueBytes +
+                 sizeof(uint64_t);
+  constexpr uint32_t kExternalMetadataBytes = 33;
+  ooos::wire::Write64(object_value + 32, kExternalMetadataBytes);
+  uint8_t* extents = g_image[21];
+  ooos::wire::Write16(extents + 8, 2);
+  uint8_t* metadata_extent = extents + kOofsV2BtreePageHeaderBytes +
+                             kOofsV2ExtentKeyBytes + kOofsV2ExtentValueBytes;
+  ooos::wire::Write64(metadata_extent, 2 | (1ull << 63));
+  ooos::wire::Write64(metadata_extent + 8, 0);
+  ooos::wire::Write64(metadata_extent + kOofsV2ExtentKeyBytes, 25);
+  ooos::wire::Write32(metadata_extent + kOofsV2ExtentKeyBytes + 8, 1);
+  ooos::wire::Write32(metadata_extent + kOofsV2ExtentKeyBytes + 12,
+                      kExternalMetadataBytes);
+  for (uint32_t index = 0; index < kExternalMetadataBytes; ++index)
+    g_image[25][index] = static_cast<uint8_t>(index + 10);
+  OofsReadOnlyVolume external_volume;
+  external_volume.SetMountScratch(&g_mutation_workspace.readonly_mount);
+  OOOS_CHECK(external_volume.Mount(ReadImage, nullptr, 0, kBlockCount,
+                                   kBlockBytes, 0, kBlockCount) ==
+             OofsReadOnlyStatus::kOk);
+  bytes_read = 0;
+  OOOS_CHECK(external_volume.ReadMetadata(2, output, sizeof(output),
+                                          &bytes_read) ==
+             OofsReadOnlyStatus::kOk);
+  OOOS_CHECK(bytes_read == kExternalMetadataBytes);
+  for (uint32_t index = 0; index < bytes_read; ++index)
+    OOOS_CHECK(output[index] == static_cast<uint8_t>(index + 10));
+  return 0;
+}
+
+int SetObjectMetadataInlineExternalInlineAndRestart() {
+  BuildImage();
+  OofsVolume volume;
+  volume.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                          kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  const uint8_t empty_map[] = {6, 0, 0, 0, 0};
+  uint64_t revision = 0;
+  OOOS_CHECK(volume.SetMetadata(2, empty_map, sizeof(empty_map), 1,
+                                &revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 2);
+  uint8_t metadata[64]{};
+  uint32_t metadata_bytes = 0;
+  OOOS_CHECK(volume.ReadMetadata(2, metadata, sizeof(metadata),
+                                 &metadata_bytes) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(metadata_bytes == sizeof(empty_map));
+  for (uint32_t index = 0; index < metadata_bytes; ++index)
+    OOOS_CHECK(metadata[index] == empty_map[index]);
+
+  uint8_t large_map[47]{};
+  large_map[0] = 6;
+  large_map[1] = 42;
+  large_map[2] = 0;
+  large_map[3] = 0;
+  large_map[4] = 0;
+  large_map[5] = 1;
+  large_map[9] = 'x';
+  large_map[10] = 4;
+  large_map[11] = 32;
+  for (uint32_t index = 0; index < 32; ++index)
+    large_map[15 + index] = static_cast<uint8_t>(index + 1);
+  OOOS_CHECK(volume.SetMetadata(2, large_map, sizeof(large_map), revision,
+                                &revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 3);
+  uint64_t stale_revision = 0;
+  OOOS_CHECK(volume.SetMetadata(2, empty_map, sizeof(empty_map), 2,
+                                &stale_revision) ==
+             OofsVolumeStatus::kConflict);
+  metadata_bytes = 0;
+  OOOS_CHECK(volume.ReadMetadata(2, metadata, 8, &metadata_bytes) ==
+             OofsVolumeStatus::kNoSpace);
+  OOOS_CHECK(volume.ReadMetadata(2, metadata, sizeof(metadata),
+                                 &metadata_bytes) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(metadata_bytes == sizeof(large_map));
+  for (uint32_t index = 0; index < metadata_bytes; ++index)
+    OOOS_CHECK(metadata[index] == large_map[index]);
+  const uint8_t note_name[] = {'n', 'o', 't', 'e'};
+  OOOS_CHECK(volume.Remove(1, note_name, sizeof(note_name), 2, revision) ==
+             OofsVolumeStatus::kUnsupported);
+
+  OOOS_CHECK(volume.SetMetadata(2, empty_map, sizeof(empty_map), revision,
+                                &revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 4);
+  OofsVolume restarted;
+  restarted.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(restarted.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                             kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  metadata_bytes = 0;
+  OOOS_CHECK(restarted.ReadMetadata(2, metadata, sizeof(metadata),
+                                    &metadata_bytes) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(metadata_bytes == sizeof(empty_map));
+  for (uint32_t index = 0; index < metadata_bytes; ++index)
+    OOOS_CHECK(metadata[index] == empty_map[index]);
+  return 0;
+}
+
 int SplitFullExtentRootLeafAndReadAfterRestart() {
   BuildImage();
   FillExtentRootLeaf();
@@ -466,28 +592,28 @@ int SplitFullExtentRootLeafAndReadAfterRestart() {
   OOOS_CHECK(revision == 2 && logical_size == 1);
 
   const uint64_t root_block = ooos::wire::Read64(g_image[18] + 32);
-  OOOS_CHECK(root_block >= kOofsV1FirstTreePageBlock);
-  OofsV1BtreePageView root{};
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+  OOOS_CHECK(root_block >= kOofsV2FirstTreePageBlock);
+  OofsV2BtreePageView root{};
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  g_image[root_block], root_block, kBlockCount, 2,
-                 OofsV1TreeKind::kExtent, &root) == OofsDiskStatus::kOk);
+                 OofsV2TreeKind::kExtent, &root) == OofsDiskStatus::kOk);
   OOOS_CHECK(root.level == 1 && root.entry_count == 1 &&
              root.first_child == 21);
   const uint8_t* root_separator = root.entries;
   const uint64_t right_leaf_block =
-      ooos::wire::Read64(root_separator + kOofsV1ExtentKeyBytes);
+      ooos::wire::Read64(root_separator + kOofsV2ExtentKeyBytes);
   OOOS_CHECK(right_leaf_block != 0);
-  OofsV1BtreePageView left{};
-  OofsV1BtreePageView right{};
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+  OofsV2BtreePageView left{};
+  OofsV2BtreePageView right{};
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  g_image[21], 21, kBlockCount, 2,
-                 OofsV1TreeKind::kExtent, &left) == OofsDiskStatus::kOk);
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+                 OofsV2TreeKind::kExtent, &left) == OofsDiskStatus::kOk);
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  g_image[right_leaf_block], right_leaf_block, kBlockCount, 2,
-                 OofsV1TreeKind::kExtent, &right) == OofsDiskStatus::kOk);
+                 OofsV2TreeKind::kExtent, &right) == OofsDiskStatus::kOk);
   OOOS_CHECK(left.right_sibling == right_leaf_block &&
              left.entry_count + right.entry_count ==
-                 kOofsV1ExtentLeafCapacity + 1);
+                 kOofsV2ExtentLeafCapacity + 1);
 
   OofsVolume reopened;
   reopened.SetMutationWorkspace(MutationWorkspace());
@@ -514,18 +640,18 @@ int SplitFullExtentLeafAndPropagateIntoParent() {
   const OofsVolumeStatus parent_status =
       volume.Resize(2, 1, 1, &revision, &logical_size);
   OOOS_CHECK(parent_status == OofsVolumeStatus::kOk);
-  OofsV1BtreePageView root{};
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+  OofsV2BtreePageView root{};
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  g_image[21], 21, g_active_block_count, 2,
-                 OofsV1TreeKind::kExtent, &root) == OofsDiskStatus::kOk);
+                 OofsV2TreeKind::kExtent, &root) == OofsDiskStatus::kOk);
   OOOS_CHECK(root.level == 1 && root.entry_count == 2 &&
              root.first_child == 40);
   OOOS_CHECK(ooos::wire::Read64(root.entries) > 2 &&
              ooos::wire::Read64(root.entries) < 1000);
-  OOOS_CHECK(ooos::wire::Read64(root.entries + kOofsV1ExtentKeyBytes) != 0);
+  OOOS_CHECK(ooos::wire::Read64(root.entries + kOofsV2ExtentKeyBytes) != 0);
   OOOS_CHECK(ooos::wire::Read64(
-                 root.entries + kOofsV1ExtentKeyBytes +
-                     kOofsV1ExtentKeyBytes + sizeof(uint64_t)) ==
+                 root.entries + kOofsV2ExtentKeyBytes +
+                     kOofsV2ExtentKeyBytes + sizeof(uint64_t)) ==
                  41);
   OofsVolume reopened;
   reopened.SetMutationWorkspace(MutationWorkspace());
@@ -553,30 +679,30 @@ int SplitFullExtentLeafAndPropagateThroughFullRoot() {
       volume.Resize(2, 1, 1, &revision, &logical_size);
   OOOS_CHECK(cascade_status == OofsVolumeStatus::kOk);
   const uint64_t root_block = ooos::wire::Read64(g_image[18] + 32);
-  OofsV1BtreePageView root{};
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+  OofsV2BtreePageView root{};
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  g_image[root_block], root_block, g_active_block_count, 2,
-                 OofsV1TreeKind::kExtent, &root) == OofsDiskStatus::kOk);
+                 OofsV2TreeKind::kExtent, &root) == OofsDiskStatus::kOk);
   OOOS_CHECK(root.level == 2 && root.entry_count == 1 &&
              root.first_child == 21);
   const uint64_t right_internal_block =
-      ooos::wire::Read64(root.entries + kOofsV1ExtentKeyBytes);
-  OofsV1BtreePageView left_internal{};
-  OofsV1BtreePageView right_internal{};
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+      ooos::wire::Read64(root.entries + kOofsV2ExtentKeyBytes);
+  OofsV2BtreePageView left_internal{};
+  OofsV2BtreePageView right_internal{};
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  g_image[21], 21, g_active_block_count, 2,
-                 OofsV1TreeKind::kExtent, &left_internal) ==
+                 OofsV2TreeKind::kExtent, &left_internal) ==
              OofsDiskStatus::kOk);
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  ImageBlock(right_internal_block),
                  right_internal_block, g_active_block_count, 2,
-                 OofsV1TreeKind::kExtent, &right_internal) ==
+                 OofsV2TreeKind::kExtent, &right_internal) ==
              OofsDiskStatus::kOk);
   OOOS_CHECK(left_internal.level == 1 && right_internal.level == 1 &&
              left_internal.entry_count <
-                 (kOofsV1FilesystemBlockBytes -
-                  kOofsV1BtreePageHeaderBytes) /
-                     (kOofsV1ExtentKeyBytes + sizeof(uint64_t)) &&
+                 (kOofsV2FilesystemBlockBytes -
+                  kOofsV2BtreePageHeaderBytes) /
+                     (kOofsV2ExtentKeyBytes + sizeof(uint64_t)) &&
              right_internal.entry_count > 0);
   OofsVolume reopened;
   reopened.SetMutationWorkspace(MutationWorkspace());
@@ -753,7 +879,7 @@ int WriteAcrossBlocksAndResize() {
   OOOS_CHECK(bytes_read == 8);
   for (uint32_t index = 0; index < bytes_read; ++index)
     OOOS_CHECK(tail[index] == 0);
-  OOOS_CHECK(reopened.Resize(2, kOofsV1MaximumMutableFileBytes + 1, revision,
+  OOOS_CHECK(reopened.Resize(2, kOofsV2MaximumMutableFileBytes + 1, revision,
                              &revision, &logical_size) ==
              OofsVolumeStatus::kTransactionTooLarge);
   OOOS_CHECK(reopened.Resize(2, 0, revision, &revision, &logical_size) ==
@@ -763,7 +889,7 @@ int WriteAcrossBlocksAndResize() {
 }
 
 int AllocatorUsesJournaledBitmapGroups() {
-  const uint64_t block_count = kOofsV1BitmapGroupBlocks + 10;
+  const uint64_t block_count = kOofsV2BitmapGroupBlocks + 10;
   BuildImage(block_count);
   OofsVolume volume;
   volume.SetMutationWorkspace(MutationWorkspace());
@@ -782,11 +908,11 @@ int AllocatorUsesJournaledBitmapGroups() {
       2, 0, replacement, sizeof(replacement), 1, &revision, &logical_size);
   OOOS_CHECK(write_status == OofsVolumeStatus::kOk);
   OOOS_CHECK(revision == 2 && logical_size == 10);
-  const uint64_t allocated_block = kOofsV1BitmapGroupBlocks;
+  const uint64_t allocated_block = kOofsV2BitmapGroupBlocks;
   const auto data = g_extra_blocks.find(allocated_block);
   OOOS_CHECK(data != g_extra_blocks.end() && (*data).second[0] == 'H');
-  OOOS_CHECK((g_image[24][kOofsV1BitmapHeaderBytes] & 1u) != 0);
-  OOOS_CHECK((g_image[23][kOofsV1BitmapHeaderBytes + 25 / 8] &
+  OOOS_CHECK((g_image[24][kOofsV2BitmapHeaderBytes] & 1u) != 0);
+  OOOS_CHECK((g_image[23][kOofsV2BitmapHeaderBytes + 25 / 8] &
               static_cast<uint8_t>(1u << (25 % 8))) == 0);
 
   OofsVolume reopened;
@@ -803,7 +929,7 @@ int AllocatorUsesJournaledBitmapGroups() {
 }
 
 int CreateMissingBitmapGroupAndReopen() {
-  const uint64_t block_count = kOofsV1BitmapGroupBlocks + 10;
+  const uint64_t block_count = kOofsV2BitmapGroupBlocks + 10;
   BuildImage(block_count);
   RemoveSecondBitmapIndexEntry();
   OofsVolume volume;
@@ -819,23 +945,23 @@ int CreateMissingBitmapGroupAndReopen() {
              OofsVolumeStatus::kOk);
   OOOS_CHECK(revision == 2 && logical_size == 10);
 
-  const uint64_t group_start = kOofsV1BitmapGroupBlocks;
+  const uint64_t group_start = kOofsV2BitmapGroupBlocks;
   const auto bitmap = g_extra_blocks.find(group_start);
   const auto data = g_extra_blocks.find(group_start + 1);
   OOOS_CHECK(bitmap != g_extra_blocks.end() && data != g_extra_blocks.end());
   OOOS_CHECK((*bitmap).second[0] == 'O' && (*bitmap).second[3] == 'M');
-  OOOS_CHECK(((*bitmap).second[kOofsV1BitmapHeaderBytes] & 0x03u) == 0x03u);
+  OOOS_CHECK(((*bitmap).second[kOofsV2BitmapHeaderBytes] & 0x03u) == 0x03u);
   OOOS_CHECK((*data).second[0] == 'H');
-  OofsV1BtreePageView index{};
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+  OofsV2BtreePageView index{};
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  g_image[22], 22, block_count, 2,
-                 OofsV1TreeKind::kBitmap, &index) == OofsDiskStatus::kOk);
+                 OofsV2TreeKind::kBitmap, &index) == OofsDiskStatus::kOk);
   OOOS_CHECK(index.entry_count == 2 &&
-             ooos::wire::Read64(index.entries + kOofsV1BitmapKeyBytes) == 23 &&
-             ooos::wire::Read64(index.entries + kOofsV1BitmapKeyBytes +
-                                kOofsV1BitmapKeyBytes) == 1 &&
-             ooos::wire::Read64(index.entries + kOofsV1BitmapKeyBytes * 2 +
-                                kOofsV1BitmapKeyBytes) == group_start);
+             ooos::wire::Read64(index.entries + kOofsV2BitmapKeyBytes) == 23 &&
+             ooos::wire::Read64(index.entries + kOofsV2BitmapKeyBytes +
+                                kOofsV2BitmapKeyBytes) == 1 &&
+             ooos::wire::Read64(index.entries + kOofsV2BitmapKeyBytes * 2 +
+                                kOofsV2BitmapKeyBytes) == group_start);
 
   OofsVolume reopened;
   reopened.SetMutationWorkspace(MutationWorkspace());
@@ -851,7 +977,7 @@ int CreateMissingBitmapGroupAndReopen() {
 }
 
 int RejectSecondMissingGroupWithoutPublishing() {
-  const uint64_t block_count = 2 * kOofsV1BitmapGroupBlocks + 10;
+  const uint64_t block_count = 2 * kOofsV2BitmapGroupBlocks + 10;
   BuildImage(block_count);
   RemoveSecondBitmapIndexEntry();
   OofsVolume volume;
@@ -862,12 +988,12 @@ int RejectSecondMissingGroupWithoutPublishing() {
   uint64_t revision = 0;
   uint64_t logical_size = 0;
   const uint64_t requested_size =
-      2 * kOofsV1BitmapGroupBlocks * kOofsV1FilesystemBlockBytes;
+      2 * kOofsV2BitmapGroupBlocks * kOofsV2FilesystemBlockBytes;
   OOOS_CHECK(volume.Resize(2, requested_size, 1, &revision, &logical_size) ==
              OofsVolumeStatus::kTransactionTooLarge);
   OOOS_CHECK(ooos::wire::Read64(g_image[18] + 8) == 1);
   OOOS_CHECK(g_image[17][0] == 0);
-  OOOS_CHECK(g_extra_blocks.find(kOofsV1BitmapGroupBlocks) ==
+  OOOS_CHECK(g_extra_blocks.find(kOofsV2BitmapGroupBlocks) ==
              g_extra_blocks.end());
   OofsReadOnlyVolume reopened;
   reopened.SetMountScratch(&g_mutation_workspace.readonly_mount);
@@ -894,33 +1020,33 @@ int SplitFullBitmapIndexWhenCreatingGroup() {
   OOOS_CHECK(volume.WriteRange(2, 0, replacement, sizeof(replacement), 1,
                                &revision, &logical_size) ==
              OofsVolumeStatus::kOk);
-  const uint64_t new_group = kOofsV1BitmapIndexCapacity;
-  const uint64_t group_start = new_group * kOofsV1BitmapGroupBlocks;
+  const uint64_t new_group = kOofsV2BitmapIndexCapacity;
+  const uint64_t group_start = new_group * kOofsV2BitmapGroupBlocks;
   const auto bitmap = g_extra_blocks.find(group_start);
   const auto data = g_extra_blocks.find(group_start + 3);
   OOOS_CHECK(bitmap != g_extra_blocks.end() && data != g_extra_blocks.end());
   OOOS_CHECK((*data).second[0] == 'H');
-  OOOS_CHECK(((*bitmap).second[kOofsV1BitmapHeaderBytes] & 0x0Fu) == 0x0Fu);
+  OOOS_CHECK(((*bitmap).second[kOofsV2BitmapHeaderBytes] & 0x0Fu) == 0x0Fu);
 
   const uint64_t root_block = ooos::wire::Read64(g_image[18] + 48);
   OOOS_CHECK(root_block == group_start + 2);
-  OofsV1BtreePageView root{};
-  OofsV1BtreePageView left{};
-  OofsV1BtreePageView right{};
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+  OofsV2BtreePageView root{};
+  OofsV2BtreePageView left{};
+  OofsV2BtreePageView right{};
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  ImageBlock(root_block), root_block, block_count, 2,
-                 OofsV1TreeKind::kBitmap, &root) == OofsDiskStatus::kOk);
+                 OofsV2TreeKind::kBitmap, &root) == OofsDiskStatus::kOk);
   OOOS_CHECK(root.level == 1 && root.entry_count == 1 && root.first_child == 22);
   const uint64_t right_block =
-      ooos::wire::Read64(root.entries + kOofsV1BitmapKeyBytes);
-  OOOS_CHECK(DecodeOofsV1BtreePage(
-                 g_image[22], 22, block_count, 2, OofsV1TreeKind::kBitmap,
+      ooos::wire::Read64(root.entries + kOofsV2BitmapKeyBytes);
+  OOOS_CHECK(DecodeOofsV2BtreePage(
+                 g_image[22], 22, block_count, 2, OofsV2TreeKind::kBitmap,
                  &left) == OofsDiskStatus::kOk);
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  ImageBlock(right_block), right_block, block_count, 2,
-                 OofsV1TreeKind::kBitmap, &right) == OofsDiskStatus::kOk);
-  OOOS_CHECK(left.entry_count == (kOofsV1BitmapIndexCapacity + 1) / 2 &&
-             right.entry_count == kOofsV1BitmapIndexCapacity + 1 -
+                 OofsV2TreeKind::kBitmap, &right) == OofsDiskStatus::kOk);
+  OOOS_CHECK(left.entry_count == (kOofsV2BitmapIndexCapacity + 1) / 2 &&
+             right.entry_count == kOofsV2BitmapIndexCapacity + 1 -
                                       left.entry_count &&
              ooos::wire::Read64(root.entries) == left.entry_count);
 
@@ -951,31 +1077,31 @@ int SplitFullBitmapIndexParentWhenCreatingGroup() {
                                &revision, &logical_size) ==
              OofsVolumeStatus::kOk);
   const uint64_t group_start =
-      kOofsV1BitmapIndexCapacity * kOofsV1BitmapGroupBlocks;
+      kOofsV2BitmapIndexCapacity * kOofsV2BitmapGroupBlocks;
   const auto bitmap = g_extra_blocks.find(group_start);
   const auto data = g_extra_blocks.find(group_start + 4);
   OOOS_CHECK(bitmap != g_extra_blocks.end() && data != g_extra_blocks.end());
   OOOS_CHECK((*data).second[0] == 'H');
-  OOOS_CHECK(((*bitmap).second[kOofsV1BitmapHeaderBytes] & 0x1Fu) == 0x1Fu);
+  OOOS_CHECK(((*bitmap).second[kOofsV2BitmapHeaderBytes] & 0x1Fu) == 0x1Fu);
   const uint64_t root_block = ooos::wire::Read64(g_image[18] + 48);
   OOOS_CHECK(root_block == group_start + 3);
-  OofsV1BtreePageView root{};
-  OofsV1BtreePageView left_internal{};
-  OofsV1BtreePageView right_internal{};
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+  OofsV2BtreePageView root{};
+  OofsV2BtreePageView left_internal{};
+  OofsV2BtreePageView right_internal{};
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  ImageBlock(root_block), root_block, block_count, 2,
-                 OofsV1TreeKind::kBitmap, &root) == OofsDiskStatus::kOk);
+                 OofsV2TreeKind::kBitmap, &root) == OofsDiskStatus::kOk);
   OOOS_CHECK(root.level == 2 && root.entry_count == 1 &&
              root.first_child == 22);
   const uint64_t right_internal_block =
-      ooos::wire::Read64(root.entries + kOofsV1BitmapKeyBytes);
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+      ooos::wire::Read64(root.entries + kOofsV2BitmapKeyBytes);
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  g_image[22], 22, block_count, 2,
-                 OofsV1TreeKind::kBitmap, &left_internal) ==
+                 OofsV2TreeKind::kBitmap, &left_internal) ==
              OofsDiskStatus::kOk);
-  OOOS_CHECK(DecodeOofsV1BtreePage(
+  OOOS_CHECK(DecodeOofsV2BtreePage(
                  ImageBlock(right_internal_block), right_internal_block,
-                 block_count, 2, OofsV1TreeKind::kBitmap, &right_internal) ==
+                 block_count, 2, OofsV2TreeKind::kBitmap, &right_internal) ==
              OofsDiskStatus::kOk);
   OOOS_CHECK(left_internal.level == 1 && right_internal.level == 1 &&
              left_internal.entry_count > 0 &&
@@ -1037,6 +1163,10 @@ int main() {
       {"oofs.read_file_from_formatted_image", ReadFileFromFormattedImage},
       {"oofs.read_file_through_internal_object_index",
        ReadFileThroughInternalObjectIndex},
+      {"oofs.read_object_metadata_inline_and_extent",
+       ReadObjectMetadataInlineAndFromExtent},
+      {"oofs.set_object_metadata_inline_external_inline_restart",
+       SetObjectMetadataInlineExternalInlineAndRestart},
       {"oofs.split_full_extent_root_leaf_and_reopen",
        SplitFullExtentRootLeafAndReadAfterRestart},
       {"oofs.split_full_extent_leaf_updates_parent",
