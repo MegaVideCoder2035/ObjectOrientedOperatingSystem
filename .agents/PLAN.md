@@ -838,8 +838,11 @@ never a PID, user ID, or token list supplied in a message.
    and reject writes to managed `oo.*` fields. Remove now deletes external
    metadata with the object in one journal transaction when the streams share
    the root extent leaf. Next handle external streams across leaves without
-   stale separators or empty non-root leaves, then enforce concrete grants in
-   VFS before mutation.
+   stale separators or empty non-root leaves. Before concrete grants are
+   enforced, reproduce and fix the synchronous filesystem-v2 Get stall found
+   when a VFS object handler loads `oo.permissions`; see Finding 110 in
+   `.agents/BUGS.md`. Then enforce grants for traversed directories, targets,
+   and mutation parents.
 
 ### 10D. Resource limits
 

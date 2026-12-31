@@ -1217,6 +1217,14 @@ behavior was not exercised in QEMU during this review.
   Filesystem v2 and VFS v4 Get/Set now expose metadata, but codec and storage
   support alone do not provide isolation. Concrete grant enforcement remains
   a security limitation.
+- Finding 110 (reproduced, open): a VFS prototype that fetched
+  `oo.permissions` with a synchronous filesystem-v2 Get from inside an
+  object-request handler stalled QEMU before the ABI smoke process exited.
+  The same boot and persistence check passed when the metadata lookup was
+  bypassed. The stall also occurred when only the root-directory lookup was
+  bypassed, so the failing case includes non-root object metadata. Reproduce
+  and trace the request/reply path before enabling this enforcement; do not
+  treat missing grants as checked until then.
 
 ## OOFS v2 variable metadata review (2026-12-31)
 
