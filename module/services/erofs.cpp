@@ -17,7 +17,9 @@ constexpr uint64_t kReceiveWithSender = 10;
 constexpr uint64_t kOpenSendHandleWithOwner = 11;
 constexpr uint64_t kRegisterFilesystemService = 19;
 constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
-constexpr uint32_t kStartupInfoVersion = 2;
+constexpr uint32_t kStartupInfoVersion = 3;
+constexpr uint32_t kStartupInfoHeaderBytes = 12;
+constexpr uint32_t kStartupInfoHandleBytes = 4;
 constexpr uint32_t kImageCapacity = 8U * 1024U * 1024U;
 constexpr uint32_t kMaximumMounts = 16;
 
@@ -40,6 +42,11 @@ uint32_t Read32(const uint8_t* bytes) {
          (static_cast<uint32_t>(bytes[3]) << 24);
 }
 
+uint64_t Read64(const uint8_t* bytes) {
+  return static_cast<uint64_t>(Read32(bytes)) |
+         (static_cast<uint64_t>(Read32(bytes + 4)) << 32);
+}
+
 [[noreturn]] void Fail() {
   (void)Call(kExit);
   for (;;) __asm__ volatile("pause");
@@ -53,6 +60,7 @@ struct Mount {
 uint8_t g_image_bytes[kImageCapacity];
 ooos::ErofsImage g_image;
 Mount g_mounts[kMaximumMounts];
+uint64_t g_trusted_vfs_process = 0;
 
 bool LoadImage(uint32_t handle) {
   uint8_t request[ooos::module::kBootImageRequestBytes]{};
@@ -226,7 +234,9 @@ bool Handle(const uint8_t* input, uint32_t input_length, uint8_t* output,
   reply.version = ooos::module::kFilesystemProtocolVersion;
   reply.request_id = request.request_id;
   reply.status = ooos::module::FilesystemStatus::kInvalidRequest;
-  if (request.operation == ooos::module::FilesystemOperation::kMount) {
+  if (sender != g_trusted_vfs_process) {
+    reply.status = ooos::module::FilesystemStatus::kPermissionDenied;
+  } else if (request.operation == ooos::module::FilesystemOperation::kMount) {
     reply.status = request.parameter_length == 0 && MountImage(request.mount_instance)
                        ? ooos::module::FilesystemStatus::kOk
                        : ooos::module::FilesystemStatus::kInvalidRequest;
@@ -344,14 +354,15 @@ bool Register(uint32_t discovery_endpoint, uint32_t service_endpoint) {
 }  // namespace
 
 extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
-  const uint32_t startup_version =
-      startup_info == nullptr ? 0 : Read32(startup_info);
   if (startup_info == nullptr ||
-      (startup_version != kStartupInfoVersion && startup_version != 3) ||
-      Read32(startup_info + 4) == 0 || Read32(startup_info + 8) == 0 ||
-      !LoadImage(Read32(startup_info + 12))) {
+      Read32(startup_info) != kStartupInfoVersion ||
+      Read32(startup_info + 4) != 1 || Read32(startup_info + 8) == 0 ||
+      !LoadImage(Read32(startup_info + kStartupInfoHeaderBytes))) {
     Fail();
   }
+  g_trusted_vfs_process = Read64(
+      startup_info + kStartupInfoHeaderBytes + kStartupInfoHandleBytes);
+  if (g_trusted_vfs_process == 0) Fail();
   uint32_t receive_handle = 0;
   uint32_t service_endpoint = 0;
   if (Call(kCreateEndpoint, 1, reinterpret_cast<uint64_t>(&receive_handle),

@@ -20,7 +20,9 @@ remains for old boot tests.
   `boot_image_capability.md`.
 - The ring-3 EROFS process stages the embedded image (up to 8 MiB) and serves
   filesystem protocol v1 mount, unmount, enumerate, lookup, and read requests.
-  Create, write, and create-directory return `kReadOnly`; flush is a no-op.
+  It accepts requests only from the kernel-selected VFS process; other
+  senders receive `kPermissionDenied`. Create, write, and create-directory
+  return `kReadOnly`; flush is a no-op.
 - The ring-3 VFS mounts the service, enumerates its directories into the
   global namespace, and routes path reads through filesystem lookup/read.
 - The kernel loader also uses the core reader directly to load essential boot
@@ -109,6 +111,11 @@ It sorts entries and writes deterministic version 1 images. The build embeds
 reads essential module bytes directly, while the VFS separately mounts the
 ring-3 EROFS service at `/erofs` and routes the smoke client's path read through
 the normal VFS and filesystem protocols.
+
+The kernel launches EROFS with the VFS process ID in the trusted-peer startup
+extension. EROFS verifies the actual IPC sender before dispatching filesystem
+operations. The ABI smoke sends a direct mount request and expects
+`kPermissionDenied`, then exercises the mounted image through VFS.
 
 ## Future work
 

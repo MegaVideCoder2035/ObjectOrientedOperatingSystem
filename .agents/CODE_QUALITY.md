@@ -625,3 +625,8 @@ cover helper-level malformed masks as well as unknown operation enum values.
 VFS configuration bytes are temporary allocations: release them after
 deserialization and on every partial-read failure. Keep only decoded policy
 documents that remain borrowed by the active permission and account state.
+
+Every filesystem driver must validate the actual IPC sender against its
+kernel-established VFS peer before dispatch. Include an end-to-end direct-call
+denial check, then test normal access through VFS so the smoke test does not
+weaken the boundary it is meant to verify.

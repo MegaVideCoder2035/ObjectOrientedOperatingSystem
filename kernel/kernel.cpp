@@ -3726,7 +3726,7 @@ bool LoadBootUserDatabase() {
   WriteSerialLine("OOOS: ring-3 OOFS service launched");
   if (!LaunchBootErofsProcess("boot/erofs.elf", discovery_endpoint,
                               &g_erofs_process, 0, g_boot_image_endpoint, 0,
-                              nullptr, 1)) {
+                              nullptr, 1, g_vfs_process)) {
     Panic("unable to launch ring-3 EROFS service");
   }
   WriteSerialLine("OOOS: ring-3 EROFS service launched");

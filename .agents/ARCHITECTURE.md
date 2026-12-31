@@ -372,8 +372,11 @@ kernel performs privileged access. Ring-0 process creation is kernel-only in
 the current process table; no ring-0 driver exception is planned. Process
 token sets use parent-authorized delegation, and VFS now receives trusted
 launch-time user and process snapshots. The next permission work checks both
-subjects against concrete object grants at VFS boundaries. The root kernel
-thread is the root of the process object tree.
+subjects against concrete object grants at VFS boundaries. OOFS and EROFS
+accept filesystem requests only from their kernel-selected VFS peer. EROFS's
+direct-call denial is covered in the ABI smoke before filesystem access is
+tested through VFS. The root kernel thread is the root of the process object
+tree.
 Children do not automatically inherit mutable access to unrelated objects.
 Eventually every process may create processes and threads, subject to those
 authorization rules. Thread creation remains future work.

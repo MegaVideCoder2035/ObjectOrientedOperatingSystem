@@ -125,12 +125,13 @@ the encoded payload.
 ## Current scope
 
 The ring-3 EROFS service consumes mount, unmount, enumerate, lookup, read,
-create, write, flush, and create-directory requests. Its boot-image mount
-accepts empty mount parameters and stages images up to 8 MiB in its process
-address space. It returns `kReadOnly` for create, write, and create-directory;
-flush succeeds because there is no dirty state. The QEMU ABI smoke client
-discovers the EROFS service, mounts an instance, enumerates the `boot`
-directory, looks up `etc/boot.conf`, and reads its contents.
+create, write, flush, and create-directory requests only from the
+kernel-selected VFS process. Direct callers receive `kPermissionDenied`. Its
+boot-image mount accepts empty mount parameters and stages images up to 8 MiB
+in its process address space. It returns `kReadOnly` for create, write, and
+create-directory; flush succeeds because there is no dirty state. The QEMU ABI smoke client
+verifies that a direct mount request is denied, then mounts embedded EROFS
+through VFS and verifies a complete path-based read.
 
 The ring-3 VFS calls `kMount` and recursively calls `kEnumerate` when a folder
 mount request selects a filesystem endpoint. It stages directory entries in a

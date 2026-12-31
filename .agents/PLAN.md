@@ -815,11 +815,12 @@ never a PID, user ID, or token list supplied in a message.
    require WRITE and EXECUTE. Close remains available to its token owner.
    VFS uses the core allocator for config documents and reclaims temporary
    serialized input buffers on all read/decode paths.
-4. Check concrete resource grants before filesystem-driver requests: every
-   traversed directory, the source and destination parents, and the target
-   object as applicable. Keep direct driver requests unavailable to ordinary
-   clients. Add allow/deny tests and verify denials do not mutate persistent
-   state.
+4. [partial] OOFS rejects callers other than its trusted VFS process, and
+   EROFS now uses the kernel-provided trusted peer and denies direct client
+   requests. VFS is the only application filesystem route. Next check concrete
+   grants for every traversed directory, source and destination parents, and
+   target object; test allow/deny behavior and verify denials do not mutate
+   persistent state.
 5. Persist VFS permission metadata through OOFS transactions. Define the
    versioned media encoding and migration/default rules for EROFS and foreign
    filesystems before enabling explicit grants there.

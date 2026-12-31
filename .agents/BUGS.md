@@ -1187,3 +1187,12 @@ behavior was not exercised in QEMU during this review.
   VFS now owns a core allocator arena, frees temporary serialized buffers on
   success and failure, and retains only decoded documents needed by the live
   policy. Module build and the QEMU persistent-configuration check pass.
+
+## EROFS VFS-only request review (2026-12-31)
+
+- Finding 106 (fixed): EROFS accepted filesystem operations from any process
+  that knew its public endpoint, allowing clients to mount/read around VFS
+  policy. Kernel launch now supplies the trusted VFS process ID through the
+  existing trusted-peer startup extension. EROFS returns `kPermissionDenied`
+  to other senders. The ABI smoke verifies direct denial and then verifies the
+  VFS mount/read path. Full QEMU check passes.
