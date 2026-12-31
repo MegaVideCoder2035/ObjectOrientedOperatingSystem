@@ -555,10 +555,6 @@ int SetObjectMetadataInlineExternalInlineAndRestart() {
   OOOS_CHECK(metadata_bytes == sizeof(large_map));
   for (uint32_t index = 0; index < metadata_bytes; ++index)
     OOOS_CHECK(metadata[index] == large_map[index]);
-  const uint8_t note_name[] = {'n', 'o', 't', 'e'};
-  OOOS_CHECK(volume.Remove(1, note_name, sizeof(note_name), 2, revision) ==
-             OofsVolumeStatus::kUnsupported);
-
   OOOS_CHECK(volume.SetMetadata(2, empty_map, sizeof(empty_map), revision,
                                 &revision) == OofsVolumeStatus::kOk);
   OOOS_CHECK(revision == 4);
@@ -623,6 +619,42 @@ int GetSetObjectMetadataFields() {
                                      encoded_value, sizeof(encoded_value), 2,
                                      &stale_revision) ==
              OofsVolumeStatus::kInvalidArgument);
+  return 0;
+}
+
+int RemoveObjectWithExternalMetadataAtomically() {
+  BuildImage();
+  OofsVolume volume;
+  volume.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                          kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  uint8_t metadata[47]{};
+  metadata[0] = 6;
+  metadata[1] = 42;
+  metadata[5] = 1;
+  metadata[9] = 'x';
+  metadata[10] = 4;
+  metadata[11] = 32;
+  for (uint32_t index = 0; index < 32; ++index)
+    metadata[15 + index] = static_cast<uint8_t>(index + 1);
+  uint64_t revision = 0;
+  OOOS_CHECK(volume.SetMetadata(2, metadata, sizeof(metadata), 1, &revision) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 2);
+  const uint8_t name[] = {'n', 'o', 't', 'e'};
+  OOOS_CHECK(volume.Remove(1, name, sizeof(name), 2, revision) ==
+             OofsVolumeStatus::kOk);
+  OofsReadOnlyEntry entry{};
+  OOOS_CHECK(volume.Lookup(1, name, sizeof(name), &entry) ==
+             OofsVolumeStatus::kNotFound);
+  OofsVolume restarted;
+  restarted.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(restarted.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                             kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(restarted.Lookup(1, name, sizeof(name), &entry) ==
+             OofsVolumeStatus::kNotFound);
   return 0;
 }
 
@@ -1219,6 +1251,8 @@ int main() {
        SetObjectMetadataInlineExternalInlineAndRestart},
        {"oofs.get_set_object_metadata_fields",
         GetSetObjectMetadataFields},
+       {"oofs.remove_object_with_external_metadata_atomically",
+        RemoveObjectWithExternalMetadataAtomically},
       {"oofs.split_full_extent_root_leaf_and_reopen",
        SplitFullExtentRootLeafAndReadAfterRestart},
       {"oofs.split_full_extent_leaf_updates_parent",

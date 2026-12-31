@@ -1220,14 +1220,14 @@ behavior was not exercised in QEMU during this review.
 
 ## OOFS v2 variable metadata review (2026-12-31)
 
-- Finding 109 (open): OOFS v2 reads and journal-replaces external metadata
-  streams, but object removal does not yet remove a high-bit metadata stream
-  in the same journal transaction. The driver returns Unsupported for removal
-  while metadata is external, avoiding an orphaned allocation. Implement
-  atomic cleanup before enabling that path.
+- Finding 109 (partial): OOFS v2 now removes file extents and an external
+  metadata stream together with the object, directory entry, and bitmap in
+  one journal transaction when both streams share the root extent leaf.
+  Removals requiring multi-leaf changes remain Unsupported until parent
+  separators and empty non-root leaves are handled atomically.
 - The v2 host suite covers inline/external/inline metadata transitions,
   restart, stale revisions, and bounded reads. The image checker recognizes
   high-bit stream extents, verifies size coverage, and validates inline or
   extent-backed serialized metadata as a Value map. The integration suite
-  writes an external map, remounts the volume, and runs the checker. Atomic
-  cleanup on object removal remains open.
+  writes an external map, remounts the volume, removes it, and runs the
+  checker on the resulting image.

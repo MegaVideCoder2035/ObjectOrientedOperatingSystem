@@ -835,9 +835,11 @@ never a PID, user ID, or token list supplied in a message.
    Value decoder and requires a map. v1 is deprecated and has no runtime
    compatibility path. Filesystem v2 and VFS v4 Get/Set now use
    caller-scoped tokens and expected revisions, return serialized Values,
-   and reject writes to managed `oo.*` fields. Next remove external metadata
-   in the same journal transaction as its object, then enforce concrete grants
-   in VFS before mutation.
+   and reject writes to managed `oo.*` fields. Remove now deletes external
+   metadata with the object in one journal transaction when the streams share
+   the root extent leaf. Next handle external streams across leaves without
+   stale separators or empty non-root leaves, then enforce concrete grants in
+   VFS before mutation.
 
 ### 10D. Resource limits
 

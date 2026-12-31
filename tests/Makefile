@@ -71,6 +71,8 @@ test: $(TEST_BINARIES) $(OOFS_IMAGE_TEST) $(OOFS_TOOL)
 	$(OOFS_IMAGE_TEST) metadata-write $(BUILD)/oofs-metadata.img; \
 	$(OOFS_IMAGE_TEST) metadata-verify $(BUILD)/oofs-metadata.img; \
 	$(OOFS_TOOL) check $(BUILD)/oofs-metadata.img; \
+	$(OOFS_IMAGE_TEST) metadata-remove $(BUILD)/oofs-metadata.img; \
+	$(OOFS_TOOL) check $(BUILD)/oofs-metadata.img; \
 	$(OOFS_TOOL) format $(BUILD)/oofs-before-marker.img 32 \
 		00000000000000000000000000000002; \
 	$(OOFS_IMAGE_TEST) prepare-fault $(BUILD)/oofs-before-marker.img; \

@@ -615,9 +615,11 @@ zero in format v2; the v2 read-only mount rejects nonzero values rather than
 interpreting unknown records. `ReadMetadata` returns inline metadata or follows
 the high-bit extent stream. `SetMetadata` validates a serialized Value map and
 replaces it copy-on-write, journaling descriptor, extent-index, and bitmap
-updates together. Removing an object with external metadata currently returns
-Unsupported to avoid leaking or orphaning that metadata stream; cleanup in the
-same remove transaction is follow-up work. The bounded
+updates together. Remove journals the object, directory entry, file extents,
+external metadata extents, and allocation bitmap changes together when both
+streams fit in the root extent leaf. It returns Unsupported if cleanup would
+cross extent leaves; safe parent-separator and empty-leaf maintenance is still
+needed for general multi-leaf removal. The bounded
 read-only path validates the bitmap root page, while writable allocation
 validates bitmap records before using their bits. Internal-node key sizes
 match their tree kind. A root pointer of zero means empty only for optional

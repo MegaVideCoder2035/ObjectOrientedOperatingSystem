@@ -873,7 +873,7 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
     }
   }
   if (object_index == object_page.entry_count) return OofsVolumeStatus::kNotFound;
-  if (!metadata_update && object.kind != 2)
+  if (!metadata_update && !remove_object && object.kind != 2)
     return OofsVolumeStatus::kInvalidArgument;
   if (object.revision != expected_revision) return OofsVolumeStatus::kConflict;
   const uint64_t old_stream_size =
@@ -884,6 +884,10 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
           : old_stream_size;
   const uint64_t stream_id =
       metadata_update ? object_id | (1ull << 63) : object_id;
+  const uint64_t metadata_stream_id = object_id | (1ull << 63);
+  const bool remove_external_metadata =
+      remove_object &&
+      object.metadata_size > kOofsV2ObjectInlineMetadataBytes;
   if ((!metadata_update && old_stream_size > kOofsV2MaximumMutableFileBytes) ||
       (metadata_update && old_stream_size > UINT32_MAX))
     return OofsVolumeStatus::kUnsupported;
@@ -894,6 +898,7 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   MutationBuffer<OofsV2ExtentView> old_extents(workspace_);
   uint32_t old_extent_count = 0;
   uint64_t old_logical_bytes = 0;
+  uint64_t old_metadata_logical_bytes = 0;
   uint64_t extent_leaf = 0;
   uint64_t extent_path_blocks[kOofsV2MaximumTreeDepth]{};
   uint16_t extent_path_children[kOofsV2MaximumTreeDepth]{};
@@ -917,17 +922,37 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
                               &extent_page) != OofsDiskStatus::kOk) {
       return OofsVolumeStatus::kMalformed;
     }
+    if (remove_external_metadata) {
+      if (extent_path_count > 1) return OofsVolumeStatus::kUnsupported;
+      uint8_t metadata_key[kOofsV2ExtentKeyBytes]{};
+      ooos::wire::Write64(metadata_key, metadata_stream_id);
+      uint64_t metadata_leaf = 0;
+      if (!FindLeaf(catalog.extent_root, OofsV2TreeKind::kExtent,
+                    metadata_key, sizeof(metadata_key), &metadata_leaf,
+                    workspace_->data) ||
+          metadata_leaf != extent_leaf) {
+        return OofsVolumeStatus::kUnsupported;
+      }
+    }
     for (uint32_t index = 0; index < extent_page.entry_count; ++index) {
       const uint8_t* item =
           extent_page.entries + index * extent_page.entry_stride;
-      if (ooos::wire::Read64(item) == stream_id) ++old_extent_count;
+      const uint64_t item_stream = ooos::wire::Read64(item);
+      if (item_stream == stream_id ||
+          (remove_external_metadata && item_stream == metadata_stream_id)) {
+        ++old_extent_count;
+      }
     }
     if (!old_extents.Initialize(old_extent_count))
       return OofsVolumeStatus::kNoSpace;
     old_extent_count = 0;
     for (uint32_t index = 0; index < extent_page.entry_count; ++index) {
       const uint8_t* item = extent_page.entries + index * extent_page.entry_stride;
-      if (ooos::wire::Read64(item) != stream_id) continue;
+      const uint64_t item_stream = ooos::wire::Read64(item);
+      if (item_stream != stream_id &&
+          (!remove_external_metadata || item_stream != metadata_stream_id)) {
+        continue;
+      }
       OofsV2ExtentView extent{};
       if (DecodeOofsV2ExtentRecord(item,
                                    item + extent_page.key_bytes,
@@ -935,18 +960,28 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
           OofsDiskStatus::kOk) {
         return OofsVolumeStatus::kMalformed;
       }
-      if (extent.logical_offset != old_logical_bytes ||
-          old_logical_bytes > old_extent_size ||
-          extent.logical_bytes > old_extent_size - old_logical_bytes) {
+      uint64_t* logical_bytes =
+          item_stream == stream_id ? &old_logical_bytes
+                                   : &old_metadata_logical_bytes;
+      const uint64_t stream_size =
+          item_stream == stream_id ? old_extent_size : object.metadata_size;
+      if (extent.logical_offset != *logical_bytes ||
+          *logical_bytes > stream_size ||
+          extent.logical_bytes > stream_size - *logical_bytes) {
         return OofsVolumeStatus::kMalformed;
       }
       old_extents[old_extent_count++] = extent;
-      old_logical_bytes += extent.logical_bytes;
+      *logical_bytes += extent.logical_bytes;
     }
+    const uint64_t last_stream =
+        extent_page.entry_count == 0
+            ? 0
+            : ooos::wire::Read64(extent_page.entries +
+                                 (extent_page.entry_count - 1) *
+                                     extent_page.entry_stride);
     if (old_extent_count != 0 &&
-        ooos::wire::Read64(extent_page.entries +
-                          (extent_page.entry_count - 1) *
-                              extent_page.entry_stride) == stream_id &&
+        (last_stream == stream_id ||
+         (remove_external_metadata && last_stream == metadata_stream_id)) &&
         extent_page.right_sibling != 0) {
       uint8_t* sibling_image = workspace_->data;
       if (!ReadVolumeBlock(extent_page.right_sibling, sibling_image))
@@ -959,14 +994,24 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
           sibling_page.entry_count == 0) {
         return OofsVolumeStatus::kMalformed;
       }
-      if (ooos::wire::Read64(sibling_page.entries) == stream_id)
+      const uint64_t first_sibling_stream =
+          ooos::wire::Read64(sibling_page.entries);
+      if (first_sibling_stream == stream_id ||
+          (remove_external_metadata &&
+           first_sibling_stream == metadata_stream_id))
         return OofsVolumeStatus::kUnsupported;
     }
   } else if (!old_extents.Initialize(0)) {
     return OofsVolumeStatus::kNoSpace;
   }
   if (old_logical_bytes != old_extent_size ||
-      (old_extent_size == 0) != (old_extent_count == 0)) {
+      (old_extent_size == 0 && old_logical_bytes != 0) ||
+      (remove_external_metadata &&
+       (old_metadata_logical_bytes != object.metadata_size ||
+        old_metadata_logical_bytes == 0)) ||
+      (!remove_external_metadata && old_metadata_logical_bytes != 0) ||
+      ((old_extent_size == 0 && !remove_external_metadata) !=
+       (old_extent_count == 0))) {
     return OofsVolumeStatus::kMalformed;
   }
 
@@ -1689,7 +1734,9 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
     uint32_t index = 0;
     while (index < entry_count) {
       uint8_t* item = entries + index * stride;
-      if (ooos::wire::Read64(item) != stream_id) {
+      const uint64_t item_stream = ooos::wire::Read64(item);
+      if (item_stream != stream_id &&
+          (!remove_external_metadata || item_stream != metadata_stream_id)) {
         ++index;
         continue;
       }
@@ -2509,8 +2556,6 @@ OofsVolumeStatus OofsVolume::Remove(uint64_t parent_id, const uint8_t* name,
   if (lookup != OofsReadOnlyStatus::kOk) return MapReaderStatus(lookup);
   if (entry.object_id != object_id || entry.revision != expected_revision)
     return OofsVolumeStatus::kConflict;
-  if (entry.metadata_size > kOofsV2ObjectInlineMetadataBytes)
-    return OofsVolumeStatus::kUnsupported;
   if (entry.kind == 1) {
     OofsReadOnlyEntry child{};
     uint16_t count = 0;
@@ -2523,81 +2568,14 @@ OofsVolumeStatus OofsVolume::Remove(uint64_t parent_id, const uint8_t* name,
         enumerated != OofsReadOnlyStatus::kOk) {
       return MapReaderStatus(enumerated);
     }
-  } else if (entry.kind == 2) {
-    uint64_t removed_revision = 0;
-    uint64_t removed_size = 0;
-    return ReplaceFileData(object_id, 0, 0, nullptr, 0, expected_revision,
-                           &removed_revision, &removed_size, true, parent_id,
-                           name, name_length);
-  } else {
+  } else if (entry.kind != 2) {
     return OofsVolumeStatus::kUnsupported;
   }
-  if (workspace_ == nullptr) return OofsVolumeStatus::kUnsupported;
-
-  MutationBuffer<uint8_t> catalog_buffer(workspace_);
-  MutationBuffer<uint8_t> object_buffer(workspace_);
-  MutationBuffer<uint8_t> directory_buffer(workspace_);
-  if (!catalog_buffer.Initialize(kOofsV2FilesystemBlockBytes) ||
-      !object_buffer.Initialize(kOofsV2FilesystemBlockBytes) ||
-      !directory_buffer.Initialize(kOofsV2FilesystemBlockBytes)) {
-    return OofsVolumeStatus::kNoSpace;
-  }
-  uint8_t* catalog_image = catalog_buffer.begin();
-  if (!ReadVolumeBlock(kOofsV2RootCatalogBlock, catalog_image))
-    return OofsVolumeStatus::kIoError;
-  OofsV2RootCatalogView catalog{};
-  if (DecodeOofsV2RootCatalog(catalog_image, volume_block_count_, &catalog) !=
-          OofsDiskStatus::kOk ||
-      catalog.generation == UINT64_MAX) {
-    return OofsVolumeStatus::kMalformed;
-  }
-  const uint64_t generation = catalog.generation + 1;
-  uint8_t object_key[sizeof(uint64_t)]{};
-  ooos::wire::Write64(object_key, object_id);
-  uint64_t object_leaf = 0;
-  uint8_t* object_image = object_buffer.begin();
-  if (!FindLeaf(catalog.object_root, OofsV2TreeKind::kObject, object_key,
-                sizeof(object_key), &object_leaf, object_image)) {
-    return OofsVolumeStatus::kMalformed;
-  }
-  uint8_t directory_key[kOofsV2DirectoryKeyBytes]{};
-  ooos::wire::Write64(directory_key, parent_id);
-  directory_key[8] = name_length;
-  for (uint32_t index = 0; index < name_length; ++index)
-    directory_key[9 + index] = name[index];
-  uint64_t directory_leaf = 0;
-  uint8_t* directory_image = directory_buffer.begin();
-  if (!FindLeaf(catalog.directory_root, OofsV2TreeKind::kDirectory,
-                directory_key, sizeof(directory_key), &directory_leaf,
-                directory_image)) {
-    return OofsVolumeStatus::kMalformed;
-  }
-  if (!RemoveLeafEntry(object_image, object_leaf, volume_block_count_,
-                       catalog.generation, generation,
-                       OofsV2TreeKind::kObject, object_key,
-                       sizeof(object_key), kOofsV2ObjectValueBytes) ||
-      !RemoveLeafEntry(directory_image, directory_leaf, volume_block_count_,
-                       catalog.generation, generation,
-                       OofsV2TreeKind::kDirectory, directory_key,
-                       sizeof(directory_key), kOofsV2DirectoryValueBytes)) {
-    return OofsVolumeStatus::kMalformed;
-  }
-  ooos::wire::Write64(catalog_image + 8, generation);
-  OofsMetadataPlan plan;
-  if (plan.Initialize(volume_block_count_) != OofsMetadataPlanStatus::kOk ||
-      plan.AddReplacement(kOofsV2RootCatalogBlock, catalog_image) !=
-          OofsMetadataPlanStatus::kOk ||
-      plan.AddReplacement(object_leaf, object_image) !=
-          OofsMetadataPlanStatus::kOk ||
-      plan.AddReplacement(directory_leaf, directory_image) !=
-          OofsMetadataPlanStatus::kOk) {
-    return OofsVolumeStatus::kTransactionTooLarge;
-  }
-  const OofsVolumeStatus status = MapJournalStatus(journal_.Commit(plan));
-  if (status != OofsVolumeStatus::kOk) return status;
-  return RefreshReader() == OofsVolumeStatus::kOk
-             ? OofsVolumeStatus::kOk
-             : OofsVolumeStatus::kOutcomeUnknown;
+  uint64_t removed_revision = 0;
+  uint64_t removed_size = 0;
+  return ReplaceFileData(object_id, 0, 0, nullptr, 0, expected_revision,
+                         &removed_revision, &removed_size, true, parent_id,
+                         name, name_length);
 }
 
 }  // namespace ooos::module

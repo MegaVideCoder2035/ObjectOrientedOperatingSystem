@@ -661,3 +661,8 @@ temporary through the caller-provided allocator on success and failure. Keep
 managed `oo.*` fields outside the ordinary Set path. Test missing fields,
 stale revisions, malformed serialized values, large values, and the persistent
 VFS-to-OOFS route.
+
+When removing an object, free its file and metadata extent streams in the same
+journal plan as its directory and object records. Until B+ leaf deletion also
+updates parent separators and removes empty non-root leaves, reject cross-leaf
+cleanup without changing the volume.

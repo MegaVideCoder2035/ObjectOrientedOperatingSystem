@@ -894,6 +894,24 @@ int main(int argc, char** argv) {
     std::cout << "PASS oofs.external_metadata_restart\n";
     return 0;
   }
+  if (mode == "metadata-remove") {
+    const uint8_t name[] = {'m', 'e', 't', 'a'};
+    ooos::module::OofsReadOnlyEntry entry{};
+    if (!Check(volume.Lookup(1, name, sizeof(name), &entry) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "external metadata object lookup before remove failed") ||
+        !Check(volume.Remove(1, name, sizeof(name), entry.object_id,
+                             entry.revision) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "external metadata object remove failed") ||
+        !Check(volume.Lookup(1, name, sizeof(name), &entry) ==
+                   ooos::module::OofsVolumeStatus::kNotFound,
+               "removed external metadata object remains visible")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.external_metadata_remove\n";
+    return 0;
+  }
   std::cerr << "oofs image integration: unknown mode\n";
   return 2;
 }

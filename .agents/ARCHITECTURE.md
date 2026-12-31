@@ -325,8 +325,9 @@ of extent stream IDs identifies metadata, so object IDs stay below `2^63`.
 streams, including journaled replacement and restart. Filesystem v2 and VFS
 v4 Get/Set now read or replace individual user fields through caller-scoped
 open tokens, check expected revisions, and protect managed `oo.*` fields.
-v1 is deprecated and no v1 runtime decoder remains. Concrete VFS grant checks
-and atomic removal of external metadata remain outstanding. The
+v1 is deprecated and no v1 runtime decoder remains. External metadata removal
+is atomic when both streams share the root extent leaf; multi-leaf cleanup and
+concrete VFS grant checks remain outstanding. The
 build embeds the serialized
 `/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before
