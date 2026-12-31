@@ -67,10 +67,12 @@ against kernel symbols or receive kernel function pointers.
 
 This version defines the entry signature and image contract. The boot smoke
 launcher supplies a user stack and startup-info block, then tears down the
-process after the exit syscall. General capability handoff for services and
-lifetime supervision remain open. The smoke module exercises
-service registration through the discovery message protocol. Owner exit
-automatically removes registrations.
+process after the exit syscall. The kernel now passes device and boot-image
+capability handles to selected services and supplies trusted peer process IDs
+for fixed service pairs. Generic capability policy and restart supervision
+remain future work. The smoke module exercises service registration through
+the discovery message protocol. Owner exit automatically removes
+registrations.
 
 ## Smoke echo protocol
 

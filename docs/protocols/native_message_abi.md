@@ -375,7 +375,8 @@ reader capability is documented in
 The trusted peer process ID is written only by the kernel launcher and cannot
 be supplied by a client. A service that receives version 3 can compare it
 against the sender ID returned by `ReceiveWithSender` to restrict requests to
-the configured peer. OOFS uses this for its VFS-only request boundary.
+the configured peer. OOFS and EROFS use this for their VFS-only request
+boundaries; virtio-blk uses it to accept requests only from OOFS.
 
 The VFS receives one private receive handle in its initial handle list for
 kernel process-exit events. The endpoint ID is not published to clients. Its
