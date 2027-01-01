@@ -713,3 +713,6 @@ client token, verified sender, parent folder, service, and mount incarnation.
 Reserve a projection slot before issuing a persistent mutation. Remove the
 projection on commit, abort, process exit, or ambiguous failure. Do not use a
 transaction-local lookup result as a global namespace entry before commit.
+In libc, retain the client token when Commit/Abort fails or returns a malformed
+reply so the caller can retry or reconcile the operation; clear it only after a
+well-formed successful finish reply.

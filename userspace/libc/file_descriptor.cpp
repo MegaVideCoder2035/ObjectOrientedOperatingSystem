@@ -733,8 +733,13 @@ bool FinishObjectTransaction(uint64_t token,
   uint32_t result_length = 0;
   const bool finished =
       VfsCall(operation, nullptr, 0, nullptr, 0, &result_length, token);
+  if (!finished) return false;
+  if (result_length != 0) {
+    errno = EIO;
+    return false;
+  }
   g_current_transaction = 0;
-  return finished && result_length == 0;
+  return true;
 }
 
 bool CommitObjectTransaction(uint64_t token) {
