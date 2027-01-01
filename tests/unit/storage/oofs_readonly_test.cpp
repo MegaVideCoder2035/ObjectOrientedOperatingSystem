@@ -660,6 +660,15 @@ int OofsTransactionsStageCommitAndAbortAtomically() {
                                sizeof(staged_contents), 2, &staged_revision,
                                &staged_size) == OofsVolumeStatus::kOk);
   OOOS_CHECK(staged_revision == 3 && staged_size == sizeof(staged_contents));
+  uint8_t during_transaction[sizeof(staged_contents)]{};
+  uint32_t during_transaction_length = 0;
+  OOOS_CHECK(volume.ReadRange(new_object, 0, during_transaction,
+                              sizeof(during_transaction),
+                              &during_transaction_length) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(during_transaction_length == sizeof(staged_contents));
+  for (uint32_t index = 0; index < sizeof(staged_contents); ++index)
+    OOOS_CHECK(during_transaction[index] == staged_contents[index]);
   OOOS_CHECK(volume.AbortTransaction(16) == OofsVolumeStatus::kOk);
   uint8_t after_abort[sizeof(original_contents)]{};
   uint32_t after_abort_length = 0;

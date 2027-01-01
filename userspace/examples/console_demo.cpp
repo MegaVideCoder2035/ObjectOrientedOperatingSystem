@@ -34,6 +34,22 @@ int TransactionSmoke() {
     (void)ooos::userspace::AbortObjectTransaction(transaction);
     return 30 + error;
   }
+  char staged[sizeof(expected)]{};
+  if (lseek(descriptor, 0, SEEK_SET) != 0 ||
+      read(descriptor, staged, sizeof(expected) - 1) !=
+          static_cast<ssize_t>(sizeof(expected) - 1)) {
+    const int error = errno;
+    (void)close(descriptor);
+    (void)ooos::userspace::AbortObjectTransaction(transaction);
+    return 40 + error;
+  }
+  for (size_t index = 0; index < sizeof(expected); ++index) {
+    if (staged[index] != expected[index]) {
+      (void)close(descriptor);
+      (void)ooos::userspace::AbortObjectTransaction(transaction);
+      return 50;
+    }
+  }
   if (close(descriptor) != 0) {
     const int error = errno;
     (void)ooos::userspace::AbortObjectTransaction(transaction);
