@@ -166,7 +166,7 @@ class OofsVolume {
   OofsVolumeStatus QuerySave(
       const uint8_t save_id[kOofsV2TransactionSaveIdBytes],
       uint8_t fingerprint[kOofsV2SaveFingerprintBytes],
-      OofsSaveOutcome* outcome) const;
+      OofsSaveOutcome* outcome);
   bool transaction_active() const { return transaction_id_ != 0; }
   uint64_t transaction_id() const { return transaction_id_; }
   const uint8_t* transaction_save_id() const { return transaction_save_id_; }
@@ -242,7 +242,9 @@ class OofsVolume {
                                        uint64_t* next_revision);
   void ClearTransactionRevision(uint64_t object_id);
   void ClearTransaction();
-  void RecordSaveReceipt(
+  OofsVolumeStatus LoadSaveReceipts(
+      const OofsV2RootCatalogView& catalog, uint64_t catalog_generation);
+  OofsVolumeStatus PrepareSaveReceipt(
       const uint8_t fingerprint[kOofsV2SaveFingerprintBytes],
       OofsSaveOutcome outcome);
   OofsVolumeStatus RefreshReader();
@@ -274,7 +276,6 @@ class OofsVolume {
   uint32_t transaction_object_capacity_ = 0;
   SaveReceipt save_receipts_[kOofsV2MaximumSaveReceipts]{};
   uint32_t save_receipt_count_ = 0;
-  uint64_t next_save_receipt_sequence_ = 1;
 };
 
 }  // namespace ooos::module

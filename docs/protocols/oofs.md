@@ -125,7 +125,7 @@ Existing wire formats stay unchanged:
 | Boundary | Existing contract | Proposed evolution |
 |---|---|---|
 | Client to VFS | Folder v3 and file v1 remain compatibility paths. | Object protocol v5 uses the same listener, a distinct first-byte version, and a 64-bit explicit transaction token in every request. VFS validates token owner and mount before forwarding. Folder v3 and file v1 parsers remain unchanged. |
-| VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | The v2 envelope, mount binding, local directory mapping, enumeration, lookup, range read, create-directory/file, write, resize, field operations, and OOFS journal transactions are implemented. VFS v5 begins/commits/aborts sender/mount-bound transactions and forwards their driver IDs for Set, WriteRange, and Resize. Transactional namespace operations, durable save receipts, one revision advance per changed object, arbitrary 64-bit file sizes, and full integration remain. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
+| VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | The v2 envelope, mount binding, local directory mapping, enumeration, lookup, range read, create-directory/file, write, resize, field operations, and OOFS journal transactions are implemented. VFS v5 begins/commits/aborts sender/mount-bound transactions and forwards their driver IDs for Set, WriteRange, and Resize. OOFS persists VFS-computed save fingerprints and outcomes in its receipt tree in the same journal commit as transaction results. Transactional namespace operations, one revision advance per changed object, arbitrary 64-bit file sizes, and full integration remain. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
 | Driver to device | Block v1 supports geometry, read, write, flush, up to 8 logical blocks and 4096 bytes per transfer. | Require successful flush, exclusive writer control, and recovery from timed-out I/O for writable mounts. |
 | Legacy kernel service | `file_protocol.md` is transitional. | New operations never route through the kernel file service. |
 
@@ -475,7 +475,7 @@ has an explicit per-transaction cap of 14 replacement metadata blocks:
 | 3–16 | Up to 14 replacement metadata block images |
 | 17 | Commit marker bound to journal sequence |
 | 18 | Fixed root catalog containing current B+ tree roots and allocation/receipt roots |
-| 19 onward | Allocation bitmap, object/field indexes, directory pages, receipts, and extents |
+| 19 onward | Object/directory roots, fixed receipt pages at 21–23, then allocation bitmap, indexes, and extents |
 
 Count every distinct changed metadata home block, including bitmap, index
 splits, receipt, and allocator blocks. Reserve and validate the complete plan
@@ -622,13 +622,15 @@ The first tree shapes are:
 | Directory | parent ID u64, name length u8, name area 31 bytes | child object ID u64; compare parent numerically, then component bytes lexicographically with shorter prefix first |
 | Extent | object ID u64 then logical byte offset u64, numeric tuple order | physical start block u64, block count u32, valid bytes in final block u32 |
 | Bitmap index | allocation group index u64, numeric order | bitmap block address u64 |
+| Receipt | opaque SaveID, 16 bytes compared bytewise | 16-byte VFS fingerprint, outcome u8, sequence u64 |
 
 An allocation bitmap block begins with `OOBM`, version u16, header size u16
 (16), and group index u64. The remaining 4080 bytes contain 32,640 bits in
 little-endian bit order. Bit 1 means allocated. A bit at group `g`, offset `i`
 represents volume block `g * 32640 + i`. Groups without an index entry are
-free. Blocks 0–18 are reserved and marked allocated in group zero. Every
-object, index, bitmap, and payload block in use is marked allocated. The
+free. Blocks 0–23 are fixed metadata and marked allocated in group zero.
+Every bitmap and bitmap-index page is also marked allocated, along with each
+object, directory, extent, and payload block in use. The
 bitmap index uses the normal B+ tree page rules, including internal nodes and
 leaf links. A transaction journals changed bitmap blocks and changed bitmap
 index pages with the object metadata they protect.
@@ -646,9 +648,21 @@ each other. Empty files have no extents. Extent payload blocks are raw bytes;
 the last partial block's unused tail is zero. The extent key's logical offset
 plus its byte span must not overflow u64.
 
-Field and receipt tree page value formats remain reserved. Both roots must be
-zero in format v2; the v2 read-only mount rejects nonzero values rather than
-interpreting unknown records. `ReadMetadata` returns inline metadata or follows
+The field tree remains reserved and its root must be zero. The receipt tree
+stores up to 128 entries keyed by the opaque 16-byte SaveID. Its value is the
+16-byte VFS-computed staged-request fingerprint, an outcome byte (`1` committed,
+`2` aborted), and a monotonically increasing u64 retention sequence. SaveIDs
+are ordered bytewise; retention is by sequence, so key order does not affect
+which entry is evicted. Formatter blocks 21 and 22 are the receipt leaves and
+block 23 is their internal root when the entries need two leaves. These pages
+are reserved from the allocation bitmap. The tree holds at most 98 entries in
+one leaf and splits across two leaves for 99–128 entries. A commit rewrites
+the catalog and receipt pages with the associated transaction metadata in one
+redo-journal group. The 14-image limit still applies. A volume whose receipt
+root is zero can be read, but cannot begin a transaction that needs durable
+receipt tracking.
+
+`ReadMetadata` returns inline metadata or follows
 the high-bit extent stream. `SetMetadata` validates a serialized Value map and
 replaces it copy-on-write, journaling descriptor, extent-index, and bitmap
 updates together. Remove journals the object, directory entry, all file-data
@@ -744,9 +758,11 @@ Abort, and routes Set, WriteRange, and Resize through the driver transaction
 ID. VFS computes a deterministic 128-bit non-cryptographic fingerprint over
 the ordered successful staged mutation frames and sends it with Commit and
 Abort. QuerySave returns the fingerprint and committed/aborted outcome.
-Receipt lookup currently lives in the mounted volume object's RAM table and is
-lost on unmount/remount or service/machine restart; the persistent receipt tree
-and journal integration remain unimplemented. VFS uses the staged view for permission checks, rejects
+Receipt lookup uses the persistent receipt tree. The volume loads the bounded
+tree for admission and eviction, and QuerySave searches the on-disk B+ tree.
+The receipt catalog and pages are journaled alongside the transaction's object
+changes or the abort outcome, so a remount sees the same fingerprint and
+outcome after recovery. VFS uses the staged view for permission checks, rejects
 unsupported transactional namespace mutations, and invalidates mount file tokens after
 Abort. Host volume tests
 cover staged metadata and Move, abort, remount, and failures at each journal
@@ -762,11 +778,9 @@ end-to-end coverage.
   their ancestors. Enumeration cursors carry parent revision and last key;
   restart on revision change.
 - Keep the 128 newest durable save receipts per volume, evicting the oldest.
-  The current bounded in-memory implementation rejects duplicate retained IDs
-  and supports QuerySave, but does not survive service restart. Persist receipt
-  pages and their eviction metadata in the same journal commit as object
-  changes before treating QuerySave as crash-safe. Identical retries return the
-  saved outcome; conflicting reuse is rejected. After uncertain reply recover
+  The persistent bounded receipt tree rejects duplicate retained IDs and
+  supports QuerySave across remount. Identical retries return the saved
+  fingerprint and outcome; conflicting reuse is rejected. After uncertain reply recover
   and query.
   Missing/evicted evidence returns `OutcomeUnknown`; do not replay blindly.
 - Reap unsubmitted work after verified exit/expiry. Submitted work must finish

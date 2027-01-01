@@ -3291,6 +3291,10 @@ ooos::module::VfsObjectStatus HandleObjectFinishTransaction(
   if (status == ooos::module::VfsObjectStatus::kIoError ||
       status == ooos::module::VfsObjectStatus::kOutcomeUnknown) {
     (void)g_vfs.mounts.SetMountAvailable(transaction.service, false);
+  } else if (status != ooos::module::VfsObjectStatus::kOk) {
+    // Definitive admission/conflict errors leave OOFS's transaction active.
+    // Keep the client token so it can retry or abort that staged state.
+    return status;
   }
   ClearTransactionObjects(transaction.token);
   transaction = TransactionState{};

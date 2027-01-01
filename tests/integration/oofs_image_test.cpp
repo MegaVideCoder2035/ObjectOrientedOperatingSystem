@@ -12,7 +12,7 @@
 namespace {
 
 constexpr uint32_t kBlockBytes = ooos::module::kOofsV2FilesystemBlockBytes;
-constexpr uint32_t kFileCount = 26;
+constexpr uint32_t kFileCount = 25;
 constexpr uint32_t kFileBytes = 16 * 1024;
 constexpr uint32_t kLargeFileBytes = 64 * 1024;
 constexpr uint32_t kPersistentMetadataValueBytes = 96;
@@ -882,10 +882,12 @@ int main(int argc, char** argv) {
         payload[byte] = PayloadByte(file_index, byte);
       uint64_t new_revision = 0;
       uint64_t size = 0;
-      if (!Check(volume.WriteRange(object_id, 0, payload, kFileBytes, revision,
-                                   &new_revision, &size) ==
-                     ooos::module::OofsVolumeStatus::kOk,
-                 "file write failed") ||
+      const auto write_status = volume.WriteRange(
+          object_id, 0, payload, kFileBytes, revision, &new_revision, &size);
+      if (!Check(write_status == ooos::module::OofsVolumeStatus::kOk,
+                 ("file write failed status=" +
+                  std::to_string(static_cast<uint32_t>(write_status)))
+                     .c_str()) ||
           !Check(size == kFileBytes, "write returned wrong size")) {
         return 1;
       }

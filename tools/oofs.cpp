@@ -63,7 +63,7 @@ bool ParseBlockCount(const std::string& text, uint64_t* count) {
       return false;
     value = value * 10 + numeric;
   }
-  if (value <= ooos::module::kOofsV2FirstTreePageBlock ||
+  if (value < ooos::module::kOofsV2MinimumBlockCount ||
       value > static_cast<uint64_t>(std::numeric_limits<std::streamoff>::max()) /
                   kBlockBytes) {
     return false;
@@ -124,6 +124,14 @@ bool ReadVolumeBlock(std::ifstream& input,
 
 int CompareKey(ooos::module::OofsV2TreeKind kind, const uint8_t* left,
                const uint8_t* right) {
+  if (kind == ooos::module::OofsV2TreeKind::kReceipt) {
+    for (uint32_t index = 0; index < ooos::module::kOofsV2ReceiptKeyBytes;
+         ++index) {
+      if (left[index] != right[index])
+        return left[index] < right[index] ? -1 : 1;
+    }
+    return 0;
+  }
   if (kind == ooos::module::OofsV2TreeKind::kObject ||
       kind == ooos::module::OofsV2TreeKind::kBitmap) {
     const uint64_t left_id = ooos::wire::Read64(left);
@@ -419,6 +427,7 @@ void BuildRootCatalog(Block* block, uint64_t bitmap_root) {
   Write64(block->data() + 16, 19);
   Write64(block->data() + 24, 20);
   Write64(block->data() + 48, bitmap_root);
+  Write64(block->data() + 56, ooos::module::kOofsV2ReceiptLeafBlock);
 }
 
 void BuildObjectRootPage(Block* block) {
@@ -454,6 +463,20 @@ void BuildEmptyDirectoryPage(Block* block) {
   Write16(block->data() + 12,
           ooos::module::kOofsV2DirectoryValueBytes);
   Write64(block->data() + 16, 1);
+}
+
+void BuildEmptyReceiptPage(Block* block, uint64_t generation) {
+  block->fill(0);
+  (*block)[0] = 'O';
+  (*block)[1] = 'O';
+  (*block)[2] = 'B';
+  (*block)[3] = 'T';
+  Write16(block->data() + 4, ooos::module::kOofsV2FormatVersion);
+  (*block)[6] =
+      static_cast<uint8_t>(ooos::module::OofsV2TreeKind::kReceipt);
+  Write16(block->data() + 10, ooos::module::kOofsV2ReceiptKeyBytes);
+  Write16(block->data() + 12, ooos::module::kOofsV2ReceiptValueBytes);
+  Write64(block->data() + 16, generation);
 }
 
 struct InitialTreePage {
@@ -508,7 +531,7 @@ bool BuildInitialBitmapTree(
       Write64(page.image.data() + entry, group);
       Write64(page.image.data() + entry +
                   ooos::module::kOofsV2BitmapKeyBytes,
-              21 + group);
+              ooos::module::kOofsV2FirstDynamicBlock + group);
     }
     pages->push_back(page);
     level.push_back(page);
@@ -572,10 +595,13 @@ void BuildInitialBitmapBlock(Block* block, uint64_t group,
     (*block)[ooos::module::kOofsV2BitmapHeaderBytes + bit / 8] |=
         static_cast<uint8_t>(1u << (bit % 8));
   };
-  for (uint64_t reserved = 0; reserved <= 20; ++reserved) mark(reserved);
+  for (uint64_t reserved = 0;
+       reserved < ooos::module::kOofsV2FirstDynamicBlock; ++reserved) {
+    mark(reserved);
+  }
   for (const InitialTreePage& page : index_pages) mark(page.block);
   for (uint64_t bitmap_group = 0; bitmap_group < group_count; ++bitmap_group)
-    mark(21 + bitmap_group);
+    mark(ooos::module::kOofsV2FirstDynamicBlock + bitmap_group);
 }
 
 bool Format(const std::string& path, uint64_t block_count, const uint8_t* uuid,
@@ -601,7 +627,7 @@ bool Format(const std::string& path, uint64_t block_count, const uint8_t* uuid,
 
   Block superblock{};
   BuildSuperblock(block_count, uuid, &superblock);
-  if (block_count < 23 ||
+  if (block_count < ooos::module::kOofsV2MinimumBlockCount ||
       block_count > static_cast<uint64_t>(
                         std::numeric_limits<std::streamoff>::max()) /
                         kBlockBytes) {
@@ -614,7 +640,8 @@ bool Format(const std::string& path, uint64_t block_count, const uint8_t* uuid,
       initialize_all_bitmap_groups || volume_group_count == 1
           ? volume_group_count
           : 1;
-  const uint64_t first_index_page = 21 + indexed_group_count;
+  const uint64_t first_index_page =
+      ooos::module::kOofsV2FirstDynamicBlock + indexed_group_count;
   uint64_t bitmap_index_root = 0;
   std::vector<InitialTreePage> bitmap_index_pages;
   if (!BuildInitialBitmapTree(indexed_group_count, first_index_page,
@@ -630,11 +657,19 @@ bool Format(const std::string& path, uint64_t block_count, const uint8_t* uuid,
   BuildObjectRootPage(&object_root);
   Block directory_root{};
   BuildEmptyDirectoryPage(&directory_root);
+  Block receipt_leaf{};
+  BuildEmptyReceiptPage(&receipt_leaf, 1);
   if (!WriteBlock(output, 0, superblock) ||
       !WriteBlock(output, 1, superblock) ||
       !WriteBlock(output, ooos::module::kOofsV2RootCatalogBlock, catalog) ||
       !WriteBlock(output, 19, object_root) ||
-      !WriteBlock(output, 20, directory_root)) {
+      !WriteBlock(output, 20, directory_root) ||
+      !WriteBlock(output, ooos::module::kOofsV2ReceiptLeafBlock,
+                  receipt_leaf) ||
+      !WriteBlock(output, ooos::module::kOofsV2ReceiptRightLeafBlock,
+                  receipt_leaf) ||
+      !WriteBlock(output, ooos::module::kOofsV2ReceiptRootBlock,
+                  receipt_leaf)) {
     std::cerr << "oofs: failed while writing format metadata\n";
     return false;
   }
@@ -642,7 +677,8 @@ bool Format(const std::string& path, uint64_t block_count, const uint8_t* uuid,
     Block bitmap{};
     BuildInitialBitmapBlock(&bitmap, group, indexed_group_count,
                             bitmap_index_pages);
-    if (!WriteBlock(output, 21 + group, bitmap)) {
+    if (!WriteBlock(output,
+                    ooos::module::kOofsV2FirstDynamicBlock + group, bitmap)) {
       std::cerr << "oofs: failed while writing allocation bitmap\n";
       return false;
     }
@@ -791,11 +827,15 @@ bool Check(const std::string& path) {
   TreeWalkState bitmap_tree = object_tree;
   bitmap_tree.kind = ooos::module::OofsV2TreeKind::kBitmap;
   bitmap_tree.bitmap_blocks = &bitmap_blocks;
+  TreeWalkState receipt_tree = object_tree;
+  receipt_tree.kind = ooos::module::OofsV2TreeKind::kReceipt;
   if (!WalkTree(&object_tree, catalog.object_root) ||
       !WalkTree(&directory_tree, catalog.directory_root) ||
       !WalkTree(&extent_tree, catalog.extent_root) ||
       (catalog.allocation_bitmap_root != 0 &&
-       !WalkTree(&bitmap_tree, catalog.allocation_bitmap_root))) {
+       !WalkTree(&bitmap_tree, catalog.allocation_bitmap_root)) ||
+      (catalog.receipt_root != 0 &&
+       !WalkTree(&receipt_tree, catalog.receipt_root))) {
     std::cerr << "oofs: invalid B+ tree structure or leaf chain\n";
     return false;
   }

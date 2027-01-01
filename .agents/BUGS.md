@@ -1356,9 +1356,10 @@ behavior was not exercised in QEMU during this review.
   at revision 1. Host tests cover repeated writes, create-then-write, Move,
   commit, and restart. The VFS accepts a stable revision for later staged
   mutations while still requiring nontransactional revisions to advance.
-- Finding 123 (open): save receipts currently live in each mounted
-  `OofsVolume` object's RAM table. QuerySave returns the fingerprint and
-  outcome during that service lifetime, but a service restart loses every
-  receipt even when the transaction's data commit is durable. The on-disk v2
-  decoder still rejects the reserved receipt root. Persist receipts through
-  the receipt tree and journal before treating QuerySave as crash-safe.
+- Finding 123 (fixed): OOFS save receipts were only kept in the mounted
+  volume's RAM table, so QuerySave could not reconcile a completed transaction
+  after restart. OOFS v2 now stores up to 128 SaveID/fingerprint/outcome
+  records in a two-leaf B+ tree and includes catalog and receipt-page updates
+  in the same redo-journal group as Commit or Abort. Host tests cover retained
+  and evicted IDs, remount lookup, and failures at every journal flush
+  boundary.

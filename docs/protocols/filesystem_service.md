@@ -292,8 +292,13 @@ limit; larger byte
 fields use WriteRange. Save-ID, empty, and OOFS mount-parameter helpers are
 also encoded. The codec supplies framing and payload validation. The OOFS
 service now stages a single transaction per volume, checks object revisions and
-name misses, supports Abort, and commits a merged metadata plan. The VFS client
-dispatcher and durable receipt semantics remain as described in `oofs.md`.
+name misses, supports Abort, and commits a merged metadata plan. VFS computes a
+fingerprint over successful staged mutation frames and includes it with Commit
+or Abort. OOFS persists that fingerprint and the outcome in a bounded receipt
+B+ tree as part of the same redo-journal group. QuerySave returns the stored
+fingerprint/outcome after remount; retained duplicate SaveIDs are rejected and
+the oldest of 128 receipts is evicted. See `oofs.md` for the record layout and
+journal limits.
 
 The common envelope and enum values are encoded in
 `module/protocols/filesystem_v2_protocol.cpp`. VFS now admits a v2 mount only
@@ -313,9 +318,9 @@ descriptors and a bounded set of bitmap images through the service allocator,
 then frees the buffers after each operation. Files can span multiple bitmap
 groups while their extent records fit the current single-leaf index. The v1
 extent leaf holds 126 records and is not split; mutations that exceed the 14
-metadata-image journal bound return `TransactionTooLarge`. Bitmap-index growth,
-receipts, and durable-device verification remain outstanding; see `oofs.md`
-for current storage bounds.
+metadata-image journal bound return `TransactionTooLarge`. Bitmap-index growth
+and durable-device verification remain outstanding; see `oofs.md` for current
+storage bounds.
 
 VFS may select v1 or v2 only from a kernel-issued trusted mount binding that
 associates the service endpoint, its verified owner, and the protocol version.

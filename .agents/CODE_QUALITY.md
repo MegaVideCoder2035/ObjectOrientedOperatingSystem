@@ -730,3 +730,10 @@ request IDs and private VFS tokens so retries can be compared. Never use this
 fingerprint for authentication, integrity protection, or authorization. Keep
 the receipt outcome and fingerprint in the same durable commit before claiming
 restart-safe QuerySave.
+
+OOFS receipt records are bounded by the format's fixed 128-entry limit. Sort
+the B+ tree by opaque SaveID bytes, but choose eviction by a separate monotonic
+sequence; key order is not recency. Encode the fingerprint, outcome, and
+sequence explicitly in little-endian fields. Keep the receipt catalog and
+pages in the same journal plan as the transaction result, and test remounts on
+both sides of each flush boundary.

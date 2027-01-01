@@ -204,6 +204,67 @@ void BuildImage(uint64_t block_count = kBlockCount) {
   }
 }
 
+void BuildReceiptImage() {
+  for (uint64_t block = 0; block < kBlockCount; ++block)
+    for (uint32_t byte = 0; byte < kBlockBytes; ++byte)
+      g_image[block][byte] = 0;
+  g_active_block_count = kBlockCount;
+  g_extra_blocks.clear();
+  g_flush_count = 0;
+  g_fail_flush_at = 0;
+
+  uint8_t* superblock = g_image[0];
+  const uint8_t magic[8] = {'O', 'O', 'F', 'S', 'v', '2', 0, 0};
+  for (uint32_t index = 0; index < sizeof(magic); ++index)
+    superblock[index] = magic[index];
+  ooos::wire::Write32(superblock + 8, kOofsV2FormatVersion);
+  ooos::wire::Write32(superblock + 12, kBlockBytes);
+  ooos::wire::Write64(superblock + 16, kBlockCount);
+  superblock[24] = 0x51;
+  ooos::wire::Write64(superblock + 40, 1);
+  ooos::wire::Write64(superblock + 56, kOofsV2RootCatalogBlock);
+  ooos::wire::Write64(superblock + 64, 1);
+  for (uint32_t index = 0; index < kBlockBytes; ++index)
+    g_image[1][index] = superblock[index];
+
+  uint8_t* catalog = g_image[kOofsV2RootCatalogBlock];
+  catalog[0] = 'O'; catalog[1] = 'O'; catalog[2] = 'R'; catalog[3] = 'C';
+  ooos::wire::Write16(catalog + 4, kOofsV2FormatVersion);
+  ooos::wire::Write16(catalog + 6, kOofsV2RootCatalogHeaderBytes);
+  ooos::wire::Write64(catalog + 8, 1);
+  ooos::wire::Write64(catalog + 16, 19);
+  ooos::wire::Write64(catalog + 24, 20);
+  ooos::wire::Write64(catalog + 48, 25);
+  ooos::wire::Write64(catalog + 56, kOofsV2ReceiptLeafBlock);
+
+  uint8_t* objects = g_image[19];
+  BuildPageHeader(objects, OofsV2TreeKind::kObject, 1, 8,
+                  kOofsV2ObjectValueBytes);
+  uint8_t* root_entry = objects + kOofsV2BtreePageHeaderBytes;
+  ooos::wire::Write64(root_entry, 1);
+  root_entry[8] = 1;
+  ooos::wire::Write64(root_entry + 16, 1);
+
+  BuildPageHeader(g_image[20], OofsV2TreeKind::kDirectory, 0,
+                  kOofsV2DirectoryKeyBytes, kOofsV2DirectoryValueBytes);
+  BuildPageHeader(g_image[kOofsV2ReceiptLeafBlock], OofsV2TreeKind::kReceipt,
+                  0, kOofsV2ReceiptKeyBytes, kOofsV2ReceiptValueBytes);
+
+  uint8_t* bitmap_index = g_image[25];
+  BuildPageHeader(bitmap_index, OofsV2TreeKind::kBitmap, 1,
+                  kOofsV2BitmapKeyBytes, kOofsV2BitmapValueBytes);
+  ooos::wire::Write64(bitmap_index + kOofsV2BtreePageHeaderBytes, 0);
+  ooos::wire::Write64(bitmap_index + kOofsV2BtreePageHeaderBytes + 8, 24);
+  uint8_t* bitmap = g_image[24];
+  bitmap[0] = 'O'; bitmap[1] = 'O'; bitmap[2] = 'B'; bitmap[3] = 'M';
+  ooos::wire::Write16(bitmap + 4, kOofsV2FormatVersion);
+  ooos::wire::Write16(bitmap + 6, kOofsV2BitmapHeaderBytes);
+  ooos::wire::Write64(bitmap + 8, 0);
+  for (uint64_t block = 0; block < 26; ++block)
+    bitmap[kOofsV2BitmapHeaderBytes + block / 8] |=
+        static_cast<uint8_t>(1u << (block % 8));
+}
+
 void RemoveSecondBitmapIndexEntry() {
   uint8_t* index = g_image[22];
   ooos::wire::Write16(index + 8, 1);
@@ -794,7 +855,7 @@ int OofsTransactionsStageCommitAndAbortAtomically() {
 }
 
 int OofsSaveReceiptsRetainLatestOutcomes() {
-  BuildImage();
+  BuildReceiptImage();
   OofsVolume volume;
   volume.SetMutationWorkspace(MutationWorkspace());
   OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
@@ -807,8 +868,9 @@ int OofsSaveReceiptsRetainLatestOutcomes() {
     first_fingerprint[index] = static_cast<uint8_t>(0xA0 + index);
   }
   OOOS_CHECK(volume.BeginTransaction(1, first_save_id) == OofsVolumeStatus::kOk);
-  OOOS_CHECK(volume.AbortTransaction(1, first_fingerprint) ==
-             OofsVolumeStatus::kOk);
+  const OofsVolumeStatus aborted =
+      volume.AbortTransaction(1, first_fingerprint);
+  OOOS_CHECK(aborted == OofsVolumeStatus::kOk);
   uint8_t observed_fingerprint[kOofsV2SaveFingerprintBytes]{};
   OofsSaveOutcome observed_outcome{};
   OOOS_CHECK(volume.QuerySave(first_save_id, observed_fingerprint,
@@ -841,6 +903,83 @@ int OofsSaveReceiptsRetainLatestOutcomes() {
   OOOS_CHECK(volume.QuerySave(save_id, observed_fingerprint, &observed_outcome) ==
              OofsVolumeStatus::kOk);
   OOOS_CHECK(observed_outcome == OofsSaveOutcome::kCommitted);
+  OofsVolume reopened;
+  reopened.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(reopened.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                            kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(reopened.QuerySave(save_id, observed_fingerprint,
+                                &observed_outcome) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(observed_outcome == OofsSaveOutcome::kCommitted);
+  return 0;
+}
+
+int OofsSaveReceiptsRecoverWithTheDataCommit() {
+  const uint8_t save_id[kOofsV2TransactionSaveIdBytes] = {
+      1, 3, 5, 7, 9, 11, 13, 15, 2, 4, 6, 8, 10, 12, 14, 16};
+  const uint8_t fingerprint[kOofsV2SaveFingerprintBytes] = {
+      16, 14, 12, 10, 8, 6, 4, 2, 15, 13, 11, 9, 7, 5, 3, 1};
+  for (uint32_t failed_flush = 1; failed_flush <= 5; ++failed_flush) {
+    BuildReceiptImage();
+    OofsVolume volume;
+    volume.SetMutationWorkspace(MutationWorkspace());
+    OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                            kBlockCount, kBlockBytes, 0, kBlockCount) ==
+               OofsVolumeStatus::kOk);
+    const uint8_t file_name[] = {'d', 'a', 't', 'a'};
+    uint64_t object_id = 0;
+    uint64_t object_revision = 0;
+    OOOS_CHECK(volume.CreateFile(1, file_name, sizeof(file_name), &object_id,
+                                 &object_revision) == OofsVolumeStatus::kOk);
+    OOOS_CHECK(volume.BeginTransaction(failed_flush, save_id) ==
+               OofsVolumeStatus::kOk);
+    const uint8_t contents[] = {'o', 'k'};
+    uint64_t staged_revision = 0;
+    uint64_t staged_size = 0;
+    OOOS_CHECK(volume.WriteRange(object_id, 0, contents, sizeof(contents),
+                                 object_revision, &staged_revision,
+                                 &staged_size) == OofsVolumeStatus::kOk);
+    g_flush_count = 0;
+    g_fail_flush_at = failed_flush;
+    const OofsVolumeStatus status =
+        volume.CommitTransaction(failed_flush, fingerprint);
+    OOOS_CHECK(status != OofsVolumeStatus::kOk);
+    g_flush_count = 0;
+    g_fail_flush_at = 0;
+
+    OofsVolume reopened;
+    reopened.SetMutationWorkspace(MutationWorkspace());
+    const OofsVolumeStatus mount_status = reopened.Mount(
+        ReadImage, WriteImage, FlushImage, nullptr, 0, kBlockCount, kBlockBytes,
+        0, kBlockCount);
+    OOOS_CHECK(mount_status == OofsVolumeStatus::kOk);
+    uint8_t observed[kOofsV2SaveFingerprintBytes]{};
+    OofsSaveOutcome outcome{};
+    const OofsVolumeStatus query =
+        reopened.QuerySave(save_id, observed, &outcome);
+    const bool committed = failed_flush >= 3;
+    OOOS_CHECK(query == (committed ? OofsVolumeStatus::kOk
+                                   : OofsVolumeStatus::kOutcomeUnknown));
+    if (committed) {
+      OOOS_CHECK(outcome == OofsSaveOutcome::kCommitted);
+      for (uint32_t index = 0; index < sizeof(fingerprint); ++index)
+        OOOS_CHECK(observed[index] == fingerprint[index]);
+      uint8_t restored[sizeof(contents)]{};
+      uint32_t restored_length = 0;
+      OOOS_CHECK(reopened.ReadRange(object_id, 0, restored, sizeof(restored),
+                                    &restored_length) ==
+                 OofsVolumeStatus::kOk);
+      OOOS_CHECK(restored_length == sizeof(contents) &&
+                 restored[0] == contents[0] && restored[1] == contents[1]);
+    } else {
+      uint8_t restored[sizeof(contents)]{};
+      uint32_t restored_length = 0;
+      OOOS_CHECK(reopened.ReadRange(object_id, 0, restored, sizeof(restored),
+                                    &restored_length) ==
+                 OofsVolumeStatus::kOk);
+      OOOS_CHECK(restored_length == 0);
+    }
+  }
   return 0;
 }
 
@@ -2170,6 +2309,8 @@ int main() {
        OofsTransactionsStageCommitAndAbortAtomically},
       {"oofs.save_receipts_retain_latest_outcomes",
        OofsSaveReceiptsRetainLatestOutcomes},
+      {"oofs.save_receipts_recover_with_data_commit",
+       OofsSaveReceiptsRecoverWithTheDataCommit},
       {"oofs.transaction_commit_recovers_at_journal_flush_boundaries",
        OofsTransactionCommitRecoversAtJournalFlushBoundaries},
        {"oofs.remove_object_with_external_metadata_atomically",

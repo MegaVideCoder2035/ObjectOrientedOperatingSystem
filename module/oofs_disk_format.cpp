@@ -52,14 +52,24 @@ bool TreeShape(OofsV2TreeKind kind, uint16_t* key_bytes,
       *value_bytes = kOofsV2BitmapValueBytes;
       return true;
     case OofsV2TreeKind::kField:
-    case OofsV2TreeKind::kReceipt:
       return false;
+    case OofsV2TreeKind::kReceipt:
+      *key_bytes = kOofsV2ReceiptKeyBytes;
+      *value_bytes = kOofsV2ReceiptValueBytes;
+      return true;
   }
   return false;
 }
 
 int CompareKeys(OofsV2TreeKind kind, const uint8_t* left,
                 const uint8_t* right) {
+  if (kind == OofsV2TreeKind::kReceipt) {
+    for (uint32_t index = 0; index < kOofsV2ReceiptKeyBytes; ++index) {
+      if (left[index] != right[index])
+        return left[index] < right[index] ? -1 : 1;
+    }
+    return 0;
+  }
   if (kind == OofsV2TreeKind::kObject ||
       kind == OofsV2TreeKind::kBitmap) {
     const uint64_t left_id = ooos::wire::Read64(left);
@@ -96,6 +106,7 @@ bool ValidKey(OofsV2TreeKind kind, const uint8_t* key) {
   if (kind == OofsV2TreeKind::kExtent)
     return ooos::wire::Read64(key) != 0;
   if (kind == OofsV2TreeKind::kBitmap) return true;
+  if (kind == OofsV2TreeKind::kReceipt) return true;
   OofsV2DirectoryKeyView decoded{};
   return DecodeOofsV2DirectoryKey(key, &decoded) == OofsDiskStatus::kOk;
 }
@@ -187,7 +198,7 @@ OofsDiskStatus DecodeOofsV2RootCatalog(
       return OofsDiskStatus::kOutOfRange;
     }
   }
-  if (decoded.field_root != 0 || decoded.receipt_root != 0)
+  if (decoded.field_root != 0)
     return OofsDiskStatus::kUnsupported;
   *catalog = decoded;
   return OofsDiskStatus::kOk;
@@ -346,6 +357,13 @@ OofsDiskStatus DecodeOofsV2BtreePage(
           bitmap_block == page_block) {
         return OofsDiskStatus::kOutOfRange;
       }
+    } else if (level == 0 && expected_kind == OofsV2TreeKind::kReceipt) {
+      const uint8_t* value = item + key_bytes;
+      const uint8_t outcome = value[kOofsV2ReceiptFingerprintBytes];
+      const uint64_t sequence =
+          ooos::wire::Read64(value + kOofsV2ReceiptFingerprintBytes + 1);
+      if ((outcome != 1 && outcome != 2) || sequence == 0)
+        return OofsDiskStatus::kMalformed;
     }
     if (level != 0) {
       const uint64_t child = ooos::wire::Read64(item + key_bytes);

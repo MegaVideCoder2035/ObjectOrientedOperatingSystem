@@ -178,6 +178,13 @@ bool ValidName(const uint8_t* name, uint8_t length) {
 
 int CompareKey(OofsV2TreeKind kind, const uint8_t* left,
                const uint8_t* right) {
+  if (kind == OofsV2TreeKind::kReceipt) {
+    for (uint32_t index = 0; index < kOofsV2ReceiptKeyBytes; ++index) {
+      if (left[index] != right[index])
+        return left[index] < right[index] ? -1 : 1;
+    }
+    return 0;
+  }
   if (kind == OofsV2TreeKind::kObject || kind == OofsV2TreeKind::kBitmap) {
     const uint64_t a = ooos::wire::Read64(left);
     const uint64_t b = ooos::wire::Read64(right);
@@ -455,7 +462,6 @@ OofsVolumeStatus OofsVolume::Mount(
   if (transaction_id_ != 0) ClearTransaction();
   for (SaveReceipt& receipt : save_receipts_) receipt = SaveReceipt{};
   save_receipt_count_ = 0;
-  next_save_receipt_sequence_ = 1;
   read_blocks_ = read_blocks;
   write_blocks_ = write_blocks;
   flush_ = flush;
@@ -2930,13 +2936,14 @@ OofsVolumeStatus OofsVolume::BeginTransaction(
       workspace_->allocate == nullptr || workspace_->free == nullptr) {
     return OofsVolumeStatus::kInvalidArgument;
   }
-  for (const SaveReceipt& receipt : save_receipts_) {
-    if (!receipt.occupied) continue;
-    bool matches = true;
-    for (uint32_t index = 0; index < kOofsV2TransactionSaveIdBytes; ++index)
-      matches = matches && receipt.save_id[index] == save_id[index];
-    if (matches) return OofsVolumeStatus::kConflict;
-  }
+  uint8_t previous_fingerprint[kOofsV2SaveFingerprintBytes]{};
+  OofsSaveOutcome previous_outcome{};
+  const OofsVolumeStatus receipt_status =
+      QuerySave(save_id, previous_fingerprint, &previous_outcome);
+  if (receipt_status == OofsVolumeStatus::kOk)
+    return OofsVolumeStatus::kConflict;
+  if (receipt_status != OofsVolumeStatus::kOutcomeUnknown)
+    return receipt_status;
   transaction_id_ = transaction_id;
   for (uint32_t index = 0; index < kOofsV2TransactionSaveIdBytes; ++index)
     transaction_save_id_[index] = save_id[index];
@@ -3161,11 +3168,9 @@ OofsVolumeStatus OofsVolume::CommitTransaction(
     uint64_t transaction_id, const uint8_t* fingerprint) {
   if (transaction_id == 0 || transaction_id != transaction_id_)
     return OofsVolumeStatus::kInvalidArgument;
-  if (transaction_block_count_ == 0) {
-    RecordSaveReceipt(fingerprint, OofsSaveOutcome::kCommitted);
-    ClearTransaction();
-    return OofsVolumeStatus::kOk;
-  }
+  const OofsVolumeStatus receipt_status = PrepareSaveReceipt(
+      fingerprint, OofsSaveOutcome::kCommitted);
+  if (receipt_status != OofsVolumeStatus::kOk) return receipt_status;
   OofsMetadataPlan plan;
   if (plan.Initialize(volume_block_count_) != OofsMetadataPlanStatus::kOk)
     return OofsVolumeStatus::kTransactionTooLarge;
@@ -3175,6 +3180,10 @@ OofsVolumeStatus OofsVolume::CommitTransaction(
         OofsMetadataPlanStatus::kOk) {
       return OofsVolumeStatus::kTransactionTooLarge;
     }
+  }
+  if (plan.count() == 0) {
+    ClearTransaction();
+    return RefreshReader();
   }
   const OofsVolumeStatus status = MapJournalStatus(journal_.Commit(plan));
   if (status != OofsVolumeStatus::kOk) {
@@ -3186,7 +3195,6 @@ OofsVolumeStatus OofsVolume::CommitTransaction(
     return refreshed == OofsVolumeStatus::kOk ? status
                                                : OofsVolumeStatus::kOutcomeUnknown;
   }
-  RecordSaveReceipt(fingerprint, OofsSaveOutcome::kCommitted);
   ClearTransaction();
   const OofsVolumeStatus refreshed = RefreshReader();
   return refreshed == OofsVolumeStatus::kOk ? OofsVolumeStatus::kOk
@@ -3197,59 +3205,326 @@ OofsVolumeStatus OofsVolume::AbortTransaction(
     uint64_t transaction_id, const uint8_t* fingerprint) {
   if (transaction_id == 0 || transaction_id != transaction_id_)
     return OofsVolumeStatus::kInvalidArgument;
-  RecordSaveReceipt(fingerprint, OofsSaveOutcome::kAborted);
-  ClearTransaction();
-  return RefreshReader();
-}
-
-void OofsVolume::RecordSaveReceipt(const uint8_t* fingerprint,
-                                   OofsSaveOutcome outcome) {
-  if (fingerprint == nullptr) return;
-  uint32_t slot = kOofsV2MaximumSaveReceipts;
-  if (save_receipt_count_ < kOofsV2MaximumSaveReceipts) {
-    for (uint32_t index = 0; index < kOofsV2MaximumSaveReceipts; ++index) {
-      if (!save_receipts_[index].occupied) {
-        slot = index;
-        break;
-      }
-    }
-  } else {
-    slot = 0;
-    for (uint32_t index = 1; index < kOofsV2MaximumSaveReceipts; ++index) {
-      if (save_receipts_[index].sequence < save_receipts_[slot].sequence)
-        slot = index;
+  OofsMetadataPlan plan;
+  if (plan.Initialize(volume_block_count_) != OofsMetadataPlanStatus::kOk)
+    return OofsVolumeStatus::kTransactionTooLarge;
+  const uint32_t staged_block_count = transaction_block_count_;
+  transaction_block_count_ = 0;
+  const OofsVolumeStatus receipt_status = PrepareSaveReceipt(
+      fingerprint, OofsSaveOutcome::kAborted);
+  if (receipt_status != OofsVolumeStatus::kOk) {
+    transaction_block_count_ = staged_block_count;
+    return receipt_status;
+  }
+  for (uint32_t index = 0; index < transaction_block_count_; ++index) {
+    if (plan.AddReplacement(transaction_blocks_[index].home_block,
+                            transaction_blocks_[index].image) !=
+        OofsMetadataPlanStatus::kOk) {
+      return OofsVolumeStatus::kTransactionTooLarge;
     }
   }
-  if (slot == kOofsV2MaximumSaveReceipts) return;
+  if (plan.count() != 0) {
+    const OofsVolumeStatus commit = MapJournalStatus(journal_.Commit(plan));
+    if (commit != OofsVolumeStatus::kOk) {
+      const OofsJournalStatus recovered = journal_.Recover();
+      ClearTransaction();
+      if (recovered != OofsJournalStatus::kOk)
+        return OofsVolumeStatus::kOutcomeUnknown;
+      const OofsVolumeStatus refreshed = RefreshReader();
+      return refreshed == OofsVolumeStatus::kOk
+                 ? commit
+                 : OofsVolumeStatus::kOutcomeUnknown;
+    }
+  }
+  ClearTransaction();
+  const OofsVolumeStatus refreshed = RefreshReader();
+  return refreshed == OofsVolumeStatus::kOk ? OofsVolumeStatus::kOk
+                                             : OofsVolumeStatus::kOutcomeUnknown;
+}
+
+OofsVolumeStatus OofsVolume::LoadSaveReceipts(
+    const OofsV2RootCatalogView& catalog, uint64_t catalog_generation) {
+  save_receipt_count_ = 0;
+  if (catalog.receipt_root == 0) return OofsVolumeStatus::kUnsupported;
+  uint64_t current = catalog.receipt_root;
+  OofsV2BtreePageView page{};
+  for (uint32_t depth = 0; depth < kOofsV2MaximumTreeDepth; ++depth) {
+    if (!ReadVolumeBlock(current, scratch_))
+      return OofsVolumeStatus::kIoError;
+    if (DecodeOofsV2BtreePage(scratch_, current, volume_block_count_,
+                              catalog_generation, OofsV2TreeKind::kReceipt,
+                              &page) != OofsDiskStatus::kOk) {
+      return OofsVolumeStatus::kMalformed;
+    }
+    if (page.level == 0) break;
+    current = page.first_child;
+    if (depth + 1 == kOofsV2MaximumTreeDepth)
+      return OofsVolumeStatus::kMalformed;
+  }
+
+  uint32_t leaves_visited = 0;
+  while (true) {
+    if (leaves_visited == 2) return OofsVolumeStatus::kMalformed;
+    ++leaves_visited;
+    if (!ReadVolumeBlock(current, scratch_))
+      return OofsVolumeStatus::kIoError;
+    if (DecodeOofsV2BtreePage(scratch_, current, volume_block_count_,
+                              catalog_generation, OofsV2TreeKind::kReceipt,
+                              &page) != OofsDiskStatus::kOk ||
+        page.level != 0) {
+      return OofsVolumeStatus::kMalformed;
+    }
+    for (uint32_t index = 0; index < page.entry_count; ++index) {
+      if (save_receipt_count_ == kOofsV2MaximumSaveReceipts)
+        return OofsVolumeStatus::kMalformed;
+      const uint8_t* entry = page.entries + index * page.entry_stride;
+      SaveReceipt& receipt = save_receipts_[save_receipt_count_];
+      receipt.occupied = true;
+      for (uint32_t byte = 0; byte < kOofsV2TransactionSaveIdBytes; ++byte)
+        receipt.save_id[byte] = entry[byte];
+      const uint8_t* value = entry + kOofsV2ReceiptKeyBytes;
+      for (uint32_t byte = 0; byte < kOofsV2SaveFingerprintBytes; ++byte)
+        receipt.fingerprint[byte] = value[byte];
+      receipt.outcome = static_cast<OofsSaveOutcome>(
+          value[kOofsV2SaveFingerprintBytes]);
+      receipt.sequence = ooos::wire::Read64(
+          value + kOofsV2SaveFingerprintBytes + sizeof(uint8_t));
+      for (uint32_t prior = 0; prior < save_receipt_count_; ++prior) {
+        if (save_receipts_[prior].sequence == receipt.sequence)
+          return OofsVolumeStatus::kMalformed;
+        bool duplicate_id = true;
+        for (uint32_t byte = 0; byte < kOofsV2TransactionSaveIdBytes; ++byte)
+          duplicate_id = duplicate_id &&
+                         save_receipts_[prior].save_id[byte] == receipt.save_id[byte];
+        if (duplicate_id) return OofsVolumeStatus::kMalformed;
+      }
+      ++save_receipt_count_;
+    }
+    if (page.right_sibling == 0) break;
+    current = page.right_sibling;
+  }
+  return OofsVolumeStatus::kOk;
+}
+
+OofsVolumeStatus OofsVolume::PrepareSaveReceipt(
+    const uint8_t* fingerprint, OofsSaveOutcome outcome) {
+  if (fingerprint == nullptr) return OofsVolumeStatus::kOk;
+  if (transaction_id_ == 0)
+    return OofsVolumeStatus::kInvalidArgument;
+  MutationBuffer<uint8_t> catalog_buffer(workspace_);
+  MutationBuffer<uint8_t> left_buffer(workspace_);
+  MutationBuffer<uint8_t> right_buffer(workspace_);
+  MutationBuffer<uint8_t> root_buffer(workspace_);
+  if (!catalog_buffer.Initialize(kOofsV2FilesystemBlockBytes) ||
+      !left_buffer.Initialize(kOofsV2FilesystemBlockBytes)) {
+    return OofsVolumeStatus::kNoSpace;
+  }
+  uint8_t* catalog_image = catalog_buffer.begin();
+  if (!ReadVolumeBlock(kOofsV2RootCatalogBlock, catalog_image))
+    return OofsVolumeStatus::kIoError;
+  OofsV2RootCatalogView catalog{};
+  if (DecodeOofsV2RootCatalog(catalog_image, volume_block_count_, &catalog) !=
+      OofsDiskStatus::kOk) {
+    return OofsVolumeStatus::kMalformed;
+  }
+  const OofsVolumeStatus loaded =
+      LoadSaveReceipts(catalog, catalog.generation);
+  if (loaded != OofsVolumeStatus::kOk) return loaded;
+
+  for (uint32_t index = 0; index < save_receipt_count_; ++index) {
+    bool matches = true;
+    for (uint32_t byte = 0; byte < kOofsV2TransactionSaveIdBytes; ++byte)
+      matches = matches &&
+                save_receipts_[index].save_id[byte] == transaction_save_id_[byte];
+    if (matches) return OofsVolumeStatus::kConflict;
+  }
+  if (catalog.generation == UINT64_MAX)
+    return OofsVolumeStatus::kNoSpace;
+
+  uint64_t greatest_sequence = 0;
+  for (uint32_t index = 0; index < save_receipt_count_; ++index)
+    if (save_receipts_[index].sequence > greatest_sequence)
+      greatest_sequence = save_receipts_[index].sequence;
+  if (greatest_sequence == UINT64_MAX) {
+    for (uint32_t index = 0; index < save_receipt_count_; ++index) {
+      uint32_t rank = 1;
+      for (uint32_t other = 0; other < save_receipt_count_; ++other)
+        rank += save_receipts_[other].sequence < save_receipts_[index].sequence;
+      save_receipts_[index].sequence = rank;
+    }
+    greatest_sequence = save_receipt_count_;
+  }
+
+  uint32_t slot = save_receipt_count_;
+  if (slot == kOofsV2MaximumSaveReceipts) {
+    slot = 0;
+    for (uint32_t index = 1; index < save_receipt_count_; ++index)
+      if (save_receipts_[index].sequence < save_receipts_[slot].sequence)
+        slot = index;
+  } else {
+    ++save_receipt_count_;
+  }
   SaveReceipt& receipt = save_receipts_[slot];
   receipt.occupied = true;
-  for (uint32_t index = 0; index < kOofsV2TransactionSaveIdBytes; ++index)
-    receipt.save_id[index] = transaction_save_id_[index];
-  for (uint32_t index = 0; index < kOofsV2SaveFingerprintBytes; ++index)
-    receipt.fingerprint[index] = fingerprint[index];
+  for (uint32_t byte = 0; byte < kOofsV2TransactionSaveIdBytes; ++byte)
+    receipt.save_id[byte] = transaction_save_id_[byte];
+  for (uint32_t byte = 0; byte < kOofsV2SaveFingerprintBytes; ++byte)
+    receipt.fingerprint[byte] = fingerprint[byte];
   receipt.outcome = outcome;
-  receipt.sequence = next_save_receipt_sequence_;
-  if (next_save_receipt_sequence_ != UINT64_MAX)
-    ++next_save_receipt_sequence_;
-  if (save_receipt_count_ < kOofsV2MaximumSaveReceipts)
-    ++save_receipt_count_;
+  receipt.sequence = greatest_sequence + 1;
+
+  for (uint32_t index = 1; index < save_receipt_count_; ++index) {
+    SaveReceipt value = save_receipts_[index];
+    uint32_t position = index;
+    while (position != 0) {
+      int order = 0;
+      for (uint32_t byte = 0; byte < kOofsV2TransactionSaveIdBytes; ++byte) {
+        if (save_receipts_[position - 1].save_id[byte] == value.save_id[byte])
+          continue;
+        order = save_receipts_[position - 1].save_id[byte] < value.save_id[byte]
+                    ? -1
+                    : 1;
+        break;
+      }
+      if (order <= 0) break;
+      save_receipts_[position] = save_receipts_[position - 1];
+      --position;
+    }
+    save_receipts_[position] = value;
+  }
+
+  const uint64_t next_generation = catalog.generation + 1;
+  ooos::wire::Write16(catalog_image + 6, kOofsV2RootCatalogHeaderBytes);
+  ooos::wire::Write64(catalog_image + 8, next_generation);
+  const bool split = save_receipt_count_ > kOofsV2ReceiptLeafCapacity;
+  if (split &&
+      (!right_buffer.Initialize(kOofsV2FilesystemBlockBytes) ||
+       !root_buffer.Initialize(kOofsV2FilesystemBlockBytes))) {
+    return OofsVolumeStatus::kNoSpace;
+  }
+  const uint32_t left_count = split ? save_receipt_count_ / 2
+                                    : save_receipt_count_;
+  const uint32_t right_count = save_receipt_count_ - left_count;
+  auto initialize_page = [next_generation](uint8_t* image, uint8_t level,
+                                            uint16_t count, uint64_t sibling,
+                                            uint64_t first_child) {
+    for (uint32_t byte = 0; byte < kOofsV2FilesystemBlockBytes; ++byte)
+      image[byte] = 0;
+    image[0] = 'O'; image[1] = 'O'; image[2] = 'B'; image[3] = 'T';
+    ooos::wire::Write16(image + 4, kOofsV2FormatVersion);
+    image[6] = static_cast<uint8_t>(OofsV2TreeKind::kReceipt);
+    image[7] = level;
+    ooos::wire::Write16(image + 8, count);
+    ooos::wire::Write16(image + 10, kOofsV2ReceiptKeyBytes);
+    ooos::wire::Write16(image + 12,
+                        level == 0 ? kOofsV2ReceiptValueBytes : 0);
+    ooos::wire::Write64(image + 16, next_generation);
+    ooos::wire::Write64(image + 24, sibling);
+    ooos::wire::Write64(image + 32, first_child);
+  };
+  auto write_leaf_entries = [this](uint8_t* image, uint32_t first,
+                                    uint32_t count) {
+    uint8_t* entries = image + kOofsV2BtreePageHeaderBytes;
+    const uint32_t stride = kOofsV2ReceiptKeyBytes + kOofsV2ReceiptValueBytes;
+    for (uint32_t index = 0; index < count; ++index) {
+      const SaveReceipt& source = save_receipts_[first + index];
+      uint8_t* destination = entries + index * stride;
+      for (uint32_t byte = 0; byte < kOofsV2TransactionSaveIdBytes; ++byte)
+        destination[byte] = source.save_id[byte];
+      uint8_t* value = destination + kOofsV2ReceiptKeyBytes;
+      for (uint32_t byte = 0; byte < kOofsV2SaveFingerprintBytes; ++byte)
+        value[byte] = source.fingerprint[byte];
+      value[kOofsV2SaveFingerprintBytes] =
+          static_cast<uint8_t>(source.outcome);
+      ooos::wire::Write64(
+          value + kOofsV2SaveFingerprintBytes + sizeof(uint8_t),
+          source.sequence);
+    }
+  };
+  initialize_page(left_buffer.begin(), 0, static_cast<uint16_t>(left_count),
+                  split ? kOofsV2ReceiptRightLeafBlock : 0, 0);
+  write_leaf_entries(left_buffer.begin(), 0, left_count);
+  if (split) {
+    initialize_page(right_buffer.begin(), 0,
+                    static_cast<uint16_t>(right_count), 0, 0);
+    write_leaf_entries(right_buffer.begin(), left_count, right_count);
+    initialize_page(root_buffer.begin(), 1, 1, 0,
+                    kOofsV2ReceiptLeafBlock);
+    uint8_t* separator = root_buffer.begin() + kOofsV2BtreePageHeaderBytes;
+    for (uint32_t byte = 0; byte < kOofsV2ReceiptKeyBytes; ++byte)
+      separator[byte] = save_receipts_[left_count].save_id[byte];
+    ooos::wire::Write64(separator + kOofsV2ReceiptKeyBytes,
+                        kOofsV2ReceiptRightLeafBlock);
+    catalog.receipt_root = kOofsV2ReceiptRootBlock;
+    ooos::wire::Write64(catalog_image + 56, catalog.receipt_root);
+  } else {
+    catalog.receipt_root = kOofsV2ReceiptLeafBlock;
+  }
+
+  ooos::wire::Write64(catalog_image + 8, next_generation);
+  OofsMetadataPlan receipt_plan;
+  if (receipt_plan.Initialize(volume_block_count_) !=
+      OofsMetadataPlanStatus::kOk) {
+    return OofsVolumeStatus::kTransactionTooLarge;
+  }
+  if (receipt_plan.AddReplacement(kOofsV2RootCatalogBlock, catalog_image) !=
+          OofsMetadataPlanStatus::kOk ||
+      receipt_plan.AddReplacement(kOofsV2ReceiptLeafBlock, left_buffer.begin()) !=
+          OofsMetadataPlanStatus::kOk ||
+      (split &&
+       (receipt_plan.AddReplacement(kOofsV2ReceiptRightLeafBlock,
+                                    right_buffer.begin()) !=
+            OofsMetadataPlanStatus::kOk ||
+        receipt_plan.AddReplacement(kOofsV2ReceiptRootBlock,
+                                    root_buffer.begin()) !=
+            OofsMetadataPlanStatus::kOk))) {
+    return OofsVolumeStatus::kTransactionTooLarge;
+  }
+  return StageMetadataPlan(receipt_plan);
 }
 
 OofsVolumeStatus OofsVolume::QuerySave(
     const uint8_t* save_id, uint8_t* fingerprint,
-    OofsSaveOutcome* outcome) const {
+    OofsSaveOutcome* outcome) {
   if (save_id == nullptr || fingerprint == nullptr || outcome == nullptr)
     return OofsVolumeStatus::kInvalidArgument;
-  for (const SaveReceipt& receipt : save_receipts_) {
-    if (!receipt.occupied) continue;
-    bool matches = true;
-    for (uint32_t index = 0; index < kOofsV2TransactionSaveIdBytes; ++index)
-      matches = matches && receipt.save_id[index] == save_id[index];
-    if (!matches) continue;
-    for (uint32_t index = 0; index < kOofsV2SaveFingerprintBytes; ++index)
-      fingerprint[index] = receipt.fingerprint[index];
-    *outcome = receipt.outcome;
-    return OofsVolumeStatus::kOk;
+  if (!mounted() || !ReadVolumeBlock(kOofsV2RootCatalogBlock, scratch_))
+    return OofsVolumeStatus::kIoError;
+  OofsV2RootCatalogView catalog{};
+  if (DecodeOofsV2RootCatalog(scratch_, volume_block_count_, &catalog) !=
+      OofsDiskStatus::kOk) {
+    return OofsVolumeStatus::kMalformed;
+  }
+  if (catalog.receipt_root == 0) return OofsVolumeStatus::kOutcomeUnknown;
+  uint64_t leaf_block = 0;
+  if (!FindLeaf(catalog.receipt_root, OofsV2TreeKind::kReceipt, save_id,
+                kOofsV2TransactionSaveIdBytes, &leaf_block, scratch_)) {
+    return OofsVolumeStatus::kMalformed;
+  }
+  OofsV2BtreePageView page{};
+  if (DecodeOofsV2BtreePage(scratch_, leaf_block, volume_block_count_,
+                            catalog.generation, OofsV2TreeKind::kReceipt,
+                            &page) != OofsDiskStatus::kOk ||
+      page.level != 0) {
+    return OofsVolumeStatus::kMalformed;
+  }
+  for (uint32_t index = 0; index < page.entry_count; ++index) {
+    const uint8_t* entry = page.entries + index * page.entry_stride;
+    int order = 0;
+    for (uint32_t byte = 0; byte < kOofsV2TransactionSaveIdBytes; ++byte) {
+      if (entry[byte] == save_id[byte]) continue;
+      order = entry[byte] < save_id[byte] ? -1 : 1;
+      break;
+    }
+    if (order == 0) {
+      const uint8_t* value = entry + kOofsV2ReceiptKeyBytes;
+      for (uint32_t byte = 0; byte < kOofsV2SaveFingerprintBytes; ++byte)
+        fingerprint[byte] = value[byte];
+      *outcome = static_cast<OofsSaveOutcome>(
+          value[kOofsV2SaveFingerprintBytes]);
+      return OofsVolumeStatus::kOk;
+    }
+    if (order > 0) break;
   }
   return OofsVolumeStatus::kOutcomeUnknown;
 }

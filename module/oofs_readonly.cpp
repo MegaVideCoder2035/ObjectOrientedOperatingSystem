@@ -115,6 +115,12 @@ OofsReadOnlyStatus OofsReadOnlyVolume::Mount(
                       OofsV2TreeKind::kBitmap, &bitmap_root);
     if (status != OofsReadOnlyStatus::kOk) return status;
   }
+  if (catalog_.receipt_root != 0) {
+    OofsV2BtreePageView receipt_root{};
+    status = ReadPage(catalog_.receipt_root, OofsV2TreeKind::kReceipt,
+                      &receipt_root);
+    if (status != OofsReadOnlyStatus::kOk) return status;
+  }
 
   OofsV2ObjectView root{};
   status = ReadObject(1, &root);
@@ -177,6 +183,13 @@ OofsReadOnlyStatus OofsReadOnlyVolume::ReadPage(
 
 int OofsReadOnlyVolume::CompareKey(OofsV2TreeKind kind, const uint8_t* left,
                                    const uint8_t* right) const {
+  if (kind == OofsV2TreeKind::kReceipt) {
+    for (uint32_t index = 0; index < kOofsV2ReceiptKeyBytes; ++index) {
+      if (left[index] != right[index])
+        return left[index] < right[index] ? -1 : 1;
+    }
+    return 0;
+  }
   if (kind == OofsV2TreeKind::kObject) {
     const uint64_t left_id = ooos::wire::Read64(left);
     const uint64_t right_id = ooos::wire::Read64(right);

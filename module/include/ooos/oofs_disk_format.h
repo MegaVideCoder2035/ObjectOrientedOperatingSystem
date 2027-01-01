@@ -22,6 +22,19 @@ constexpr uint32_t kOofsV2ExtentLeafCapacity =
     (kOofsV2ExtentKeyBytes + kOofsV2ExtentValueBytes);
 constexpr uint32_t kOofsV2BitmapKeyBytes = 8;
 constexpr uint32_t kOofsV2BitmapValueBytes = 8;
+constexpr uint32_t kOofsV2ReceiptKeyBytes = 16;
+constexpr uint32_t kOofsV2ReceiptFingerprintBytes = 16;
+constexpr uint32_t kOofsV2ReceiptValueBytes =
+    kOofsV2ReceiptFingerprintBytes + sizeof(uint8_t) + sizeof(uint64_t);
+constexpr uint64_t kOofsV2ReceiptLeafBlock = 21;
+constexpr uint64_t kOofsV2ReceiptRightLeafBlock = 22;
+constexpr uint64_t kOofsV2ReceiptRootBlock = 23;
+constexpr uint64_t kOofsV2FirstDynamicBlock = 24;
+constexpr uint64_t kOofsV2MinimumBlockCount =
+    kOofsV2FirstDynamicBlock + 2;
+constexpr uint32_t kOofsV2ReceiptLeafCapacity =
+    (kOofsV2FilesystemBlockBytes - kOofsV2BtreePageHeaderBytes) /
+    (kOofsV2ReceiptKeyBytes + kOofsV2ReceiptValueBytes);
 constexpr uint32_t kOofsV2BitmapIndexCapacity =
     (kOofsV2FilesystemBlockBytes - kOofsV2BtreePageHeaderBytes) /
     (kOofsV2BitmapKeyBytes + kOofsV2BitmapValueBytes);
