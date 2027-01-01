@@ -283,8 +283,10 @@ field rules. SetPermissions is admitted only from the trusted VFS peer and
 updates only `oo.permissions`. Set/Patch payloads fit within the 16 KiB frame
 limit; larger byte
 fields use WriteRange. Save-ID, empty, and OOFS mount-parameter helpers are
-also encoded. Full transaction state and receipt semantics remain in `oofs.md`
-and are not implemented by this codec.
+also encoded. The codec supplies framing and payload validation. The OOFS
+service now stages a single transaction per volume, checks object revisions and
+name misses, supports Abort, and commits a merged metadata plan. The VFS client
+dispatcher and durable receipt semantics remain as described in `oofs.md`.
 
 The common envelope and enum values are encoded in
 `module/protocols/filesystem_v2_protocol.cpp`. VFS now admits a v2 mount only

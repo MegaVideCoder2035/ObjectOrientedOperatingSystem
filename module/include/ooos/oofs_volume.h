@@ -11,6 +11,7 @@ namespace ooos::module {
 constexpr uint32_t kOofsV2MutationFixedMetadataImageCount = 3;
 constexpr uint32_t kOofsV2MutationMaximumBitmapStates =
     kOofsV2JournalMaximumImages - kOofsV2MutationFixedMetadataImageCount;
+constexpr uint32_t kOofsV2TransactionSaveIdBytes = 16;
 
 using OofsAllocateMutationMemory = void* (*)(void* context, uint64_t size);
 using OofsFreeMutationMemory = void (*)(void* context, void* memory,
@@ -138,6 +139,20 @@ class OofsVolume {
   OofsVolumeStatus Remove(uint64_t parent_id, const uint8_t* name,
                           uint8_t name_length, uint64_t object_id,
                           uint64_t expected_revision);
+  OofsVolumeStatus BeginTransaction(
+      uint64_t transaction_id,
+      const uint8_t save_id[kOofsV2TransactionSaveIdBytes]);
+  OofsVolumeStatus ExpectTransactionObject(uint64_t transaction_id,
+                                           uint64_t object_id,
+                                           uint64_t expected_revision);
+  OofsVolumeStatus ExpectTransactionName(
+      uint64_t transaction_id, uint64_t parent_id, const uint8_t* name,
+      uint8_t name_length, uint64_t expected_parent_revision);
+  OofsVolumeStatus CommitTransaction(uint64_t transaction_id);
+  OofsVolumeStatus AbortTransaction(uint64_t transaction_id);
+  bool transaction_active() const { return transaction_id_ != 0; }
+  uint64_t transaction_id() const { return transaction_id_; }
+  const uint8_t* transaction_save_id() const { return transaction_save_id_; }
   void SetMutationWorkspace(OofsMutationWorkspace* workspace) {
     workspace_ = workspace;
   }
@@ -145,8 +160,16 @@ class OofsVolume {
   bool mounted() const { return reader_.mounted(); }
 
  private:
+  struct StagedMetadataBlock {
+    uint64_t home_block;
+    uint8_t image[kOofsV2FilesystemBlockBytes];
+  };
+
   static bool JournalReadBlock(void* context, uint64_t block,
                                uint8_t* output);
+  static bool ReadReaderBlocks(void* context, uint64_t first_block,
+                               uint32_t block_count, uint8_t* output,
+                               uint32_t capacity);
   static bool JournalWriteBlock(void* context, uint64_t block,
                                 const uint8_t* input);
   static bool JournalFlush(void* context);
@@ -180,6 +203,9 @@ class OofsVolume {
                                    const uint8_t* remove_name = nullptr,
                                   uint8_t remove_name_length = 0,
                                   bool metadata_update = false);
+  OofsVolumeStatus CommitMetadataPlan(const OofsMetadataPlan& plan);
+  OofsVolumeStatus StageMetadataPlan(const OofsMetadataPlan& plan);
+  void ClearTransaction();
   OofsVolumeStatus RefreshReader();
 
   OofsReadDeviceBlocks read_blocks_ = nullptr;
@@ -199,6 +225,11 @@ class OofsVolume {
   // The serialized service supplies one heap-backed workspace shared by its
   // mounted volumes. It remains valid until the service exits.
   OofsMutationWorkspace* workspace_ = nullptr;
+  uint64_t transaction_id_ = 0;
+  uint8_t transaction_save_id_[kOofsV2TransactionSaveIdBytes]{};
+  StagedMetadataBlock* transaction_blocks_ = nullptr;
+  uint32_t transaction_block_count_ = 0;
+  uint32_t transaction_block_capacity_ = 0;
 };
 
 }  // namespace ooos::module

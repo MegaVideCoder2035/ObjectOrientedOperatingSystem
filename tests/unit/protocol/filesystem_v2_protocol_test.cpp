@@ -137,7 +137,7 @@ int RemoveRequiresAValidComponentPayload() {
   return 0;
 }
 
-int FieldOperationsRejectUnsupportedTransactions() {
+int FieldOperationsCarryTransactionIds() {
   const uint8_t field_name[] = {'x'};
   const uint8_t value[] = {1, 1, 0, 0, 0, 1};
   uint8_t payload[32]{};
@@ -169,7 +169,7 @@ int FieldOperationsRejectUnsupportedTransactions() {
              FilesystemV2CodecStatus::kOk);
   request.transaction_id = 7;
   OOOS_CHECK(ValidateFilesystemV2Request(request) ==
-             FilesystemV2CodecStatus::kInvalidFrame);
+             FilesystemV2CodecStatus::kOk);
   return 0;
 }
 
@@ -192,6 +192,15 @@ int SetPermissionsRequiresManagedFieldAndRevision() {
   request.payload_length = payload_length;
   OOOS_CHECK(ValidateFilesystemV2Request(request) ==
              FilesystemV2CodecStatus::kOk);
+  uint8_t frame[kFilesystemV2MaximumMessageBytes]{};
+  uint32_t frame_length = 0;
+  OOOS_CHECK(EncodeFilesystemV2Request(request, frame, sizeof(frame),
+                                       &frame_length) ==
+             FilesystemV2CodecStatus::kOk);
+  FilesystemV2Request decoded{};
+  OOOS_CHECK(DecodeFilesystemV2Request(frame, frame_length, &decoded) ==
+             FilesystemV2CodecStatus::kOk);
+  OOOS_CHECK(decoded.operation == FilesystemV2Operation::kSetPermissions);
   request.operation = FilesystemV2Operation::kSet;
   OOOS_CHECK(ValidateFilesystemV2Request(request) ==
              FilesystemV2CodecStatus::kOk);
@@ -287,8 +296,8 @@ int main() {
        MovePayloadCarriesBothNamesAndDestinationParent},
       {"filesystem_v2.remove_carries_component",
        RemoveRequiresAValidComponentPayload},
-      {"filesystem_v2.field_operations_reject_transactions",
-       FieldOperationsRejectUnsupportedTransactions},
+      {"filesystem_v2.field_operations_carry_transactions",
+       FieldOperationsCarryTransactionIds},
       {"filesystem_v2.set_permissions_is_revision_checked",
        SetPermissionsRequiresManagedFieldAndRevision},
       {"filesystem_v2.transaction_envelope_validates_save_and_expect",

@@ -452,6 +452,7 @@ OofsVolumeStatus OofsVolume::Mount(
     return OofsVolumeStatus::kInvalidArgument;
   }
   if (!flush(context)) return OofsVolumeStatus::kUnsupported;
+  if (transaction_id_ != 0) ClearTransaction();
   read_blocks_ = read_blocks;
   write_blocks_ = write_blocks;
   flush_ = flush;
@@ -482,7 +483,7 @@ OofsVolumeStatus OofsVolume::Mount(
       return MapJournalStatus(journal_status);
   }
   const OofsReadOnlyStatus read_status = reader_.Mount(
-      read_blocks_, context_, device_first_block_, device_block_count_,
+      ReadReaderBlocks, this, device_first_block_, device_block_count_,
       device_block_size_, partition_first_block_, partition_block_count_);
   return MapReaderStatus(read_status);
 }
@@ -490,6 +491,64 @@ OofsVolumeStatus OofsVolume::Mount(
 bool OofsVolume::JournalReadBlock(void* context, uint64_t block,
                                   uint8_t* output) {
   return static_cast<OofsVolume*>(context)->ReadVolumeBlock(block, output);
+}
+
+bool OofsVolume::ReadReaderBlocks(void* context, uint64_t first_block,
+                                  uint32_t block_count, uint8_t* output,
+                                  uint32_t capacity) {
+  auto* volume = static_cast<OofsVolume*>(context);
+  if (volume == nullptr || volume->read_blocks_ == nullptr || output == nullptr ||
+      block_count == 0 || volume->device_block_size_ == 0 ||
+      block_count > capacity / volume->device_block_size_ ||
+      first_block > UINT64_MAX - block_count) {
+    return false;
+  }
+  if (!volume->read_blocks_(volume->context_, first_block, block_count, output,
+                            capacity)) {
+    return false;
+  }
+  const uint64_t request_bytes =
+      static_cast<uint64_t>(block_count) * volume->device_block_size_;
+  const uint64_t request_end = first_block + block_count;
+  for (uint32_t index = 0; index < volume->transaction_block_count_; ++index) {
+    const uint64_t home_block = volume->transaction_blocks_[index].home_block;
+    if (home_block > UINT64_MAX / volume->device_blocks_per_oofs_block_)
+      return false;
+    const uint64_t relative = home_block * volume->device_blocks_per_oofs_block_;
+    if (volume->partition_first_block_ > UINT64_MAX - relative ||
+        volume->device_first_block_ >
+            UINT64_MAX - volume->partition_first_block_ - relative) {
+      return false;
+    }
+    const uint64_t staged_first = volume->device_first_block_ +
+                                  volume->partition_first_block_ + relative;
+    if (staged_first > UINT64_MAX - volume->device_blocks_per_oofs_block_)
+      return false;
+    const uint64_t staged_end =
+        staged_first + volume->device_blocks_per_oofs_block_;
+    const uint64_t overlap_first =
+        first_block > staged_first ? first_block : staged_first;
+    const uint64_t overlap_end = request_end < staged_end ? request_end
+                                                           : staged_end;
+    if (overlap_first >= overlap_end) continue;
+    const uint64_t output_offset =
+        (overlap_first - first_block) * volume->device_block_size_;
+    const uint64_t image_offset =
+        (overlap_first - staged_first) * volume->device_block_size_;
+    const uint64_t overlap_bytes =
+        (overlap_end - overlap_first) * volume->device_block_size_;
+    if (output_offset > request_bytes ||
+        overlap_bytes > request_bytes - output_offset ||
+        image_offset > kOofsV2FilesystemBlockBytes ||
+        overlap_bytes > kOofsV2FilesystemBlockBytes - image_offset) {
+      return false;
+    }
+    for (uint64_t byte = 0; byte < overlap_bytes; ++byte) {
+      output[output_offset + byte] =
+          volume->transaction_blocks_[index].image[image_offset + byte];
+    }
+  }
+  return true;
 }
 
 bool OofsVolume::JournalWriteBlock(void* context, uint64_t block,
@@ -507,6 +566,13 @@ bool OofsVolume::ReadVolumeBlock(uint64_t block, uint8_t* output) {
       block >= volume_block_count_ ||
       block > UINT64_MAX / device_blocks_per_oofs_block_) {
     return false;
+  }
+  for (uint32_t index = 0; index < transaction_block_count_; ++index) {
+    if (transaction_blocks_[index].home_block == block) {
+      for (uint32_t byte = 0; byte < kOofsV2FilesystemBlockBytes; ++byte)
+        output[byte] = transaction_blocks_[index].image[byte];
+      return true;
+    }
   }
   const uint64_t offset = block * device_blocks_per_oofs_block_;
   if (partition_first_block_ > UINT64_MAX - offset) return false;
@@ -2832,7 +2898,7 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
       return OofsVolumeStatus::kTransactionTooLarge;
     }
   }
-  const OofsVolumeStatus commit = MapJournalStatus(journal_.Commit(plan));
+  const OofsVolumeStatus commit = CommitMetadataPlan(plan);
   if (commit != OofsVolumeStatus::kOk) return commit;
   const OofsVolumeStatus refreshed = RefreshReader();
   if (refreshed != OofsVolumeStatus::kOk)
@@ -2844,8 +2910,197 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
 
 OofsVolumeStatus OofsVolume::RefreshReader() {
   return MapReaderStatus(reader_.Mount(
-      read_blocks_, context_, device_first_block_, device_block_count_,
+      ReadReaderBlocks, this, device_first_block_, device_block_count_,
       device_block_size_, partition_first_block_, partition_block_count_));
+}
+
+OofsVolumeStatus OofsVolume::BeginTransaction(
+    uint64_t transaction_id,
+    const uint8_t save_id[kOofsV2TransactionSaveIdBytes]) {
+  if (!mounted() || transaction_id == 0 || save_id == nullptr ||
+      transaction_id_ != 0 || workspace_ == nullptr ||
+      workspace_->allocate == nullptr || workspace_->free == nullptr) {
+    return OofsVolumeStatus::kInvalidArgument;
+  }
+  transaction_id_ = transaction_id;
+  for (uint32_t index = 0; index < kOofsV2TransactionSaveIdBytes; ++index)
+    transaction_save_id_[index] = save_id[index];
+  return OofsVolumeStatus::kOk;
+}
+
+OofsVolumeStatus OofsVolume::ExpectTransactionObject(
+    uint64_t transaction_id, uint64_t object_id,
+    uint64_t expected_revision) {
+  if (transaction_id == 0 || transaction_id != transaction_id_ ||
+      object_id == 0 || expected_revision == 0) {
+    return OofsVolumeStatus::kInvalidArgument;
+  }
+  uint64_t logical_size = 0;
+  uint64_t revision = 0;
+  const OofsReadOnlyStatus status =
+      reader_.MetadataInfo(object_id, &logical_size, &revision);
+  if (status != OofsReadOnlyStatus::kOk) return MapReaderStatus(status);
+  return revision == expected_revision ? OofsVolumeStatus::kOk
+                                       : OofsVolumeStatus::kConflict;
+}
+
+OofsVolumeStatus OofsVolume::ExpectTransactionName(
+    uint64_t transaction_id, uint64_t parent_id, const uint8_t* name,
+    uint8_t name_length, uint64_t expected_parent_revision) {
+  if (transaction_id == 0 || transaction_id != transaction_id_ ||
+      parent_id == 0 || expected_parent_revision == 0 ||
+      !ValidName(name, name_length)) {
+    return OofsVolumeStatus::kInvalidArgument;
+  }
+  uint64_t parent_size = 0;
+  uint64_t parent_revision = 0;
+  const OofsReadOnlyStatus info_status =
+      reader_.MetadataInfo(parent_id, &parent_size, &parent_revision);
+  if (info_status != OofsReadOnlyStatus::kOk)
+    return MapReaderStatus(info_status);
+  if (parent_revision != expected_parent_revision)
+    return OofsVolumeStatus::kConflict;
+  OofsReadOnlyEntry entry{};
+  const OofsReadOnlyStatus lookup_status =
+      reader_.Lookup(parent_id, name, name_length, &entry);
+  if (lookup_status == OofsReadOnlyStatus::kNotFound)
+    return OofsVolumeStatus::kOk;
+  return lookup_status == OofsReadOnlyStatus::kOk
+             ? OofsVolumeStatus::kConflict
+             : MapReaderStatus(lookup_status);
+}
+
+OofsVolumeStatus OofsVolume::StageMetadataPlan(const OofsMetadataPlan& plan) {
+  if (transaction_id_ == 0 || plan.volume_block_count() != volume_block_count_)
+    return OofsVolumeStatus::kInvalidArgument;
+
+  uint32_t additional_blocks = 0;
+  for (uint32_t index = 0; index < plan.count(); ++index) {
+    OofsMetadataReplacement replacement{};
+    if (plan.Get(index, &replacement) != OofsMetadataPlanStatus::kOk ||
+        replacement.image == nullptr) {
+      return OofsVolumeStatus::kInvalidArgument;
+    }
+    bool already_present = false;
+    for (uint32_t staged = 0; staged < transaction_block_count_; ++staged)
+      already_present |=
+          transaction_blocks_[staged].home_block == replacement.home_block;
+    if (!already_present) ++additional_blocks;
+  }
+  if (additional_blocks >
+      kOofsJournalMaximumMetadataBlocks - transaction_block_count_) {
+    return OofsVolumeStatus::kTransactionTooLarge;
+  }
+
+  const uint32_t required_capacity = transaction_block_count_ + additional_blocks;
+  if (required_capacity > transaction_block_capacity_) {
+    if (workspace_ == nullptr || workspace_->allocate == nullptr ||
+        workspace_->free == nullptr) {
+      return OofsVolumeStatus::kNoSpace;
+    }
+    const uint64_t bytes =
+        static_cast<uint64_t>(required_capacity) * sizeof(StagedMetadataBlock);
+    auto* replacement_blocks = static_cast<StagedMetadataBlock*>(
+        workspace_->allocate(workspace_->allocator_context, bytes));
+    if (replacement_blocks == nullptr) return OofsVolumeStatus::kNoSpace;
+    for (uint32_t index = 0; index < transaction_block_count_; ++index) {
+      replacement_blocks[index].home_block =
+          transaction_blocks_[index].home_block;
+      for (uint32_t byte = 0; byte < kOofsV2FilesystemBlockBytes; ++byte)
+        replacement_blocks[index].image[byte] =
+            transaction_blocks_[index].image[byte];
+    }
+    if (transaction_blocks_ != nullptr) {
+      const uint64_t previous_bytes =
+          static_cast<uint64_t>(transaction_block_capacity_) *
+          sizeof(StagedMetadataBlock);
+      workspace_->free(workspace_->allocator_context, transaction_blocks_,
+                       previous_bytes);
+    }
+    transaction_blocks_ = replacement_blocks;
+    transaction_block_capacity_ = required_capacity;
+  }
+
+  for (uint32_t index = 0; index < plan.count(); ++index) {
+    OofsMetadataReplacement replacement{};
+    if (plan.Get(index, &replacement) != OofsMetadataPlanStatus::kOk ||
+        replacement.image == nullptr) {
+      return OofsVolumeStatus::kInvalidArgument;
+    }
+    uint32_t staged = 0;
+    while (staged < transaction_block_count_ &&
+           transaction_blocks_[staged].home_block != replacement.home_block) {
+      ++staged;
+    }
+    if (staged == transaction_block_count_) {
+      transaction_blocks_[staged].home_block = replacement.home_block;
+      ++transaction_block_count_;
+    }
+    for (uint32_t byte = 0; byte < kOofsV2FilesystemBlockBytes; ++byte)
+      transaction_blocks_[staged].image[byte] = replacement.image[byte];
+  }
+  return OofsVolumeStatus::kOk;
+}
+
+OofsVolumeStatus OofsVolume::CommitMetadataPlan(const OofsMetadataPlan& plan) {
+  if (transaction_id_ != 0) return StageMetadataPlan(plan);
+  return MapJournalStatus(journal_.Commit(plan));
+}
+
+void OofsVolume::ClearTransaction() {
+  if (transaction_blocks_ != nullptr && workspace_ != nullptr &&
+      workspace_->free != nullptr) {
+    workspace_->free(
+        workspace_->allocator_context, transaction_blocks_,
+        static_cast<uint64_t>(transaction_block_capacity_) *
+            sizeof(StagedMetadataBlock));
+  }
+  transaction_blocks_ = nullptr;
+  transaction_block_count_ = 0;
+  transaction_block_capacity_ = 0;
+  transaction_id_ = 0;
+  for (uint32_t index = 0; index < kOofsV2TransactionSaveIdBytes; ++index)
+    transaction_save_id_[index] = 0;
+}
+
+OofsVolumeStatus OofsVolume::CommitTransaction(uint64_t transaction_id) {
+  if (transaction_id == 0 || transaction_id != transaction_id_)
+    return OofsVolumeStatus::kInvalidArgument;
+  if (transaction_block_count_ == 0) {
+    ClearTransaction();
+    return OofsVolumeStatus::kOk;
+  }
+  OofsMetadataPlan plan;
+  if (plan.Initialize(volume_block_count_) != OofsMetadataPlanStatus::kOk)
+    return OofsVolumeStatus::kTransactionTooLarge;
+  for (uint32_t index = 0; index < transaction_block_count_; ++index) {
+    if (plan.AddReplacement(transaction_blocks_[index].home_block,
+                            transaction_blocks_[index].image) !=
+        OofsMetadataPlanStatus::kOk) {
+      return OofsVolumeStatus::kTransactionTooLarge;
+    }
+  }
+  const OofsVolumeStatus status = MapJournalStatus(journal_.Commit(plan));
+  if (status != OofsVolumeStatus::kOk) {
+    const OofsJournalStatus recovered = journal_.Recover();
+    ClearTransaction();
+    if (recovered != OofsJournalStatus::kOk)
+      return OofsVolumeStatus::kOutcomeUnknown;
+    const OofsVolumeStatus refreshed = RefreshReader();
+    return refreshed == OofsVolumeStatus::kOk ? status
+                                               : OofsVolumeStatus::kOutcomeUnknown;
+  }
+  ClearTransaction();
+  const OofsVolumeStatus refreshed = RefreshReader();
+  return refreshed == OofsVolumeStatus::kOk ? OofsVolumeStatus::kOk
+                                             : OofsVolumeStatus::kOutcomeUnknown;
+}
+
+OofsVolumeStatus OofsVolume::AbortTransaction(uint64_t transaction_id) {
+  if (transaction_id == 0 || transaction_id != transaction_id_)
+    return OofsVolumeStatus::kInvalidArgument;
+  ClearTransaction();
+  return RefreshReader();
 }
 
 OofsVolumeStatus OofsVolume::CreateDirectory(
@@ -3453,7 +3708,7 @@ OofsVolumeStatus OofsVolume::CreateObject(
       return OofsVolumeStatus::kTransactionTooLarge;
     }
   }
-  OofsVolumeStatus status = MapJournalStatus(journal_.Commit(plan));
+  OofsVolumeStatus status = CommitMetadataPlan(plan);
   if (status != OofsVolumeStatus::kOk) return status;
   status = RefreshReader();
   if (status != OofsVolumeStatus::kOk) return OofsVolumeStatus::kOutcomeUnknown;
@@ -3676,7 +3931,7 @@ OofsVolumeStatus OofsVolume::Move(
            OofsMetadataPlanStatus::kOk)) {
     return OofsVolumeStatus::kTransactionTooLarge;
   }
-  OofsVolumeStatus status = MapJournalStatus(journal_.Commit(plan));
+  OofsVolumeStatus status = CommitMetadataPlan(plan);
   if (status != OofsVolumeStatus::kOk) return status;
   status = RefreshReader();
   if (status != OofsVolumeStatus::kOk) return OofsVolumeStatus::kOutcomeUnknown;

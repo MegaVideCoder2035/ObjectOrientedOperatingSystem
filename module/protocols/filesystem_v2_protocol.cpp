@@ -96,8 +96,8 @@ FilesystemV2CodecStatus DecodeFilesystemV2Request(
   if (input == nullptr || request == nullptr ||
       length < kFilesystemV2RequestHeaderBytes ||
       length > kFilesystemV2MaximumMessageBytes ||
-      input[0] != kFilesystemV2ProtocolVersion || input[5] < 1 ||
-      input[5] > static_cast<uint8_t>(FilesystemV2Operation::kSync)) {
+      input[0] != kFilesystemV2ProtocolVersion ||
+      !ValidOperation(static_cast<FilesystemV2Operation>(input[5]))) {
     return FilesystemV2CodecStatus::kMalformed;
   }
   const uint16_t payload_length = wire::Read16(input + 54);
@@ -262,8 +262,7 @@ FilesystemV2CodecStatus ValidateFilesystemV2Request(
     case FilesystemV2Operation::kSet: {
       FilesystemV2FieldRequest field{};
       if (request.object_id == 0 || request.parent_id != 0 ||
-          request.expected_revision == 0 || request.offset != 0 ||
-          request.transaction_id != 0) {
+          request.expected_revision == 0 || request.offset != 0) {
         return FilesystemV2CodecStatus::kInvalidFrame;
       }
       return DecodeFilesystemV2SetPayload(request.payload,

@@ -1,5 +1,6 @@
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 
@@ -620,6 +621,146 @@ int GetSetObjectMetadataFields() {
                                      encoded_value, sizeof(encoded_value), 2,
                                      &stale_revision) ==
              OofsVolumeStatus::kInvalidArgument);
+  return 0;
+}
+
+int OofsTransactionsStageCommitAndAbortAtomically() {
+  BuildImage();
+  OofsVolume volume;
+  volume.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                          kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  const uint8_t save_id[kOofsV2TransactionSaveIdBytes] = {
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+  const uint8_t directory_name[] = {'t', 'a', 'r', 'g', 'e', 't'};
+  uint64_t directory_id = 0;
+  uint64_t directory_revision = 0;
+  OOOS_CHECK(volume.CreateDirectory(1, directory_name,
+                                    sizeof(directory_name), &directory_id,
+                                    &directory_revision) ==
+             OofsVolumeStatus::kOk);
+  const uint8_t new_name[] = {'n', 'e', 'w'};
+  uint64_t new_object = 0;
+  uint64_t new_revision = 0;
+  OOOS_CHECK(volume.CreateFile(1, new_name, sizeof(new_name), &new_object,
+                               &new_revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(new_object != 0 && new_revision == 1);
+  const uint8_t field_name[] = {'x'};
+  const uint8_t first_value[] = {1, 1, 0, 0, 0, 1};
+  uint64_t revision = 0;
+  OOOS_CHECK(volume.BeginTransaction(17, save_id) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(volume.SetMetadataField(2, field_name, sizeof(field_name),
+                                     first_value, sizeof(first_value), 1,
+                                     &revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(volume.AbortTransaction(17) == OofsVolumeStatus::kOk);
+  uint8_t value[16]{};
+  uint32_t value_length = 0;
+  uint64_t observed_revision = 0;
+  OOOS_CHECK(volume.GetMetadataField(
+                 2, field_name, sizeof(field_name), value, sizeof(value),
+                 &value_length, &observed_revision) ==
+             OofsVolumeStatus::kNotFound);
+
+  OOOS_CHECK(volume.BeginTransaction(18, save_id) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(volume.ExpectTransactionObject(18, 2, 1) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(volume.ExpectTransactionObject(18, 2, 2) ==
+             OofsVolumeStatus::kConflict);
+  const uint8_t missing_name[] = {'m', 'i', 's', 's', 'i', 'n', 'g'};
+  OOOS_CHECK(volume.ExpectTransactionName(18, 1, missing_name,
+                                          sizeof(missing_name), 1) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(volume.ExpectTransactionName(18, 1, new_name, sizeof(new_name),
+                                          1) == OofsVolumeStatus::kConflict);
+  OOOS_CHECK(volume.SetMetadataField(2, field_name, sizeof(field_name),
+                                     first_value, sizeof(first_value), 1,
+                                     &revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(revision == 2);
+  OOOS_CHECK(volume.Move(1, new_name, sizeof(new_name), directory_id,
+                        new_name, sizeof(new_name), new_object, new_revision,
+                        &new_revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(new_revision == 2);
+
+  OofsVolume before_commit;
+  before_commit.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(before_commit.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                                 kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  OofsReadOnlyEntry entry{};
+  OOOS_CHECK(before_commit.Lookup(1, new_name, sizeof(new_name), &entry) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(before_commit.Lookup(directory_id, new_name, sizeof(new_name),
+                                  &entry) == OofsVolumeStatus::kNotFound);
+  OOOS_CHECK(volume.CommitTransaction(18) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(!volume.transaction_active());
+
+  OofsVolume reopened;
+  reopened.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(reopened.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                            kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(reopened.Lookup(1, new_name, sizeof(new_name), &entry) ==
+             OofsVolumeStatus::kNotFound);
+  OOOS_CHECK(reopened.Lookup(directory_id, new_name, sizeof(new_name), &entry) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(entry.object_id == new_object && entry.revision == 2);
+  OOOS_CHECK(reopened.GetMetadataField(
+                 2, field_name, sizeof(field_name), value, sizeof(value),
+                 &value_length, &observed_revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(observed_revision == 2 && value_length == sizeof(first_value));
+  for (uint32_t index = 0; index < value_length; ++index)
+    OOOS_CHECK(value[index] == first_value[index]);
+  return 0;
+}
+
+int OofsTransactionCommitRecoversAtJournalFlushBoundaries() {
+  const uint8_t field_name[] = {'x'};
+  const uint8_t value[] = {1, 1, 0, 0, 0, 1};
+  const uint8_t save_id[kOofsV2TransactionSaveIdBytes] = {
+      9, 8, 7, 6, 5, 4, 3, 2, 1, 2, 3, 4, 5, 6, 7, 8};
+  for (uint32_t failed_flush = 1; failed_flush <= 5; ++failed_flush) {
+    BuildImage();
+    OofsVolume volume;
+    volume.SetMutationWorkspace(MutationWorkspace());
+    OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                            kBlockCount, kBlockBytes, 0, kBlockCount) ==
+               OofsVolumeStatus::kOk);
+    OOOS_CHECK(volume.BeginTransaction(failed_flush, save_id) ==
+               OofsVolumeStatus::kOk);
+    uint64_t revision = 0;
+    OOOS_CHECK(volume.SetMetadataField(2, field_name, sizeof(field_name),
+                                       value, sizeof(value), 1, &revision) ==
+               OofsVolumeStatus::kOk);
+    g_flush_count = 0;
+    g_fail_flush_at = failed_flush;
+    const OofsVolumeStatus commit =
+        volume.CommitTransaction(failed_flush);
+    OOOS_CHECK(commit == (failed_flush == 2 ? OofsVolumeStatus::kIoError
+                                            : OofsVolumeStatus::kOutcomeUnknown));
+
+    g_fail_flush_at = 0;
+    g_flush_count = 0;
+    OofsVolume reopened;
+    reopened.SetMutationWorkspace(MutationWorkspace());
+    OOOS_CHECK(reopened.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                              kBlockCount, kBlockBytes, 0, kBlockCount) ==
+               OofsVolumeStatus::kOk);
+    uint8_t actual[16]{};
+    uint32_t actual_length = 0;
+    uint64_t observed_revision = 0;
+    const OofsVolumeStatus get = reopened.GetMetadataField(
+        2, field_name, sizeof(field_name), actual, sizeof(actual),
+        &actual_length, &observed_revision);
+    const bool new_state_durable = failed_flush >= 3;
+    OOOS_CHECK(get == (new_state_durable ? OofsVolumeStatus::kOk
+                                         : OofsVolumeStatus::kNotFound));
+    if (new_state_durable) {
+      OOOS_CHECK(observed_revision == 2 && actual_length == sizeof(value));
+      for (uint32_t index = 0; index < sizeof(value); ++index)
+        OOOS_CHECK(actual[index] == value[index]);
+    }
+  }
   return 0;
 }
 
@@ -1895,6 +2036,10 @@ int main() {
        SetObjectMetadataInlineExternalInlineAndRestart},
        {"oofs.get_set_object_metadata_fields",
         GetSetObjectMetadataFields},
+      {"oofs.transactions_stage_commit_and_abort_atomically",
+       OofsTransactionsStageCommitAndAbortAtomically},
+      {"oofs.transaction_commit_recovers_at_journal_flush_boundaries",
+       OofsTransactionCommitRecoversAtJournalFlushBoundaries},
        {"oofs.remove_object_with_external_metadata_atomically",
         RemoveObjectWithExternalMetadataAtomically},
       {"oofs.remove_object_across_extent_leaves_and_collapse_root",

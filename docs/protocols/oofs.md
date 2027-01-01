@@ -125,7 +125,7 @@ Existing wire formats stay unchanged:
 | Boundary | Existing contract | Proposed evolution |
 |---|---|---|
 | Client to VFS | Folder v3 handles namespace/create/mount; VFS file v1 reads 1–45 bytes by path. | Add object protocol v4 to the same VFS listener, identified by first byte 4. Keep v1/v3 parsers unchanged. |
-| VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | The v2 envelope, mount binding, local directory mapping, enumeration, lookup, range read, create-directory/file, write, and resize path are implemented. Field operations, general transactions, receipts, arbitrary 64-bit file sizes, and tree growth remain. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
+| VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | The v2 envelope, mount binding, local directory mapping, enumeration, lookup, range read, create-directory/file, write, resize, and field operations are implemented. The OOFS volume and service can stage mutations in one allocator-backed overlay, check object revisions and absent names, abort, and commit a merged journal plan. VFS has no client transaction dispatcher yet; durable save receipts, one revision advance per changed object, arbitrary 64-bit file sizes, and full integration remain. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
 | Driver to device | Block v1 supports geometry, read, write, flush, up to 8 logical blocks and 4096 bytes per transfer. | Require successful flush, exclusive writer control, and recovery from timed-out I/O for writable mounts. |
 | Legacy kernel service | `file_protocol.md` is transitional. | New operations never route through the kernel file service. |
 
@@ -732,6 +732,17 @@ record advances once. Failure before the commit marker leaves all objects
 unchanged. The save is admitted only if all distinct metadata images fit in
 the journal.
 
+The current OOFS volume stages journal metadata images in a dynamic overlay.
+Subsequent mutations read the overlay, while the underlying device remains on
+the old view. `Abort` discards it; `Commit` merges distinct home blocks and
+publishes them in one journal commit. The service implements Begin, object and
+name-miss Expect, Commit, and Abort, and fences reads and unrelated writes while
+a transaction is active. The VFS client protocol does not yet expose this path,
+save receipts are not persisted, and repeated updates to one object still need
+to be normalized to a single revision advance before the transaction contract
+is complete. Host tests cover staged metadata and Move, abort, remount, and
+failures at each journal flush boundary.
+
 - One publishing transaction per volume. Optional batches have a defined
   order and share one durability barrier; never split one save across commits.
 - Reserve conflicting names and guard mount topology during publication.
@@ -740,7 +751,8 @@ the journal.
 - Reject move cycles under serialization. Do not move/remove mount points or
   their ancestors. Enumeration cursors carry parent revision and last key;
   restart on revision change.
-- Commit a bounded receipt table with metadata, keyed by save ID and storing
+- Keep the 128 newest durable save receipts per volume, evicting the oldest.
+  Commit a bounded receipt table with metadata, keyed by save ID and storing
   request fingerprint and outcome. Identical retries return the saved outcome;
   conflicting reuse is rejected. After uncertain reply recover and query.
   Missing/evicted evidence returns `OutcomeUnknown`; do not replay blindly.

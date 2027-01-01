@@ -1293,12 +1293,12 @@ behavior was not exercised in QEMU during this review.
 
 ## OOFS permission administration review (2027-01-01)
 
-- Finding 115 (open): after adding the owner-authorized SetPermissions smoke
-  to the disk-backed libc application, `make -C kernel demo-check` reaches the
-  boot but does not report libc process completion before its 45-second QEMU
-  timeout. The kernel check and host tests pass. The failure has not yet been
-  isolated to the new filesystem calls or the existing disk-ELF read path;
-  keep owner-grant runtime coverage pending until the timeout is diagnosed.
+- Finding 115 (fixed): the filesystem-v2 decoder rejected operation 21
+  (`SetPermissions`) because its upper bound stopped at operation 20
+  (`Sync`). OOFS dropped the request and VFS waited indefinitely, so the
+  disk-backed libc permission smoke timed out. The decoder now uses the shared
+  valid-operation check. An encode/decode regression test and
+  `make -C kernel demo-check` pass; the disk ELF child completes successfully.
 
 ## OOFS mount isolation and build dependency review (2027-01-01)
 
@@ -1313,3 +1313,11 @@ behavior was not exercised in QEMU during this review.
   `MountTable` header as a dependency. The kernel and host test make rules now
   list that header directly for `service_manager.o`; the kernel rule also
   tracks it for `kernel.o`. A cleanly rebuilt kernel check and host suite pass.
+- Finding 118 (fixed): OOFS staged mutations initially committed plans to an
+  in-memory overlay, but the read-only volume adapter still read directly from
+  the device. A second staged operation therefore could not observe the first
+  operation's object or directory changes. The reader now applies staged
+  metadata blocks over device reads; independent mounts still see the old disk
+  state. Regression tests cover two staged mutations, abort, restart, and all
+  journal flush boundaries. Full host tests, module build, and kernel check
+  pass.

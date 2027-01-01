@@ -696,3 +696,9 @@ budget or reject it without persistent changes.
 Keyboard modifier state must distinguish a physical press from typematic make
 bytes. Toggle keys change state on the first make edge and rearm on release;
 cover repeated make bytes in the Set 1 decoder tests.
+
+OOFS staged transactions keep their metadata overlay separate from disk until
+one journal commit. Every reader used by later staged operations must see the
+overlay, while nontransactional service reads must remain fenced from it. Test
+the old on-disk view before commit, merged state after remount, abort cleanup,
+and recovery at each journal flush boundary.

@@ -107,6 +107,7 @@ uint32_t g_service_endpoint = 0;
 uint32_t g_block_reply_receive_handle = kInvalidHandle;
 uint32_t g_block_reply_endpoint = 0;
 uint32_t g_next_block_request_id = 1;
+uint64_t g_next_transaction_id = 1;
 ooos::module::OofsMutationWorkspace* g_mutation_workspace = nullptr;
 
 int FindMount(uint32_t instance) {
@@ -265,6 +266,41 @@ ooos::module::FilesystemV2Status MapReadStatus(
   return V2Status::kIoError;
 }
 
+bool TransactionMatches(const ooos::module::OofsVolume& volume,
+                        uint64_t request_transaction_id) {
+  return volume.transaction_active()
+             ? request_transaction_id == volume.transaction_id()
+             : request_transaction_id == 0;
+}
+
+bool TransactionRequestAllowed(
+    const ooos::module::FilesystemV2Request& request) {
+  using Operation = ooos::module::FilesystemV2Operation;
+  const int slot = FindMount(request.mount_instance);
+  if (slot < 0) return true;
+  const ooos::module::OofsVolume& volume = g_mounts[slot].volume;
+  switch (request.operation) {
+    case Operation::kEnumerate:
+    case Operation::kLookup:
+    case Operation::kGet:
+    case Operation::kReadRange:
+    case Operation::kSync:
+      return !volume.transaction_active() && request.transaction_id == 0;
+    case Operation::kSetPermissions:
+      return !volume.transaction_active() && request.transaction_id == 0;
+    case Operation::kSet:
+    case Operation::kRemove:
+    case Operation::kCreateDirectory:
+    case Operation::kCreateFile:
+    case Operation::kMove:
+    case Operation::kWriteRange:
+    case Operation::kResize:
+      return TransactionMatches(volume, request.transaction_id);
+    default:
+      return true;
+  }
+}
+
 bool MountVolume(const ooos::module::FilesystemV2Request& request,
                  ooos::module::FilesystemV2Reply* reply) {
   ooos::module::OofsV2MountParameters parameters{};
@@ -373,11 +409,87 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
   ooos::module::FilesystemV2Reply reply{};
   reply.request_id = request.request_id;
   reply.status = ooos::module::FilesystemV2Status::kUnsupported;
-  if (request.operation == ooos::module::FilesystemV2Operation::kMount) {
+  if (!TransactionRequestAllowed(request)) {
+    reply.status = ooos::module::FilesystemV2Status::kConflict;
+  } else if (request.operation == ooos::module::FilesystemV2Operation::kBegin) {
+    const int slot = FindMount(request.mount_instance);
+    const uint8_t* save_id = nullptr;
+    if (slot < 0) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
+    } else if (g_mounts[slot].volume.transaction_active()) {
+      reply.status = ooos::module::FilesystemV2Status::kConflict;
+    } else if (g_next_transaction_id == 0) {
+      reply.status = ooos::module::FilesystemV2Status::kTableFull;
+    } else if (ooos::module::DecodeFilesystemV2SaveId(
+                   request.payload, request.payload_length, &save_id) !=
+               ooos::module::FilesystemV2CodecStatus::kOk) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
+    } else {
+      const uint64_t transaction_id = g_next_transaction_id;
+      if (g_next_transaction_id == UINT64_MAX)
+        g_next_transaction_id = 0;
+      else
+        ++g_next_transaction_id;
+      reply.status = MapReadStatus(
+          g_mounts[slot].volume.BeginTransaction(transaction_id, save_id));
+      if (reply.status == ooos::module::FilesystemV2Status::kOk)
+        reply.transaction_id = transaction_id;
+    }
+  } else if (request.operation == ooos::module::FilesystemV2Operation::kExpect) {
+    const int slot = FindMount(request.mount_instance);
+    if (slot < 0) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
+    } else if (!TransactionMatches(g_mounts[slot].volume,
+                                   request.transaction_id) ||
+               request.transaction_id == 0) {
+      reply.status = ooos::module::FilesystemV2Status::kConflict;
+    } else if (request.object_id != 0) {
+      reply.status = MapReadStatus(
+          g_mounts[slot].volume.ExpectTransactionObject(
+              request.transaction_id, request.object_id,
+              request.expected_revision));
+    } else {
+      ooos::module::FilesystemV2ComponentRequest component{};
+      if (ooos::module::DecodeFilesystemV2ComponentPayload(
+              request.payload, request.payload_length, &component) !=
+          ooos::module::FilesystemV2CodecStatus::kOk) {
+        reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
+      } else {
+        reply.status = MapReadStatus(
+            g_mounts[slot].volume.ExpectTransactionName(
+                request.transaction_id, request.parent_id, component.name,
+                component.name_length, request.expected_revision));
+      }
+    }
+  } else if (request.operation == ooos::module::FilesystemV2Operation::kCommit ||
+             request.operation == ooos::module::FilesystemV2Operation::kAbort) {
+    const int slot = FindMount(request.mount_instance);
+    if (slot < 0) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
+    } else if (!TransactionMatches(g_mounts[slot].volume,
+                                   request.transaction_id) ||
+               request.transaction_id == 0) {
+      reply.status = ooos::module::FilesystemV2Status::kConflict;
+    } else {
+      const ooos::module::OofsVolumeStatus status =
+          request.operation == ooos::module::FilesystemV2Operation::kCommit
+              ? g_mounts[slot].volume.CommitTransaction(request.transaction_id)
+              : g_mounts[slot].volume.AbortTransaction(request.transaction_id);
+      reply.status = MapReadStatus(status);
+      reply.transaction_id = request.transaction_id;
+    }
+  } else if (request.operation ==
+             ooos::module::FilesystemV2Operation::kQuerySave) {
+    reply.status = ooos::module::FilesystemV2Status::kOutcomeUnknown;
+  } else if (request.operation == ooos::module::FilesystemV2Operation::kMount) {
     (void)MountVolume(request, &reply);
   } else if (request.operation ==
              ooos::module::FilesystemV2Operation::kUnmount) {
-    UnmountVolume(request.mount_instance, &reply);
+    const int slot = FindMount(request.mount_instance);
+    if (slot >= 0 && g_mounts[slot].volume.transaction_active())
+      reply.status = ooos::module::FilesystemV2Status::kConflict;
+    else
+      UnmountVolume(request.mount_instance, &reply);
   } else if (request.operation ==
              ooos::module::FilesystemV2Operation::kEnumerate) {
     const int slot = FindMount(request.mount_instance);
