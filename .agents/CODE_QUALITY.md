@@ -62,6 +62,8 @@ project's service boundaries. Put decisions that change ownership or trust in
   partial-failure cases for each implemented contract.
 - Test shared pure logic in `tests/unit/`; use QEMU for actual process,
   service, device, and restart paths. Keep test output deterministic.
+- QEMU checks should wait for an explicit success marker, enforce a deadline,
+  and stop the emulator before removing any disk image it is using.
 - Run bug searches every three to five implementation increments. Add a
   focused regression test for each confirmed defect and update
   `.agents/BUGS.md` with concise findings.

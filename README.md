@@ -63,6 +63,10 @@ make demo
 make demo-check
 ```
 
+The headless check boots twice from the same disk image. The second run
+confirms that committed and aborted save receipts and committed file contents
+survive restart through VFS.
+
 The interactive demo uses a QEMU monitor in the terminal; type `quit` and
 press Enter to close it. To check keyboard input and line editing in a
 disk-loaded application, run:

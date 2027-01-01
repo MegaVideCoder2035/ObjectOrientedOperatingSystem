@@ -16,6 +16,34 @@ int TransactionSmoke() {
   constexpr uint8_t commit_save_id[16] = {
       0x31, 0x42, 0x53, 0x64, 0x75, 0x86, 0x97, 0xA8,
       0xB9, 0xCA, 0xDB, 0xEC, 0xFD, 0x0E, 0x1F, 0x20};
+  constexpr uint8_t abort_save_id[16] = {
+      0x21, 0x1F, 0x0E, 0xFD, 0xEC, 0xDB, 0xCA, 0xB9,
+      0xA8, 0x97, 0x86, 0x75, 0x64, 0x53, 0x42, 0x31};
+  constexpr char expected[] = "journal transaction committed";
+  uint8_t saved_fingerprint[
+      ooos::module::kVfsObjectSaveFingerprintBytes]{};
+  ooos::userspace::ObjectSaveOutcome saved_outcome{};
+  if (ooos::userspace::QueryObjectSave(root, commit_save_id,
+                                       saved_fingerprint, &saved_outcome)) {
+    if (saved_outcome != ooos::userspace::ObjectSaveOutcome::kCommitted ||
+        !ooos::userspace::QueryObjectSave(root, abort_save_id,
+                                          saved_fingerprint, &saved_outcome) ||
+        saved_outcome != ooos::userspace::ObjectSaveOutcome::kAborted) {
+      return 11;
+    }
+    const int persisted = open("/storage/transaction-commit.txt", O_RDONLY);
+    char contents[sizeof(expected)]{};
+    const bool read_ok = persisted >= 0 &&
+                         read(persisted, contents, sizeof(expected) - 1) ==
+                             static_cast<ssize_t>(sizeof(expected) - 1);
+    bool matches = read_ok;
+    for (size_t index = 0; matches && index < sizeof(expected); ++index)
+      matches = contents[index] == expected[index];
+    if (persisted >= 0 && close(persisted) != 0) matches = false;
+    if (!matches) return 12;
+    return 0;
+  }
+
   uint64_t transaction = 0;
   if (!ooos::userspace::BeginObjectTransaction(root, commit_save_id,
                                                 &transaction)) {
@@ -23,7 +51,6 @@ int TransactionSmoke() {
   }
   const int descriptor = open("/storage/transaction-commit.txt",
                               O_CREAT | O_TRUNC | O_RDWR, 0600);
-  constexpr char expected[] = "journal transaction committed";
   if (descriptor < 0) {
     (void)ooos::userspace::AbortObjectTransaction(transaction);
     return 20 + errno;
@@ -76,9 +103,6 @@ int TransactionSmoke() {
   if (committed >= 0 && close(committed) != 0) valid = false;
   if (!valid) return 15;
 
-  constexpr uint8_t abort_save_id[16] = {
-      0x21, 0x1F, 0x0E, 0xFD, 0xEC, 0xDB, 0xCA, 0xB9,
-      0xA8, 0x97, 0x86, 0x75, 0x64, 0x53, 0x42, 0x31};
   if (!ooos::userspace::BeginObjectTransaction(root, abort_save_id,
                                                 &transaction)) {
     return 16;

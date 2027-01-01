@@ -48,9 +48,11 @@ contracts.
 2. Exercise expected-revision conflicts, duplicate transaction IDs, full
    journal admission, driver loss, uncertain completion, and restart recovery
    through the real VFS → OOFS → block service path.
-3. Verify the 128-entry receipt policy end to end: same SaveID and fingerprint
-   returns the recorded outcome; conflicting reuse is rejected; evicted IDs
-   report an unknown outcome.
+3. [partial] Verify the 128-entry receipt policy end to end. The console demo
+   now boots twice from the same disk image and the second process confirms
+   committed and aborted outcomes plus committed data through VFS. Add VFS
+   checks for matching and conflicting SaveID retries and for eviction after
+   128 receipts; host volume tests already cover retention and eviction.
 4. Test device timeout and interrupted commit behavior with a block adapter
    whose successful flush guarantee is documented. Keep writable mount
    disabled where the guarantee is unavailable.
