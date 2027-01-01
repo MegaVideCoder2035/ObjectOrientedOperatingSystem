@@ -1348,3 +1348,11 @@ behavior was not exercised in QEMU during this review.
   VFS now accepts a verified token for namespace-only lookup outside its
   filesystem binding, then requires the matching mount for driver operations.
   The QEMU disk ELF transaction smoke covers this path.
+- Finding 122 (fixed): OOFS incremented an object's revision on every staged
+  mutation, so two writes or a write followed by Move could publish a revision
+  greater than `base + 1` for one atomic save. OOFS now tracks each object's
+  base revision in an allocator-backed transaction table and returns the same
+  staged revision for later changes; objects created in the transaction remain
+  at revision 1. Host tests cover repeated writes, create-then-write, Move,
+  commit, and restart. The VFS accepts a stable revision for later staged
+  mutations while still requiring nontransactional revisions to advance.

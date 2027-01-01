@@ -1091,7 +1091,12 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   if ((!metadata_update && old_stream_size > kOofsV2MaximumMutableFileBytes) ||
       (metadata_update && old_stream_size > UINT32_MAX))
     return OofsVolumeStatus::kUnsupported;
-  if (object.revision == UINT64_MAX) return OofsVolumeStatus::kNoSpace;
+  uint64_t next_revision = object.revision;
+  if (!remove_object) {
+    const OofsVolumeStatus revision_status = TransactionRevision(
+        object_id, expected_revision, false, &next_revision);
+    if (revision_status != OofsVolumeStatus::kOk) return revision_status;
+  }
   if (workspace_->allocate == nullptr || workspace_->free == nullptr)
     return OofsVolumeStatus::kUnsupported;
 
@@ -2776,7 +2781,7 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
     uint8_t* object_record = object_image + kOofsV2BtreePageHeaderBytes +
                              object_index * object_page.entry_stride +
                              object_page.key_bytes;
-    ooos::wire::Write64(object_record + 8, object.revision + 1);
+    ooos::wire::Write64(object_record + 8, next_revision);
     if (metadata_update) {
       ooos::wire::Write64(object_record + 32, new_size);
       const uint8_t inline_length =
@@ -2903,7 +2908,7 @@ OofsVolumeStatus OofsVolume::ReplaceFileData(
   const OofsVolumeStatus refreshed = RefreshReader();
   if (refreshed != OofsVolumeStatus::kOk)
     return OofsVolumeStatus::kOutcomeUnknown;
-  *new_revision = remove_object ? object.revision : object.revision + 1;
+  *new_revision = next_revision;
   *committed_size = new_size;
   return OofsVolumeStatus::kOk;
 }
@@ -3042,6 +3047,75 @@ OofsVolumeStatus OofsVolume::StageMetadataPlan(const OofsMetadataPlan& plan) {
   return OofsVolumeStatus::kOk;
 }
 
+OofsVolumeStatus OofsVolume::TransactionRevision(
+    uint64_t object_id, uint64_t expected_revision, bool created,
+    uint64_t* next_revision) {
+  if (object_id == 0 || next_revision == nullptr ||
+      (created && expected_revision != 0) ||
+      (!created && expected_revision == 0)) {
+    return OofsVolumeStatus::kInvalidArgument;
+  }
+  if (transaction_id_ == 0) {
+    if (created) {
+      *next_revision = 1;
+      return OofsVolumeStatus::kOk;
+    }
+    if (expected_revision == UINT64_MAX) return OofsVolumeStatus::kNoSpace;
+    *next_revision = expected_revision + 1;
+    return OofsVolumeStatus::kOk;
+  }
+
+  for (uint32_t index = 0; index < transaction_object_count_; ++index) {
+    const TransactionObjectRevision& tracked = transaction_objects_[index];
+    if (tracked.object_id != object_id) continue;
+    *next_revision = tracked.created ? 1 : tracked.base_revision + 1;
+    return OofsVolumeStatus::kOk;
+  }
+  if (!created && expected_revision == UINT64_MAX)
+    return OofsVolumeStatus::kNoSpace;
+
+  if (transaction_object_count_ == transaction_object_capacity_) {
+    if (workspace_ == nullptr || workspace_->allocate == nullptr ||
+        workspace_->free == nullptr || transaction_object_capacity_ >
+                                           UINT32_MAX / 2) {
+      return OofsVolumeStatus::kNoSpace;
+    }
+    const uint32_t capacity = transaction_object_capacity_ == 0
+                                  ? 8
+                                  : transaction_object_capacity_ * 2;
+    const uint64_t bytes =
+        static_cast<uint64_t>(capacity) * sizeof(TransactionObjectRevision);
+    auto* replacement = static_cast<TransactionObjectRevision*>(
+        workspace_->allocate(workspace_->allocator_context, bytes));
+    if (replacement == nullptr) return OofsVolumeStatus::kNoSpace;
+    for (uint32_t index = 0; index < transaction_object_count_; ++index)
+      replacement[index] = transaction_objects_[index];
+    if (transaction_objects_ != nullptr) {
+      workspace_->free(
+          workspace_->allocator_context, transaction_objects_,
+          static_cast<uint64_t>(transaction_object_capacity_) *
+              sizeof(TransactionObjectRevision));
+    }
+    transaction_objects_ = replacement;
+    transaction_object_capacity_ = capacity;
+  }
+  transaction_objects_[transaction_object_count_++] =
+      TransactionObjectRevision{object_id, created ? 0 : expected_revision,
+                                created};
+  *next_revision = created ? 1 : expected_revision + 1;
+  return OofsVolumeStatus::kOk;
+}
+
+void OofsVolume::ClearTransactionRevision(uint64_t object_id) {
+  for (uint32_t index = 0; index < transaction_object_count_; ++index) {
+    if (transaction_objects_[index].object_id != object_id) continue;
+    for (uint32_t next = index + 1; next < transaction_object_count_; ++next)
+      transaction_objects_[next - 1] = transaction_objects_[next];
+    --transaction_object_count_;
+    return;
+  }
+}
+
 OofsVolumeStatus OofsVolume::CommitMetadataPlan(const OofsMetadataPlan& plan) {
   if (transaction_id_ != 0) return StageMetadataPlan(plan);
   return MapJournalStatus(journal_.Commit(plan));
@@ -3058,6 +3132,16 @@ void OofsVolume::ClearTransaction() {
   transaction_blocks_ = nullptr;
   transaction_block_count_ = 0;
   transaction_block_capacity_ = 0;
+  if (transaction_objects_ != nullptr && workspace_ != nullptr &&
+      workspace_->free != nullptr) {
+    workspace_->free(
+        workspace_->allocator_context, transaction_objects_,
+        static_cast<uint64_t>(transaction_object_capacity_) *
+            sizeof(TransactionObjectRevision));
+  }
+  transaction_objects_ = nullptr;
+  transaction_object_count_ = 0;
+  transaction_object_capacity_ = 0;
   transaction_id_ = 0;
   for (uint32_t index = 0; index < kOofsV2TransactionSaveIdBytes; ++index)
     transaction_save_id_[index] = 0;
@@ -3708,12 +3792,21 @@ OofsVolumeStatus OofsVolume::CreateObject(
       return OofsVolumeStatus::kTransactionTooLarge;
     }
   }
-  OofsVolumeStatus status = CommitMetadataPlan(plan);
-  if (status != OofsVolumeStatus::kOk) return status;
+  uint64_t created_revision = 1;
+  OofsVolumeStatus status = OofsVolumeStatus::kOk;
+  if (transaction_id_ != 0) {
+    status = TransactionRevision(next_id, 0, true, &created_revision);
+    if (status != OofsVolumeStatus::kOk) return status;
+  }
+  status = CommitMetadataPlan(plan);
+  if (status != OofsVolumeStatus::kOk) {
+    if (transaction_id_ != 0) ClearTransactionRevision(next_id);
+    return status;
+  }
   status = RefreshReader();
   if (status != OofsVolumeStatus::kOk) return OofsVolumeStatus::kOutcomeUnknown;
   *object_id = next_id;
-  *revision = 1;
+  *revision = created_revision;
   return OofsVolumeStatus::kOk;
 }
 
@@ -3760,7 +3853,10 @@ OofsVolumeStatus OofsVolume::Move(
     *new_revision = expected_revision;
     return OofsVolumeStatus::kOk;
   }
-  if (source_entry.revision == UINT64_MAX) return OofsVolumeStatus::kNoSpace;
+  uint64_t next_revision = 0;
+  OofsVolumeStatus revision_status = TransactionRevision(
+      object_id, expected_revision, false, &next_revision);
+  if (revision_status != OofsVolumeStatus::kOk) return revision_status;
 
   MutationBuffer<uint8_t> catalog_buffer(workspace_);
   MutationBuffer<uint8_t> object_buffer(workspace_);
@@ -3860,8 +3956,7 @@ OofsVolumeStatus OofsVolume::Move(
         object.revision != expected_revision) {
       return OofsVolumeStatus::kConflict;
     }
-    ooos::wire::Write64(record + object_page.key_bytes + 8,
-                        expected_revision + 1);
+    ooos::wire::Write64(record + object_page.key_bytes + 8, next_revision);
     ooos::wire::Write64(record + object_page.key_bytes + 16,
                         destination_parent_id);
     ooos::wire::Write64(object_image + 16, generation);
@@ -3935,7 +4030,7 @@ OofsVolumeStatus OofsVolume::Move(
   if (status != OofsVolumeStatus::kOk) return status;
   status = RefreshReader();
   if (status != OofsVolumeStatus::kOk) return OofsVolumeStatus::kOutcomeUnknown;
-  *new_revision = expected_revision + 1;
+  *new_revision = next_revision;
   return OofsVolumeStatus::kOk;
 }
 

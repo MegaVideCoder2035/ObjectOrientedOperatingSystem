@@ -743,6 +743,53 @@ int OofsTransactionsStageCommitAndAbortAtomically() {
   OOOS_CHECK(observed_revision == 2 && value_length == sizeof(first_value));
   for (uint32_t index = 0; index < value_length; ++index)
     OOOS_CHECK(value[index] == first_value[index]);
+
+  const uint8_t transaction_file_name[] = {'t', 'x', 'n'};
+  const uint8_t initial_transaction_bytes[] = {'a', 'b', 'c'};
+  const uint8_t appended_transaction_bytes[] = {'d'};
+  const uint8_t second_save_id[kOofsV2TransactionSaveIdBytes] = {
+      16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1};
+  OOOS_CHECK(volume.BeginTransaction(19, second_save_id) ==
+             OofsVolumeStatus::kOk);
+  uint64_t transaction_file = 0;
+  uint64_t transaction_revision = 0;
+  OOOS_CHECK(volume.CreateFile(1, transaction_file_name,
+                               sizeof(transaction_file_name),
+                               &transaction_file, &transaction_revision) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(transaction_revision == 1);
+  uint64_t transaction_size = 0;
+  OOOS_CHECK(volume.WriteRange(
+                 transaction_file, 0, initial_transaction_bytes,
+                 sizeof(initial_transaction_bytes), transaction_revision,
+                 &transaction_revision, &transaction_size) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(transaction_revision == 1 &&
+             transaction_size == sizeof(initial_transaction_bytes));
+  OOOS_CHECK(volume.WriteRange(
+                 transaction_file, transaction_size, appended_transaction_bytes,
+                 sizeof(appended_transaction_bytes), transaction_revision,
+                 &transaction_revision, &transaction_size) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(transaction_revision == 1 && transaction_size == 4);
+  OOOS_CHECK(volume.CommitTransaction(19) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(volume.Lookup(1, transaction_file_name,
+                           sizeof(transaction_file_name), &entry) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(entry.object_id == transaction_file && entry.revision == 1 &&
+             entry.logical_size == 4);
+  uint8_t committed_transaction_bytes[4]{};
+  uint32_t committed_transaction_length = 0;
+  OOOS_CHECK(volume.ReadRange(transaction_file, 0,
+                              committed_transaction_bytes,
+                              sizeof(committed_transaction_bytes),
+                              &committed_transaction_length) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(committed_transaction_length == 4 &&
+             committed_transaction_bytes[0] == 'a' &&
+             committed_transaction_bytes[1] == 'b' &&
+             committed_transaction_bytes[2] == 'c' &&
+             committed_transaction_bytes[3] == 'd');
   return 0;
 }
 

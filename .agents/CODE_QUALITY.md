@@ -716,3 +716,10 @@ transaction-local lookup result as a global namespace entry before commit.
 In libc, retain the client token when Commit/Abort fails or returns a malformed
 reply so the caller can retry or reconcile the operation; clear it only after a
 well-formed successful finish reply.
+
+Transaction revision tracking is per-volume and allocated through the mount's
+mutation workspace. Free it on every transaction finish and mount reset. A
+created object starts at revision 1; further staged updates keep that value.
+For an existing object, all staged updates return its original revision plus
+one, so VFS must accept an unchanged revision only when the validated
+transaction token is present.

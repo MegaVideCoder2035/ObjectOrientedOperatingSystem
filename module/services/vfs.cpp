@@ -1833,7 +1833,8 @@ ooos::module::VfsObjectStatus HandleObjectMutation(
     }
     return status;
   }
-  if (result.object_id != token.object || result.revision <= token.revision ||
+  if (result.object_id != token.object || result.revision < token.revision ||
+      (request.transaction_id == 0 && result.revision == token.revision) ||
       result.entry_type != ooos::module::FilesystemV2EntryType::kFile) {
     (void)g_vfs.mounts.SetMountAvailable(token.service, false);
     return ooos::module::VfsObjectStatus::kOutcomeUnknown;
@@ -2191,7 +2192,8 @@ ooos::module::VfsObjectStatus HandleObjectSet(
       (void)g_vfs.mounts.SetMountAvailable(token.service, false);
     return status;
   }
-  if (result.object_id != token.object || result.revision <= token.revision) {
+  if (result.object_id != token.object || result.revision < token.revision ||
+      (request.transaction_id == 0 && result.revision == token.revision)) {
     (void)g_vfs.mounts.SetMountAvailable(token.service, false);
     return ooos::module::VfsObjectStatus::kOutcomeUnknown;
   }

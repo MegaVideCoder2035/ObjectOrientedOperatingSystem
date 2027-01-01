@@ -165,6 +165,12 @@ class OofsVolume {
     uint8_t image[kOofsV2FilesystemBlockBytes];
   };
 
+  struct TransactionObjectRevision {
+    uint64_t object_id;
+    uint64_t base_revision;
+    bool created;
+  };
+
   static bool JournalReadBlock(void* context, uint64_t block,
                                uint8_t* output);
   static bool ReadReaderBlocks(void* context, uint64_t first_block,
@@ -205,6 +211,11 @@ class OofsVolume {
                                   bool metadata_update = false);
   OofsVolumeStatus CommitMetadataPlan(const OofsMetadataPlan& plan);
   OofsVolumeStatus StageMetadataPlan(const OofsMetadataPlan& plan);
+  OofsVolumeStatus TransactionRevision(uint64_t object_id,
+                                       uint64_t expected_revision,
+                                       bool created,
+                                       uint64_t* next_revision);
+  void ClearTransactionRevision(uint64_t object_id);
   void ClearTransaction();
   OofsVolumeStatus RefreshReader();
 
@@ -230,6 +241,9 @@ class OofsVolume {
   StagedMetadataBlock* transaction_blocks_ = nullptr;
   uint32_t transaction_block_count_ = 0;
   uint32_t transaction_block_capacity_ = 0;
+  TransactionObjectRevision* transaction_objects_ = nullptr;
+  uint32_t transaction_object_count_ = 0;
+  uint32_t transaction_object_capacity_ = 0;
 };
 
 }  // namespace ooos::module
