@@ -45,11 +45,14 @@ contracts.
 1. Publish namespace mutations only after durable OOFS completion. Keep VFS
    cache state, object records, parent indexes, and revisions consistent for
    create, move, and remove.
-2. Exercise expected-revision conflicts, duplicate transaction IDs, full
+2. [partial] Exercise expected-revision conflicts, duplicate transaction IDs, full
    journal admission, driver loss, uncertain completion, and restart recovery
    through the real VFS → OOFS → block service path. The libc `write` and
    `pwrite` wrappers refresh revisions before sending mutations, so test stale
-   revision rejection with raw VFS v5 requests rather than those wrappers.
+   revision rejection with raw VFS v5 requests rather than those wrappers. The
+   disk demo now sends an explicit-revision range write and verifies a stale
+   writer receives a conflict without changing the newer byte. Journal limits,
+   driver loss, uncertain completion, and interrupted device I/O remain open.
 3. [done] Verify the 128-entry receipt policy end to end. The three-boot
    console demo checks committed and aborted outcomes and data across restart,
    repeats QuerySave and compares fingerprints, rejects Begin with a retained

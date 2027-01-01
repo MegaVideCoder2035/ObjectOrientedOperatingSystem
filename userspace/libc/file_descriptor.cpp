@@ -402,7 +402,7 @@ bool ResizeDescriptor(Descriptor* entry, uint64_t size) {
 }
 
 ssize_t WriteRangeAt(Descriptor* entry, const void* buffer, size_t count,
-                     uint64_t offset) {
+                     uint64_t offset, uint64_t expected_revision) {
   const uint32_t amount = count > kMaximumReadBytes
                               ? kMaximumReadBytes
                               : static_cast<uint32_t>(count);
@@ -426,7 +426,7 @@ ssize_t WriteRangeAt(Descriptor* entry, const void* buffer, size_t count,
     return -1;
   }
   wire::Write64(payload, entry->token);
-  wire::Write64(payload + 8, entry->revision);
+  wire::Write64(payload + 8, expected_revision);
   wire::Write64(payload + 16, offset);
   for (uint32_t index = 0; index < bounded_amount; ++index)
     payload[module::kVfsObjectWriteRangeHeaderBytes + index] =
@@ -788,6 +788,33 @@ void InitializeFileDescriptors(uint32_t discovery_endpoint) {
   g_discovery_endpoint = discovery_endpoint;
 }
 
+int WriteObjectRangeAtRevision(int descriptor, const void* bytes,
+                               uint32_t length, uint64_t offset,
+                               uint64_t expected_revision) {
+  if (length == 0 || length > module::kVfsObjectMaximumRangeBytes ||
+      bytes == nullptr || expected_revision == 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  Descriptor* entry = FindDescriptor(descriptor);
+  if (entry == nullptr) {
+    errno = EBADF;
+    return -1;
+  }
+  if ((entry->flags & O_ACCMODE) == O_RDONLY) {
+    errno = EBADF;
+    return -1;
+  }
+  const ssize_t written = WriteRangeAt(entry, bytes, length, offset,
+                                       expected_revision);
+  if (written < 0) return -1;
+  if (static_cast<uint32_t>(written) != length) {
+    errno = EIO;
+    return -1;
+  }
+  return 0;
+}
+
 }  // namespace ooos::userspace
 
 extern "C" int open(const char* path, int flags, ...) {
@@ -1096,7 +1123,8 @@ extern "C" ssize_t pwrite(int descriptor, const void* buffer, size_t count,
   }
   if (count == 0) return 0;
   if (!RefreshDescriptor(entry)) return -1;
-  return WriteRangeAt(entry, buffer, count, static_cast<uint64_t>(offset));
+  return WriteRangeAt(entry, buffer, count, static_cast<uint64_t>(offset),
+                      entry->revision);
 }
 
 extern "C" ssize_t write(int descriptor, const void* buffer, size_t count) {
@@ -1130,7 +1158,8 @@ extern "C" ssize_t write(int descriptor, const void* buffer, size_t count) {
     errno = EOVERFLOW;
     return -1;
   }
-  const ssize_t result = WriteRangeAt(entry, buffer, count, write_offset);
+  const ssize_t result = WriteRangeAt(entry, buffer, count, write_offset,
+                                      entry->revision);
   if (result > 0) entry->offset = write_offset + static_cast<uint64_t>(result);
   return result;
 }

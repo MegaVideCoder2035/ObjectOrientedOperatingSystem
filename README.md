@@ -67,7 +67,8 @@ The headless check boots three times from the same disk image. It verifies
 committed and aborted receipts and file contents across restart, checks stable
 fingerprints and duplicate SaveID rejection, then adds enough saves to evict
 the oldest receipt and confirms the retained and evicted results after another
-restart.
+restart. The first boot also sends a stale revision write through VFS and
+verifies it is rejected without overwriting newer data.
 
 The interactive demo uses a QEMU monitor in the terminal; type `quit` and
 press Enter to close it. To check keyboard input and line editing in a

@@ -16,6 +16,11 @@ int RemovePath(const char* path, bool require_directory,
                bool require_file);
 int SetObjectPermissions(int descriptor, const uint8_t* encoded_value,
                          uint16_t encoded_value_length);
+// Sends one VFS v5 range write with the caller's revision, without refreshing
+// it. Returns -1 with EAGAIN when another writer has advanced the object.
+int WriteObjectRangeAtRevision(int descriptor, const void* bytes,
+                               uint32_t length, uint64_t offset,
+                               uint64_t expected_revision);
 bool ListDirectoryPage(uint32_t folder_id, uint64_t cursor,
                        uint16_t maximum_entries, uint8_t* result,
                        uint32_t result_capacity, uint32_t* result_length);

@@ -7,6 +7,7 @@
 #include "ooos/sleep.h"
 #include "ooos/vfs_object_operations.h"
 #include "stdio.h"
+#include "sys/stat.h"
 #include "unistd.h"
 
 namespace {
@@ -24,6 +25,47 @@ void MakeBulkSaveId(uint32_t index, uint8_t save_id[16]) {
   save_id[13] = static_cast<uint8_t>(index >> 8);
   save_id[14] = static_cast<uint8_t>(index >> 16);
   save_id[15] = static_cast<uint8_t>(index >> 24);
+}
+
+int RevisionConflictSmoke() {
+  constexpr char kPath[] = "/storage/revision-probe.txt";
+  constexpr char kInitial = 'A';
+  constexpr char kCommitted = 'B';
+  constexpr char kStale = 'C';
+  int descriptor = open(kPath, O_CREAT | O_TRUNC | O_RDWR, 0600);
+  if (descriptor < 0) return 1;
+  const bool initialized =
+      write(descriptor, &kInitial, sizeof(kInitial)) == sizeof(kInitial);
+  const bool initialization_closed = close(descriptor) == 0;
+  if (!initialized || !initialization_closed) return 2;
+
+  const int current = open(kPath, O_RDWR);
+  const int stale = open(kPath, O_RDWR);
+  if (current < 0 || stale < 0) {
+    if (current >= 0) (void)close(current);
+    if (stale >= 0) (void)close(stale);
+    return 3;
+  }
+  struct stat stale_information {};
+  const bool have_revision = fstat(stale, &stale_information) == 0;
+  const bool updated = have_revision &&
+                       pwrite(current, &kCommitted, sizeof(kCommitted), 0) ==
+                           sizeof(kCommitted);
+  errno = 0;
+  const bool rejected =
+      updated &&
+      ooos::userspace::WriteObjectRangeAtRevision(
+          stale, &kStale, sizeof(kStale), 0,
+          stale_information.st_revision) == -1 &&
+      errno == EAGAIN;
+  char actual = 0;
+  const bool preserved = rejected &&
+                         pread(stale, &actual, sizeof(actual), 0) ==
+                             sizeof(actual) &&
+                         actual == kCommitted;
+  const bool current_closed = close(current) == 0;
+  const bool stale_closed = close(stale) == 0;
+  return preserved && current_closed && stale_closed ? 0 : 4;
 }
 
 int TransactionSmoke() {
@@ -96,6 +138,8 @@ int TransactionSmoke() {
       matches = contents[index] == expected[index];
     if (persisted >= 0 && close(persisted) != 0) matches = false;
     if (!matches) return 16;
+    const int revision_status = RevisionConflictSmoke();
+    if (revision_status != 0) return 20 + revision_status;
     for (uint32_t index = 0; index < kReceiptsToEvict; ++index) {
       uint8_t save_id[16]{};
       MakeBulkSaveId(index, save_id);
