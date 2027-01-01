@@ -256,7 +256,10 @@ Namespace and range payloads are also encoded:
   device authority and partition bounds. OOFS also requires a successful
   block Flush before mounting a writable volume; unsupported or failed Flush
   rejects the mount. This checks protocol support, not the physical device's
-  ordering or power-loss guarantees. Unmount and Sync carry no payload.
+  ordering or power-loss guarantees. VFS rejects overlapping writable v2
+  ranges using the kernel-issued device identity, including ranges supplied
+  through aliases of one block endpoint. Adjacent ranges are valid. Unmount
+  and Sync carry no payload.
 - `Remove` carries one component payload: name length u8 and name bytes. Target
   object ID, source parent ID, and expected object revision are in the common
   header. The filesystem service rechecks the parent/name/object/revision

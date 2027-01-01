@@ -819,14 +819,19 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
           reply.status = ooos::ServiceStatus::kInvalidMount;
           break;
         }
+        const TrustedBlockServiceBindingState* block_binding = nullptr;
         if (binding->protocol_version ==
             ooos::kFilesystemProtocolVersion2) {
           ooos::module::OofsV2MountParameters parameters{};
           if (ooos::module::DecodeOofsV2MountParameters(
                   request.parameters, request.parameter_length, &parameters) !=
-                  ooos::module::FilesystemV2CodecStatus::kOk ||
-              FindBlockServiceBinding(parameters.block_service_endpoint) ==
-                  nullptr) {
+                  ooos::module::FilesystemV2CodecStatus::kOk) {
+            reply.status = ooos::ServiceStatus::kInvalidMount;
+            break;
+          }
+          block_binding = FindBlockServiceBinding(
+              parameters.block_service_endpoint);
+          if (block_binding == nullptr) {
             reply.status = ooos::ServiceStatus::kInvalidMount;
             break;
           }
@@ -838,7 +843,8 @@ bool HandleRequest(const uint8_t* input, uint32_t input_length,
         uint32_t instance = 0;
         reply.status = g_vfs.mounts.Mount(
             request.folder, request.service, request.parameters,
-            request.parameter_length, &instance, binding->protocol_version);
+            request.parameter_length, &instance, binding->protocol_version,
+            block_binding == nullptr ? 0 : block_binding->device_identity);
         if (reply.status != ooos::ServiceStatus::kOk) break;
         bool mounted = false;
         if (binding->protocol_version ==

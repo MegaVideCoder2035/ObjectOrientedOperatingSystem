@@ -1,5 +1,6 @@
 #include <cstdint>
 
+#include "ooos/filesystem_v2_protocol.h"
 #include "ooos/mount_table.h"
 #include "ooos/service.h"
 #include "ooos/vfs_namespace.h"
@@ -10,8 +11,9 @@ namespace {
 using ooos::EndpointId;
 using ooos::FolderId;
 using ooos::FolderTree;
-using ooos::kMaximumMountParameterBytes;
 using ooos::kFilesystemProtocolVersion1;
+using ooos::kFilesystemProtocolVersion2;
+using ooos::kMaximumMountParameterBytes;
 using ooos::MountInfo;
 using ooos::MountTable;
 using ooos::ObjectId;
@@ -428,6 +430,40 @@ int MountTableBasics() {
   return 0;
 }
 
+int MountTableRejectsOverlappingOofsDeviceRanges() {
+  using namespace ooos::module;
+  MountTable mounts;
+  mounts.Initialize();
+  auto mount = [&](FolderId folder, uint32_t endpoint, uint64_t first,
+                   uint64_t count, uint64_t device_identity) {
+    const OofsV2MountParameters parameters{endpoint, first, count};
+    uint8_t encoded[kOofsV2MountParameterBytes]{};
+    uint16_t encoded_length = 0;
+    if (EncodeOofsV2MountParameters(parameters, encoded, sizeof(encoded),
+                                    &encoded_length) !=
+        FilesystemV2CodecStatus::kOk) {
+      return ServiceStatus::kInvalidMount;
+    }
+    return mounts.Mount(folder, 5, encoded, encoded_length, nullptr,
+                        kFilesystemProtocolVersion2, device_identity);
+  };
+
+  OOOS_CHECK(mount(2, 40, 100, 100, 0xabc) == ServiceStatus::kOk);
+  OOOS_CHECK(mount(3, 40, 150, 25, 0xabc) ==
+             ServiceStatus::kInvalidMount);
+  // Different endpoints can be aliases for the same kernel-identified disk.
+  OOOS_CHECK(mount(3, 41, 150, 25, 0xabc) ==
+             ServiceStatus::kInvalidMount);
+  // Adjacent ranges and ranges on distinct devices remain valid.
+  OOOS_CHECK(mount(4, 41, 200, 50, 0xabc) == ServiceStatus::kOk);
+  OOOS_CHECK(mount(5, 40, 150, 25, 0xdef) == ServiceStatus::kOk);
+
+  MountInfo info{};
+  OOOS_CHECK(mounts.GetMountInfo(2, &info) == ServiceStatus::kOk);
+  OOOS_CHECK(info.device_identity == 0xabc);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -444,6 +480,8 @@ int main() {
       {"service.folder_tree_remove_empty",
        FolderTreeRemoveRequiresEmptyNonRootFolder},
       {"service.mount_table_basics", MountTableBasics},
+      {"service.mount_table_rejects_overlapping_oofs_ranges",
+       MountTableRejectsOverlappingOofsDeviceRanges},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

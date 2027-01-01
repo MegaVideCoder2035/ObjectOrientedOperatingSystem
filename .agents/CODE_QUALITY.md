@@ -38,9 +38,12 @@ This file tracks concrete readability and maintenance work. It complements
   regular storage mount and `/configuration`. Keep create/write/read/close
   checks identical across mount routes so a second-volume regression cannot
   pass on lookup alone.
-- Filesystem v2 mount helpers reject zero-length and overflowing block ranges,
-  but device capability and partition-bound checks still belong to the driver
-  and block-service boundary.
+- Filesystem v2 mount decoding and VFS's shared `MountTable` reject zero-length
+  and overflowing block ranges. The table carries kernel-issued device identity
+  and rejects overlapping v2 ranges, including aliases of one device service;
+  adjacent ranges remain valid. Device capability and partition-bound checks
+  still belong to the driver and block-service boundary. Never infer device
+  identity from an untrusted endpoint number.
 - `OofsVolume` owns journaled storage mutations and refreshes the read view only
   after durable completion. It streams copy-on-write data through a 4 KiB
   workspace. Extent descriptors and per-mutation bitmap images are allocated

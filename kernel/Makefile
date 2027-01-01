@@ -125,6 +125,7 @@ $(BUILD)/kernel.o: $(ROOT)/kernel/kernel.cpp $(ROOT)/kernel/include/ooos/boot_in
 	$(ROOT)/kernel/include/ooos/syscall_handler.h \
 	$(ROOT)/module/include/ooos/process_create_protocol.h \
 	$(ROOT)/kernel/include/ooos/vfs.h \
+	$(ROOT)/module/include/ooos/mount_table.h \
 	$(ROOT)/module/include/ooos/vga_text_protocol.h | $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -427,6 +428,7 @@ $(BUILD)/discovery_protocol.o: $(ROOT)/kernel/discovery_protocol.cpp \
 $(BUILD)/service_manager.o: $(ROOT)/kernel/service_manager.cpp \
 	$(ROOT)/kernel/include/ooos/service_manager.h $(ROOT)/kernel/include/ooos/service.h \
 	$(ROOT)/kernel/include/ooos/service_process.h $(ROOT)/kernel/include/ooos/vfs.h \
+	$(ROOT)/module/include/ooos/mount_table.h \
 	$(ROOT)/kernel/include/ooos/process.h $(ROOT)/kernel/include/ooos/folder_service.h \
 	$(ROOT)/kernel/include/ooos/file_service.h \
 	$(ROOT)/module/include/ooos/process_event_protocol.h | $(BUILD)

@@ -1299,3 +1299,17 @@ behavior was not exercised in QEMU during this review.
   timeout. The kernel check and host tests pass. The failure has not yet been
   isolated to the new filesystem calls or the existing disk-ELF read path;
   keep owner-grant runtime coverage pending until the timeout is diagnosed.
+
+## OOFS mount isolation and build dependency review (2027-01-01)
+
+- Finding 116 (fixed): VFS accepted overlapping writable v2 ranges when they
+  named one device through the same or aliased block-service endpoints. The
+  mount table now compares ranges using kernel-issued device identity, rejects
+  overlap, and still permits adjacency and distinct devices. Host regression
+  coverage checks all four cases; full host tests, module build, and two-boot
+  QEMU kernel check pass.
+- Finding 117 (fixed): changing the shared mount-table layout could leave
+  `service_manager.o` stale because Make did not list the indirectly embedded
+  `MountTable` header as a dependency. The kernel and host test make rules now
+  list that header directly for `service_manager.o`; the kernel rule also
+  tracks it for `kernel.o`. A cleanly rebuilt kernel check and host suite pass.

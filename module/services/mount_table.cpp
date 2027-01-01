@@ -1,6 +1,36 @@
 #include "ooos/mount_table.h"
 
+#include "ooos/filesystem_v2_protocol.h"
+
 namespace ooos {
+namespace {
+
+struct MountBlockRange {
+  uint64_t first;
+  uint64_t count;
+};
+
+uint64_t ReadLittleEndianU64(const uint8_t* bytes) {
+  uint64_t value = 0;
+  for (uint32_t index = 0; index < sizeof(value); ++index)
+    value |= static_cast<uint64_t>(bytes[index]) << (index * 8);
+  return value;
+}
+
+bool DecodeMountBlockRange(const uint8_t* parameters, uint32_t length,
+                           MountBlockRange* range) {
+  if (parameters == nullptr || range == nullptr ||
+      length != module::kOofsV2MountParameterBytes) {
+    return false;
+  }
+  constexpr uint32_t kRangeStartOffset = sizeof(uint32_t);
+  constexpr uint32_t kRangeCountOffset = kRangeStartOffset + sizeof(uint64_t);
+  range->first = ReadLittleEndianU64(parameters + kRangeStartOffset);
+  range->count = ReadLittleEndianU64(parameters + kRangeCountOffset);
+  return range->count != 0 && range->count <= UINT64_MAX - range->first;
+}
+
+}  // namespace
 
 void MountTable::Initialize() {
   for (uint32_t index = 0; index < FolderTree::kMaximumFolders; ++index) {
@@ -14,7 +44,8 @@ ServiceStatus MountTable::Mount(FolderId folder, ServiceId service,
                                 const uint8_t* parameters,
                                 uint32_t parameter_length,
                                 uint32_t* instance_id,
-                                uint16_t protocol_version) {
+                                uint16_t protocol_version,
+                                uint64_t device_identity) {
   if (folder == 0 || folder > FolderTree::kMaximumFolders || service == 0 ||
       (protocol_version != 1 && protocol_version != 2) ||
       parameter_length > kMaximumMountParameterBytes ||
@@ -22,9 +53,32 @@ ServiceStatus MountTable::Mount(FolderId folder, ServiceId service,
       count_ >= FolderTree::kMaximumFolders || next_instance_id_ == 0) {
     return ServiceStatus::kInvalidMount;
   }
+  MountBlockRange requested_range{};
+  if (protocol_version == kFilesystemProtocolVersion2 &&
+      (device_identity == 0 ||
+       !DecodeMountBlockRange(parameters, parameter_length, &requested_range))) {
+    return ServiceStatus::kInvalidMount;
+  }
   for (uint32_t index = 0; index < count_; ++index) {
     if (entries_[index].folder == folder)
       return ServiceStatus::kAlreadyMounted;
+    if (protocol_version != kFilesystemProtocolVersion2 ||
+        entries_[index].protocol_version != kFilesystemProtocolVersion2 ||
+        entries_[index].device_identity != device_identity) {
+      continue;
+    }
+    MountBlockRange mounted_range{};
+    if (!DecodeMountBlockRange(entries_[index].parameters,
+                               entries_[index].parameter_length,
+                               &mounted_range)) {
+      return ServiceStatus::kInvalidMount;
+    }
+    const uint64_t requested_end = requested_range.first + requested_range.count;
+    const uint64_t mounted_end = mounted_range.first + mounted_range.count;
+    if (requested_range.first < mounted_end &&
+        mounted_range.first < requested_end) {
+      return ServiceStatus::kInvalidMount;
+    }
   }
   Entry& entry = entries_[count_];
   entry = Entry{};
@@ -32,6 +86,7 @@ ServiceStatus MountTable::Mount(FolderId folder, ServiceId service,
   entry.service = service;
   entry.protocol_version = protocol_version;
   entry.instance_id = next_instance_id_++;
+  entry.device_identity = device_identity;
   entry.parameter_length = parameter_length;
   for (uint32_t index = 0; index < parameter_length; ++index)
     entry.parameters[index] = parameters[index];
@@ -62,6 +117,7 @@ ServiceStatus MountTable::GetMountInfo(FolderId folder,
       info->filesystem_service = entries_[index].service;
       info->protocol_version = entries_[index].protocol_version;
       info->instance_id = entries_[index].instance_id;
+      info->device_identity = entries_[index].device_identity;
       info->parameter_length = entries_[index].parameter_length;
       for (uint32_t parameter = 0;
            parameter < entries_[index].parameter_length; ++parameter) {

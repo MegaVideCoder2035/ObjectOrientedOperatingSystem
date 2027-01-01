@@ -422,6 +422,7 @@ $(BUILD)/service_manager.o: $(ROOT)/kernel/service_manager.cpp \
 	$(ROOT)/kernel/include/ooos/service.h \
 	$(ROOT)/kernel/include/ooos/service_process.h \
 	$(ROOT)/kernel/include/ooos/vfs.h \
+	$(ROOT)/module/include/ooos/mount_table.h \
 	$(ROOT)/kernel/include/ooos/process.h \
 	$(ROOT)/kernel/include/ooos/folder_service.h \
 	$(ROOT)/kernel/include/ooos/file_service.h | $(BUILD)

@@ -454,11 +454,12 @@ parameter capacity:
 | 4 | 8 | first device logical block |
 | 12 | 8 | number of device logical blocks |
 
-Values are unsigned little-endian. VFS forwards bytes unchanged. OOFS checks
-trusted device selection, nonempty range, overflow, alignment, partition
-bounds, and exclusive access. Reject overlapping writable mounts even through
-different service aliases. An endpoint number alone grants no device
-authority. Partition-table discovery is outside this format.
+Values are unsigned little-endian. VFS forwards bytes unchanged. The mount
+parameter decoder and mount table check a nonempty range and overflow; VFS
+uses kernel-issued device identity to reject overlapping writable ranges even
+through service aliases. OOFS verifies the block-service endpoint owner and
+the device's geometry before mounting. An endpoint number alone grants no
+device authority. Partition-table discovery is outside this format.
 
 ## Volume layout and small redo journal
 
