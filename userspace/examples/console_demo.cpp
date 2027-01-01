@@ -25,11 +25,31 @@ int TransactionSmoke() {
   ooos::userspace::ObjectSaveOutcome saved_outcome{};
   if (ooos::userspace::QueryObjectSave(root, commit_save_id,
                                        saved_fingerprint, &saved_outcome)) {
-    if (saved_outcome != ooos::userspace::ObjectSaveOutcome::kCommitted ||
-        !ooos::userspace::QueryObjectSave(root, abort_save_id,
+    if (saved_outcome != ooos::userspace::ObjectSaveOutcome::kCommitted)
+      return 11;
+    uint8_t first_fingerprint[
+        ooos::module::kVfsObjectSaveFingerprintBytes]{};
+    for (size_t index = 0; index < sizeof(first_fingerprint); ++index)
+      first_fingerprint[index] = saved_fingerprint[index];
+    if (!ooos::userspace::QueryObjectSave(root, commit_save_id,
+                                          saved_fingerprint, &saved_outcome) ||
+        saved_outcome != ooos::userspace::ObjectSaveOutcome::kCommitted) {
+      return 12;
+    }
+    for (size_t index = 0; index < sizeof(first_fingerprint); ++index) {
+      if (saved_fingerprint[index] != first_fingerprint[index]) return 13;
+    }
+    if (!ooos::userspace::QueryObjectSave(root, abort_save_id,
                                           saved_fingerprint, &saved_outcome) ||
         saved_outcome != ooos::userspace::ObjectSaveOutcome::kAborted) {
-      return 11;
+      return 14;
+    }
+    uint64_t duplicate_token = 0;
+    errno = 0;
+    if (ooos::userspace::BeginObjectTransaction(root, commit_save_id,
+                                                &duplicate_token) ||
+        errno != EAGAIN) {
+      return 15;
     }
     const int persisted = open("/storage/transaction-commit.txt", O_RDONLY);
     char contents[sizeof(expected)]{};
@@ -40,7 +60,7 @@ int TransactionSmoke() {
     for (size_t index = 0; matches && index < sizeof(expected); ++index)
       matches = contents[index] == expected[index];
     if (persisted >= 0 && close(persisted) != 0) matches = false;
-    if (!matches) return 12;
+    if (!matches) return 16;
     return 0;
   }
 
