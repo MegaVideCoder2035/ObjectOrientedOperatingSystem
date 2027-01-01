@@ -284,6 +284,12 @@ $(BUILD)/permissions.o: $(ROOT)/core/permissions.cpp \
 	$(ROOT)/core/include/ooos/serialization.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/object.o: $(ROOT)/core/object.cpp \
+	$(ROOT)/core/include/ooos/object.h \
+	$(ROOT)/core/include/ooos/permissions.h \
+	$(ROOT)/core/include/ooos/serialization.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/user_database.o: $(ROOT)/core/user_database.cpp \
 	$(ROOT)/core/include/ooos/user_database.h \
 	$(ROOT)/core/include/ooos/permissions.h \
@@ -301,7 +307,7 @@ $(BUILD)/vfs.elf: $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 	$(BUILD)/vfs_file_protocol.o $(BUILD)/vfs_object_protocol.o \
 	$(BUILD)/vfs_object_operations.o $(BUILD)/vfs_object_dispatcher.o \
 	$(BUILD)/filesystem_v2_protocol.o \
-	$(BUILD)/permissions.o $(BUILD)/user_database.o \
+	$(BUILD)/permissions.o $(BUILD)/object.o $(BUILD)/user_database.o \
 	$(BUILD)/serialization.o $(BUILD)/core_allocator.o \
 	$(BUILD)/erofs_runtime.o \
 	$(ROOT)/module/module.ld
@@ -311,7 +317,7 @@ $(BUILD)/vfs.elf: $(BUILD)/vfs.o $(BUILD)/vfs_namespace.o \
 		$(BUILD)/vfs_file_protocol.o $(BUILD)/vfs_object_protocol.o \
 		$(BUILD)/vfs_object_operations.o $(BUILD)/vfs_object_dispatcher.o \
 		$(BUILD)/filesystem_v2_protocol.o \
-		$(BUILD)/permissions.o $(BUILD)/user_database.o \
+		$(BUILD)/permissions.o $(BUILD)/object.o $(BUILD)/user_database.o \
 		$(BUILD)/serialization.o $(BUILD)/core_allocator.o \
 		$(BUILD)/erofs_runtime.o -o $@
 	@$(TOOLCHAIN)/bin/llvm-readelf -l $@ | grep -Eq '^  LOAD .* RW '

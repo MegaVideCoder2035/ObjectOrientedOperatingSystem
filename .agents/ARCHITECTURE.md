@@ -383,11 +383,13 @@ The initial policy is now fixed and VFS enforces its operation mapping: an
 object without explicit persisted grants uses the configured weakest token as
 its implicit grant. Directory EXECUTE gates lookup and traversal; listing
 requires both EXECUTE and READ. File reads require READ. Creation, removal,
-move, and content mutation require WRITE and directory EXECUTE. The evaluator
-checks both trusted user and process snapshots. VFS does not yet load
-per-object grant fields from OOFS, so requests currently use the implicit
-grant; persistent grants and exact parent/target resource checks remain
-outstanding.
+move, and content mutation require WRITE and directory EXECUTE. For OOFS v2,
+VFS loads the object's managed `oo.permissions` field and checks both trusted
+user and process snapshots against its concrete grant. Missing metadata uses
+the weakest-token default; malformed policy fails closed. EROFS and v1 mounts
+still use the default grant until their filesystem protocols expose object
+metadata. Denial and grant-administration workflows still need end-to-end
+coverage.
 
 Services, modules, and drivers run at ring 3 with separate address spaces.
 They request hardware operations from the kernel through per-device capability
@@ -395,8 +397,8 @@ handles, which limit access to the assigned device and allowed operations. The
 kernel performs privileged access. Ring-0 process creation is kernel-only in
 the current process table; no ring-0 driver exception is planned. Process
 token sets use parent-authorized delegation, and VFS now receives trusted
-launch-time user and process snapshots. The next permission work checks both
-subjects against concrete object grants at VFS boundaries. OOFS and EROFS
+launch-time user and process snapshots. VFS checks both subjects against
+concrete OOFS object grants at its request boundary. OOFS and EROFS
 accept filesystem requests only from their kernel-selected VFS peer. EROFS's
 direct-call denial is covered in the ABI smoke before filesystem access is
 tested through VFS. The root kernel thread is the root of the process object

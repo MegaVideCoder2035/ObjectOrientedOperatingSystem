@@ -352,8 +352,14 @@ of the backing filesystem. Each filesystem adapter must keep the metadata
 associated with that object and expose it through the filesystem protocol.
 OOFS stores common small metadata inline in the object record and updates it
 atomically with that record. The implemented v2 descriptor is specified below.
-Concrete VFS grant loading/enforcement are not yet implemented; the core
-in-memory shape and strict Value decoder are.
+VFS v4 loads `oo.permissions` from OOFS v2 and checks both trusted user and
+process token snapshots against concrete object grants. Missing metadata uses
+the weakest-token default, while malformed metadata fails closed. Directory
+permissions are checked for the requested directory and each VFS ancestor;
+listing additionally requires READ on the listed directory. EROFS and v1
+mounts still use the default grant because their current protocols do not
+expose object metadata. Grant-denial and grant-administration workflows still
+need end-to-end coverage.
 
 ### Variable-size object metadata
 

@@ -1210,21 +1210,22 @@ behavior was not exercised in QEMU during this review.
 
 ## Per-object permission metadata review (2026-12-31)
 
-- Finding 108 (open integration gap): core strictly decodes an object's
-  `oo.permissions` field, and OOFS v2 now persists serialized per-object
-  metadata. VFS still authorizes requests with the implicit grant rather than
-  loading the concrete object, traversed directories, and mutation parents.
-  Filesystem v2 and VFS v4 Get/Set now expose metadata, but codec and storage
-  support alone do not provide isolation. Concrete grant enforcement remains
-  a security limitation.
-- Finding 110 (reproduced, open): a VFS prototype that made an additional
-  filesystem-v2 Get for `oo.permissions` during Lookup/Open authorization
-  stalled QEMU before the ABI smoke process exited. Bypassing the extra lookup
-  restored the boot check, including when only the root-directory lookup was
-  bypassed. Ordinary VFS v4 Get remains functional: the QEMU check now reads a
-  96-byte field backed by external metadata after restart. Trace the additional
-  request/reply sequence, IDs, and endpoint before enabling concrete grants;
-  do not treat missing grants as checked until then.
+- Finding 108 (partially fixed): VFS now reads and strictly decodes the
+  concrete OOFS v2 object's `oo.permissions` field for VFS operations, checks
+  both user and process snapshots, and walks directory ancestors for EXECUTE.
+  Missing fields retain the configured weakest-token grant; malformed fields
+  deny access. Explicit-grant denial/state-preservation tests and a safe
+  grant-administration operation remain outstanding. EROFS and v1 still use
+  the default grant because their protocols do not expose object metadata.
+- Finding 110 (fixed): the first per-object grant lookup prototype stalled
+  QEMU during Lookup/Open. VFS now assigns an internal downstream request ID
+  from its reserved high range; `FilesystemV2Call` verifies the trusted driver
+  sender and exact echoed ID on the shared reply endpoint. It decodes and
+  releases the policy Value through the configuration allocator, using the
+  weakest-token default only for a missing field and denying malformed data.
+  Directory checks walk the bounded VFS parent chain. Host tests and the full
+  two-boot QEMU storage check pass with the extra Get calls active. Targeted
+  explicit-grant allow/deny tests remain open under Finding 108.
 
 ## OOFS v2 variable metadata review (2026-12-31)
 

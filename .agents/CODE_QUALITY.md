@@ -676,6 +676,14 @@ managed `oo.*` fields outside the ordinary Set path. Test missing fields,
 stale revisions, malformed serialized values, large values, and the persistent
 VFS-to-OOFS route.
 
+Concrete VFS grant checks load the managed `oo.permissions` Value through the
+filesystem-v2 reply endpoint. Give each nested request a unique internal ID,
+verify both driver ownership and the echoed ID, and release decoded temporary
+documents on every path. Directory checks must walk the bounded namespace
+parent chain so a caller cannot bypass an ancestor's EXECUTE grant by using a
+previously learned folder ID. Keep explicit-grant allow/deny coverage separate
+from the weakest-token missing-field default.
+
 When removing an object, free its file and metadata extent streams in the same
 journal plan as its directory and object records. Cross-leaf deletion updates
 parent separators, unlinks empty leaves, preserves sparse nonempty pages, and
