@@ -297,8 +297,11 @@ fingerprint over successful staged mutation frames and includes it with Commit
 or Abort. OOFS persists that fingerprint and the outcome in a bounded receipt
 B+ tree as part of the same redo-journal group. QuerySave returns the stored
 fingerprint/outcome after remount; retained duplicate SaveIDs are rejected and
-the oldest of 128 receipts is evicted. See `oofs.md` for the record layout and
-journal limits.
+the oldest of 128 receipts is evicted. The libc wrapper exposes this as
+`QueryObjectSave(folder, save_id, fingerprint, outcome)` and validates the
+reply size and outcome before returning it. An unknown save maps to `EIO`,
+since the caller cannot safely infer whether an unrecorded operation committed.
+See `oofs.md` for the record layout and journal limits.
 
 The common envelope and enum values are encoded in
 `module/protocols/filesystem_v2_protocol.cpp`. VFS now admits a v2 mount only

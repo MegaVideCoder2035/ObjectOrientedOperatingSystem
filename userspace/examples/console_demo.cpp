@@ -4,6 +4,7 @@
 #include "fcntl.h"
 #include "ooos/file_descriptor.h"
 #include "ooos/sleep.h"
+#include "ooos/vfs_object_operations.h"
 #include "stdio.h"
 #include "unistd.h"
 
@@ -56,6 +57,14 @@ int TransactionSmoke() {
     return 60 + error;
   }
   if (!ooos::userspace::CommitObjectTransaction(transaction)) return 14;
+  uint8_t commit_fingerprint[
+      ooos::module::kVfsObjectSaveFingerprintBytes]{};
+  ooos::userspace::ObjectSaveOutcome save_outcome{};
+  if (!ooos::userspace::QueryObjectSave(root, commit_save_id,
+                                        commit_fingerprint, &save_outcome) ||
+      save_outcome != ooos::userspace::ObjectSaveOutcome::kCommitted) {
+    return 140 + errno;
+  }
 
   const int committed = open("/storage/transaction-commit.txt", O_RDONLY);
   char persisted[sizeof(expected)]{};
@@ -85,6 +94,13 @@ int TransactionSmoke() {
   }
   (void)close(discarded);
   if (!ooos::userspace::AbortObjectTransaction(transaction)) return 18;
+  uint8_t abort_fingerprint[
+      ooos::module::kVfsObjectSaveFingerprintBytes]{};
+  if (!ooos::userspace::QueryObjectSave(root, abort_save_id,
+                                        abort_fingerprint, &save_outcome) ||
+      save_outcome != ooos::userspace::ObjectSaveOutcome::kAborted) {
+    return 180 + errno;
+  }
   const int unchanged = open("/storage/transaction-commit.txt", O_RDONLY);
   char after_abort[sizeof(expected)]{};
   valid = unchanged >= 0 &&

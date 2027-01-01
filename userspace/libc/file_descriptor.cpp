@@ -722,6 +722,40 @@ bool BeginObjectTransaction(uint32_t folder_id, const uint8_t save_id[16],
   return true;
 }
 
+bool QueryObjectSave(uint32_t folder_id, const uint8_t save_id[16],
+                     uint8_t fingerprint[16], ObjectSaveOutcome* outcome) {
+  if (folder_id == 0 || save_id == nullptr || fingerprint == nullptr ||
+      outcome == nullptr) {
+    errno = EINVAL;
+    return false;
+  }
+  uint8_t payload[module::kVfsObjectBeginRequestBytes]{};
+  wire::Write32(payload, folder_id);
+  for (uint32_t index = 0; index < module::kVfsObjectSaveIdBytes; ++index)
+    payload[sizeof(uint32_t) + index] = save_id[index];
+  uint8_t result[module::kVfsObjectSaveReceiptBytes]{};
+  uint32_t result_length = 0;
+  if (!VfsCall(module::VfsObjectOperation::kQuerySave, payload,
+               sizeof(payload), result, sizeof(result), &result_length, 0)) {
+    return false;
+  }
+  if (result_length != sizeof(result) ||
+      (result[module::kVfsObjectSaveFingerprintBytes] !=
+           static_cast<uint8_t>(ObjectSaveOutcome::kCommitted) &&
+       result[module::kVfsObjectSaveFingerprintBytes] !=
+           static_cast<uint8_t>(ObjectSaveOutcome::kAborted))) {
+    errno = EIO;
+    return false;
+  }
+  for (uint32_t index = 0; index < module::kVfsObjectSaveFingerprintBytes;
+       ++index) {
+    fingerprint[index] = result[index];
+  }
+  *outcome = static_cast<ObjectSaveOutcome>(
+      result[module::kVfsObjectSaveFingerprintBytes]);
+  return true;
+}
+
 bool FinishObjectTransaction(uint64_t token,
                              module::VfsObjectOperation operation) {
   if (token == 0 || g_current_transaction != token ||

@@ -25,6 +25,9 @@ constexpr uint32_t kVfsObjectSetFieldLengthOffsetBytes = sizeof(uint64_t) * 2;
 constexpr uint32_t kVfsObjectMutationResultBytes = 16;
 constexpr uint32_t kVfsObjectGetResultHeaderBytes = sizeof(uint64_t);
 constexpr uint32_t kVfsObjectSaveIdBytes = 16;
+constexpr uint32_t kVfsObjectSaveFingerprintBytes = 16;
+constexpr uint32_t kVfsObjectSaveReceiptBytes =
+    kVfsObjectSaveFingerprintBytes + sizeof(uint8_t);
 constexpr uint32_t kVfsObjectBeginRequestBytes = sizeof(uint32_t) +
                                                   kVfsObjectSaveIdBytes;
 
