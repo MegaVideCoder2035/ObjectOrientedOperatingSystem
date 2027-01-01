@@ -33,6 +33,7 @@ void TestLayoutDecodeAndModifiers() {
   assert(ooos::module::DecodeSet1KeyboardByte(&state, layout, 0x1E, &event));
   assert(event.codepoint == 'A');
   assert(ooos::module::DecodeSet1KeyboardByte(&state, layout, 0x9E, &event));
+  assert(ooos::module::DecodeSet1KeyboardByte(&state, layout, 0xBA, &event));
   assert(ooos::module::DecodeSet1KeyboardByte(&state, layout, 0x3A, &event));
   assert(ooos::module::DecodeSet1KeyboardByte(&state, layout, 0x1E, &event));
   assert(event.codepoint == 'a');
@@ -76,6 +77,22 @@ void TestSet1ExtendedPrefixAndRelease() {
   assert(event.codepoint == 'a');
 }
 
+void TestCapsLockTypematicDoesNotRetoggle() {
+  ooos::module::KeyboardLayout layout{};
+  assert(ooos::module::DecodeKeyboardLayout(kLayout, sizeof(kLayout) - 1,
+                                             &layout));
+  ooos::module::Set1KeyboardState state{};
+  ooos::module::KeyboardKeyEvent event{};
+  assert(ooos::module::DecodeSet1KeyboardByte(&state, layout, 0x3A, &event));
+  assert(state.caps_lock);
+  assert(ooos::module::DecodeSet1KeyboardByte(&state, layout, 0x3A, &event));
+  assert(state.caps_lock);
+  assert(ooos::module::DecodeSet1KeyboardByte(&state, layout, 0xBA, &event));
+  assert(!state.caps_lock_down && state.caps_lock);
+  assert(ooos::module::DecodeSet1KeyboardByte(&state, layout, 0x3A, &event));
+  assert(!state.caps_lock);
+}
+
 void TestEmbeddedQwertyLayoutFile() {
   std::ifstream input("../boot/etc/input/layouts/us-qwerty.kbd",
                       std::ios::binary);
@@ -101,5 +118,6 @@ int main() {
   TestLayoutDecodeAndModifiers();
   TestLayoutRejectsMalformedAndDuplicateEntries();
   TestSet1ExtendedPrefixAndRelease();
+  TestCapsLockTypematicDoesNotRetoggle();
   TestEmbeddedQwertyLayoutFile();
 }

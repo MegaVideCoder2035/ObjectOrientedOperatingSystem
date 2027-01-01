@@ -689,3 +689,7 @@ journal plan as its directory and object records. Cross-leaf deletion updates
 parent separators, unlinks empty leaves, preserves sparse nonempty pages, and
 collapses unary roots. Keep the full mutation within the 14-image journal
 budget or reject it without persistent changes.
+
+Keyboard modifier state must distinguish a physical press from typematic make
+bytes. Toggle keys change state on the first make edge and rearm on release;
+cover repeated make bytes in the Set 1 decoder tests.

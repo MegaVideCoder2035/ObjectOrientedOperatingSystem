@@ -402,6 +402,14 @@ full are still open boundaries.
   correctness issues were found. `make test`, `make modules`, and `make check`
   pass.
 
+## Keyboard Set 1 modifier review (2027-01-01)
+
+- Finding 114 (fixed): Caps Lock toggled on every Set 1 make byte. A held key
+  emits typematic make bytes, so one physical press could flip the lock state
+  repeatedly. The decoder now tracks the make/release edge and toggles once
+  per press. The keyboard layout unit test covers repeated make, release, and
+  the next physical press. Full host and QEMU checks pass.
+
 ## IOMMU boot discovery review (2026-12-25)
 
 - Reviewed ACPI RSDP scanning, RSDT/XSDT bounds and checksums, DMAR table
@@ -1278,3 +1286,11 @@ behavior was not exercised in QEMU during this review.
   second ring-3 stack overflow from 4 KiB local page images in `CreateObject`;
   those images now use the configured allocator. Focused OOFS tests, the full
   host suite, module build, and both QEMU checks pass.
+
+## Keyboard Set 1 modifier review (2027-01-01)
+
+- Finding 114 (fixed): Caps Lock toggled on every Set 1 make byte. A held key
+  emits typematic make bytes, so one physical press could flip the lock state
+  repeatedly. The decoder now tracks the make/release edge and toggles once
+  per press. The keyboard layout unit test covers repeated make, release, and
+  the next physical press. Full host and QEMU checks pass.

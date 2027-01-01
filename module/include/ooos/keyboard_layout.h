@@ -32,6 +32,7 @@ struct Set1KeyboardState {
   bool shift_left;
   bool shift_right;
   bool caps_lock;
+  bool caps_lock_down;
 };
 
 // Layout text format: "OOOS-KBD 1", "name <ascii-name>", then one line per

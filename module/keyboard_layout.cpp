@@ -116,8 +116,9 @@ bool DecodeSet1KeyboardByte(Set1KeyboardState* state,
   if (!extended && (scancode == 0x2A || scancode == 0x36)) {
     if (scancode == 0x2A) state->shift_left = pressed;
     else state->shift_right = pressed;
-  } else if (!extended && scancode == 0x3A && pressed) {
-    state->caps_lock = !state->caps_lock;
+  } else if (!extended && scancode == 0x3A) {
+    if (pressed && !state->caps_lock_down) state->caps_lock = !state->caps_lock;
+    state->caps_lock_down = pressed;
   }
   const bool shift = state->shift_left || state->shift_right;
   const KeyboardKeyMapping mapping = extended
