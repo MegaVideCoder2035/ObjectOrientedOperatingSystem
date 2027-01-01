@@ -604,6 +604,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 		bs=$(OOFS_TEST_BLOCK_BYTES) skip=$(OOFS_TEST_CONFIG_START_BLOCK) \
 		count=$(OOFS_TEST_VOLUME_BLOCKS) status=none; \
 	$(OOFS_TOOL) check "$$config_check_image"; \
+	$(OOFS_IMAGE_TEST) verify-vfs-metadata "$$config_check_image"; \
 	rm -f "$$restart_log"; \
 	timeout 15s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
@@ -622,6 +623,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 		bs=$(OOFS_TEST_BLOCK_BYTES) skip=$(OOFS_TEST_CONFIG_START_BLOCK) \
 		count=$(OOFS_TEST_VOLUME_BLOCKS) status=none; \
 	$(OOFS_TOOL) check "$$config_check_image"; \
+	$(OOFS_IMAGE_TEST) verify-vfs-metadata "$$config_check_image"; \
 	echo "QEMU boot check passed: $$serial_log"
 
 demo: $(ISO) $(DEMO_DISK)

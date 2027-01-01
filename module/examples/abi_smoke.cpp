@@ -7,6 +7,7 @@
 #include "ooos/filesystem_protocol.h"
 #include "ooos/filesystem_v2_protocol.h"
 #include "ooos/module_smoke_protocol.h"
+#include "ooos/serialization.h"
 #include "ooos/vfs_file_protocol.h"
 #include "ooos/vfs_object_protocol.h"
 #include "ooos/vfs_object_operations.h"
@@ -30,6 +31,17 @@ constexpr char kUserDatabaseName[] = "users.oov";
 constexpr char kConfigurationProofName[] = "vfs-proof";
 constexpr uint32_t kVfsObjectComponentPayloadHeaderBytes =
     sizeof(uint32_t) + sizeof(uint8_t);
+constexpr uint32_t kPersistentMetadataValueBytes = 96;
+
+void BuildPersistentMetadataValue(
+    uint8_t (&value)[ooos::kValueHeaderBytes +
+                     kPersistentMetadataValueBytes]) {
+  value[0] = static_cast<uint8_t>(ooos::ValueType::kBytes);
+  ooos::wire::Write32(value + 1, kPersistentMetadataValueBytes);
+  for (uint32_t index = 0; index < kPersistentMetadataValueBytes; ++index)
+    value[ooos::kValueHeaderBytes + index] =
+        static_cast<uint8_t>('A' + index % 26);
+}
 
 uint8_t g_block_request_wire[ooos::module::kBlockMaximumMessageBytes]{};
 uint8_t g_block_reply_wire[ooos::module::kBlockMaximumMessageBytes]{};
@@ -266,35 +278,14 @@ bool VerifyPersistentMetadataField(uint32_t send_handle, uint32_t reply_receive,
   uint64_t revision = ooos::wire::Read64(reply.payload + 16);
   if (token == 0 || revision == 0) return false;
 
-  constexpr uint8_t kFieldName[] = {'d', 'e', 'm', 'o', '.', 'n', 'o', 't', 'e'};
-  constexpr uint8_t kValue[] = {4, 4, 0, 0, 0, 'd', 'i', 's', 'k'};
-  uint8_t set_payload[18 + sizeof(kFieldName) + sizeof(kValue)]{};
-  ooos::wire::Write64(set_payload, token);
-  ooos::wire::Write64(set_payload + 8, revision);
-  ooos::wire::Write16(set_payload + 16, sizeof(kFieldName));
-  for (uint32_t index = 0; index < sizeof(kFieldName); ++index)
-    set_payload[18 + index] = kFieldName[index];
-  for (uint32_t index = 0; index < sizeof(kValue); ++index)
-    set_payload[18 + sizeof(kFieldName) + index] = kValue[index];
-  ooos::module::VfsObjectRequest set{};
-  set.version = ooos::module::kVfsObjectProtocolVersion;
-  set.request_id = request_id++;
-  set.operation = ooos::module::VfsObjectOperation::kSet;
-  set.reply_endpoint = reply_endpoint;
-  set.payload = set_payload;
-  set.payload_length = sizeof(set_payload);
-  if (!VfsObjectCall(send_handle, reply_receive, set, &reply) ||
-      reply.status != ooos::module::VfsObjectStatus::kOk ||
-      reply.payload_length != ooos::module::kVfsObjectMutationResultBytes ||
-      ooos::wire::Read64(reply.payload) <= revision) {
-    return false;
-  }
-  revision = ooos::wire::Read64(reply.payload);
-
+  constexpr uint8_t kFieldName[] = "demo.note";
+  uint8_t expected_value[ooos::kValueHeaderBytes +
+                         kPersistentMetadataValueBytes]{};
+  BuildPersistentMetadataValue(expected_value);
   uint8_t get_payload[10 + sizeof(kFieldName)]{};
   ooos::wire::Write64(get_payload, token);
-  ooos::wire::Write16(get_payload + 8, sizeof(kFieldName));
-  for (uint32_t index = 0; index < sizeof(kFieldName); ++index)
+  ooos::wire::Write16(get_payload + 8, sizeof(kFieldName) - 1);
+  for (uint32_t index = 0; index < sizeof(kFieldName) - 1; ++index)
     get_payload[10 + index] = kFieldName[index];
   ooos::module::VfsObjectRequest get{};
   get.version = ooos::module::kVfsObjectProtocolVersion;
@@ -302,18 +293,44 @@ bool VerifyPersistentMetadataField(uint32_t send_handle, uint32_t reply_receive,
   get.operation = ooos::module::VfsObjectOperation::kGet;
   get.reply_endpoint = reply_endpoint;
   get.payload = get_payload;
-  get.payload_length = sizeof(get_payload);
+  get.payload_length = sizeof(get_payload) - 1;
   ooos::module::VfsObjectGetResult decoded{};
-  const bool valid = VfsObjectCall(send_handle, reply_receive, get, &reply) &&
-                     reply.status == ooos::module::VfsObjectStatus::kOk &&
-                     ooos::module::DecodeVfsObjectGetResult(
-                         reply.payload, reply.payload_length, &decoded) ==
-                         ooos::module::VfsObjectStatus::kOk &&
-                     decoded.revision == revision &&
-                     decoded.encoded_value_length == sizeof(kValue);
-  if (!valid) return false;
-  for (uint32_t index = 0; index < sizeof(kValue); ++index) {
-    if (decoded.encoded_value[index] != kValue[index]) return false;
+  if (!VfsObjectCall(send_handle, reply_receive, get, &reply)) return false;
+  if (reply.status == ooos::module::VfsObjectStatus::kNotFound) {
+    uint8_t set_payload[18 + sizeof(kFieldName) - 1 + sizeof(expected_value)]{};
+    ooos::wire::Write64(set_payload, token);
+    ooos::wire::Write64(set_payload + 8, revision);
+    ooos::wire::Write16(set_payload + 16, sizeof(kFieldName) - 1);
+    for (uint32_t index = 0; index < sizeof(kFieldName) - 1; ++index)
+      set_payload[18 + index] = kFieldName[index];
+    for (uint32_t index = 0; index < sizeof(expected_value); ++index)
+      set_payload[18 + sizeof(kFieldName) - 1 + index] = expected_value[index];
+    ooos::module::VfsObjectRequest set{};
+    set.version = ooos::module::kVfsObjectProtocolVersion;
+    set.request_id = request_id++;
+    set.operation = ooos::module::VfsObjectOperation::kSet;
+    set.reply_endpoint = reply_endpoint;
+    set.payload = set_payload;
+    set.payload_length = sizeof(set_payload);
+    if (!VfsObjectCall(send_handle, reply_receive, set, &reply) ||
+        reply.status != ooos::module::VfsObjectStatus::kOk ||
+        reply.payload_length != ooos::module::kVfsObjectMutationResultBytes ||
+        ooos::wire::Read64(reply.payload) <= revision) {
+      return false;
+    }
+  } else if (reply.status == ooos::module::VfsObjectStatus::kOk) {
+    if (ooos::module::DecodeVfsObjectGetResult(
+            reply.payload, reply.payload_length, &decoded) !=
+            ooos::module::VfsObjectStatus::kOk ||
+        decoded.revision < revision ||
+        decoded.encoded_value_length != sizeof(expected_value)) {
+      return false;
+    }
+    for (uint32_t index = 0; index < sizeof(expected_value); ++index) {
+      if (decoded.encoded_value[index] != expected_value[index]) return false;
+    }
+  } else {
+    return false;
   }
   uint8_t close_payload[ooos::module::kVfsObjectTokenBytes]{};
   ooos::wire::Write64(close_payload, token);

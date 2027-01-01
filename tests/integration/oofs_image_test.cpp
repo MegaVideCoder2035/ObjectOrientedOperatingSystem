@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "ooos/oofs_volume.h"
+#include "ooos/serialization.h"
 
 namespace {
 
@@ -14,6 +15,7 @@ constexpr uint32_t kBlockBytes = ooos::module::kOofsV2FilesystemBlockBytes;
 constexpr uint32_t kFileCount = 26;
 constexpr uint32_t kFileBytes = 16 * 1024;
 constexpr uint32_t kLargeFileBytes = 64 * 1024;
+constexpr uint32_t kPersistentMetadataValueBytes = 96;
 constexpr uint32_t kSecondGroupFileBlocks =
     static_cast<uint32_t>(ooos::module::kOofsV2BitmapGroupBlocks) - 22;
 constexpr uint64_t kSecondGroupFileBytes =
@@ -31,6 +33,38 @@ void* AllocateMutationMemory(void*, uint64_t size) {
 
 void FreeMutationMemory(void*, void* memory, uint64_t) {
   std::free(memory);
+}
+
+void* AllocateValueMemory(void*, uint64_t size, uint64_t) {
+  return std::malloc(static_cast<size_t>(size));
+}
+
+void FreeValueMemory(void*, void* memory, uint64_t, uint64_t) {
+  std::free(memory);
+}
+
+bool MatchesPersistentMetadata(const ooos::Value& metadata) {
+  constexpr uint8_t kFieldName[] = "demo.note";
+  if (metadata.type != ooos::ValueType::kMap || metadata.entry_count != 1 ||
+      metadata.entries == nullptr) {
+    return false;
+  }
+  const ooos::ValueMapEntry& field = metadata.entries[0];
+  if (field.key == nullptr || field.value == nullptr ||
+      field.key_length != sizeof(kFieldName) - 1 ||
+      field.value->type != ooos::ValueType::kBytes ||
+      field.value->length != kPersistentMetadataValueBytes ||
+      field.value->bytes == nullptr) {
+    return false;
+  }
+  for (uint32_t index = 0; index < sizeof(kFieldName) - 1; ++index) {
+    if (field.key[index] != kFieldName[index]) return false;
+  }
+  for (uint32_t index = 0; index < kPersistentMetadataValueBytes; ++index) {
+    if (field.value->bytes[index] != static_cast<uint8_t>('A' + index % 26))
+      return false;
+  }
+  return true;
 }
 
 bool ValidRange(uint64_t first_block, uint32_t block_count,
@@ -133,8 +167,9 @@ int main(int argc, char** argv) {
   const bool fault_image = mode.find("fault") != std::string::npos ||
                            mode.find("interrupt") != std::string::npos ||
                            mode.find("metadata-") == 0 ||
-                           (mode.find("verify-") == 0 &&
-                            mode != "verify-persistent");
+                           mode == "verify-old" || mode == "verify-new" ||
+                           mode == "verify-remove-old" ||
+                           mode == "verify-remove-new";
   const bool group_image = mode.find("group-") == 0;
   const bool multi_extent_image = mode.find("multi-") == 0;
   const uint64_t image_blocks =
@@ -406,6 +441,42 @@ int main(int argc, char** argv) {
       }
     }
     std::cout << "PASS oofs.qemu_persistent_proof\n";
+    return 0;
+  }
+
+  if (mode == "verify-vfs-metadata") {
+    constexpr uint8_t kProofName[] = {
+        'v', 'f', 's', '-', 'p', 'r', 'o', 'o', 'f'};
+    ooos::module::OofsReadOnlyEntry entry{};
+    uint8_t metadata_bytes[256]{};
+    uint32_t metadata_length = 0;
+    const auto lookup = volume.Lookup(1, kProofName, sizeof(kProofName),
+                                      &entry);
+    if (!Check(lookup == ooos::module::OofsVolumeStatus::kOk,
+               "VFS metadata proof object missing") ||
+        !Check(volume.ReadMetadata(entry.object_id, metadata_bytes,
+                                   sizeof(metadata_bytes), &metadata_length) ==
+                   ooos::module::OofsVolumeStatus::kOk,
+               "VFS external metadata read failed") ||
+        !Check(metadata_length >
+                   ooos::module::kOofsV2ObjectInlineMetadataBytes,
+               "VFS metadata proof did not use external storage")) {
+      return 1;
+    }
+    const ooos::ValueAllocator allocator{nullptr, AllocateValueMemory,
+                                         FreeValueMemory};
+    ooos::ValueDocument document{};
+    if (!Check(ooos::DeserializeValue(metadata_bytes, metadata_length,
+                                      allocator, &document) ==
+                   ooos::SerializationStatus::kOk,
+               "VFS metadata map decode failed")) {
+      return 1;
+    }
+    const bool matches = MatchesPersistentMetadata(document.root);
+    ooos::ReleaseValueDocument(allocator, &document);
+    if (!Check(matches, "VFS external metadata differs after restart"))
+      return 1;
+    std::cout << "PASS oofs.vfs_external_metadata_restart\n";
     return 0;
   }
 
