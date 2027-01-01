@@ -64,5 +64,7 @@ ring-3 `virtio-blk` service accepts requests only from its kernel-selected OOFS
 process. The ABI smoke verifies that a direct geometry request returns
 `kPermissionDenied`. The QEMU persistent-storage check exercises geometry,
 read, write, and flush through VFS and OOFS, then verifies a VFS-written file
-after restart. The service validates used-ring ID and length plus device
-status. Timeout recovery remains future work.
+after restart. OOFS probes Flush before exposing a writable mount and rejects
+the mount when Flush is unsupported or fails. This does not qualify the
+device's ordering or power-loss guarantees. The service validates used-ring ID
+and length plus device status. Timeout recovery remains future work.

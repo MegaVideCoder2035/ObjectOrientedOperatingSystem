@@ -253,7 +253,10 @@ Namespace and range payloads are also encoded:
 - OOFS `Mount` carries its 20-byte block selector and range: block-service
   endpoint u32, first logical block u64, logical block count u64. The codec
   rejects zero endpoint/count and range overflow; the driver still verifies
-  device authority and partition bounds. Unmount and Sync carry no payload.
+  device authority and partition bounds. OOFS also requires a successful
+  block Flush before mounting a writable volume; unsupported or failed Flush
+  rejects the mount. This checks protocol support, not the physical device's
+  ordering or power-loss guarantees. Unmount and Sync carry no payload.
 - `Remove` carries one component payload: name length u8 and name bytes. Target
   object ID, source parent ID, and expected object revision are in the common
   header. The filesystem service rechecks the parent/name/object/revision

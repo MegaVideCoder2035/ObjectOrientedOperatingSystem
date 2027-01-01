@@ -313,6 +313,16 @@ bool MountVolume(const ooos::module::FilesystemV2Request& request,
   mount.block_owner = block_owner;
   mount.occupied = true;
   mount.volume.SetMutationWorkspace(g_mutation_workspace);
+  g_block_reply = ooos::module::BlockReply{};
+  if (!FlushDevice(&mount)) {
+    reply->status =
+        g_block_reply.status == ooos::module::BlockStatus::kUnsupported
+            ? ooos::module::FilesystemV2Status::kUnsupported
+            : ooos::module::FilesystemV2Status::kIoError;
+    ClearMountRouting(mount);
+    (void)Call(kClose, block_send_handle);
+    return true;
+  }
   const ooos::module::OofsVolumeStatus mounted = mount.volume.Mount(
       ReadDeviceBlocks, WriteDeviceBlocks, FlushDevice, &mount, 0,
       g_block_reply.total_blocks,

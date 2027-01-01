@@ -704,10 +704,13 @@ torn-write and corruption protection needs a separate integrity design.
 | Raw flash, sequential zones, write-once | Require a translation layer; fixed journal rewrites preclude direct writable use. |
 
 The current virtio-blk service supports bounded read, write, and flush, one
-request at a time. Flush may be unsupported. One 4 KiB OOFS block fits eight
+request at a time. OOFS probes flush support before exposing a writable mount;
+an unsupported or failed probe rejects the mount. This establishes protocol
+support only. It does not prove that a device or its cache stack honors ordered
+stable writes or atomic marker transitions. One 4 KiB OOFS block fits eight
 512-byte sectors or one 4 KiB sector. Split as required by block limits and
 never assume split writes are atomic. Timeout recovery, partition fencing, and
-the end-to-end OOFS mount are not implemented.
+device-level durability qualification remain unimplemented.
 
 ## Atomic namespace changes and saves
 
