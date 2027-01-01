@@ -646,6 +646,29 @@ int OofsTransactionsStageCommitAndAbortAtomically() {
   OOOS_CHECK(volume.CreateFile(1, new_name, sizeof(new_name), &new_object,
                                &new_revision) == OofsVolumeStatus::kOk);
   OOOS_CHECK(new_object != 0 && new_revision == 1);
+  const uint8_t original_contents[] = {'s', 'a', 'v', 'e', 'd'};
+  uint64_t staged_revision = 0;
+  uint64_t staged_size = 0;
+  OOOS_CHECK(volume.WriteRange(new_object, 0, original_contents,
+                               sizeof(original_contents), 1, &staged_revision,
+                               &staged_size) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(staged_revision == 2 && staged_size == sizeof(original_contents));
+  new_revision = staged_revision;
+  const uint8_t staged_contents[] = {'a', 'b', 'o', 'r', 't'};
+  OOOS_CHECK(volume.BeginTransaction(16, save_id) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(volume.WriteRange(new_object, 0, staged_contents,
+                               sizeof(staged_contents), 2, &staged_revision,
+                               &staged_size) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(staged_revision == 3 && staged_size == sizeof(staged_contents));
+  OOOS_CHECK(volume.AbortTransaction(16) == OofsVolumeStatus::kOk);
+  uint8_t after_abort[sizeof(original_contents)]{};
+  uint32_t after_abort_length = 0;
+  OOOS_CHECK(volume.ReadRange(new_object, 0, after_abort,
+                              sizeof(after_abort), &after_abort_length) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(after_abort_length == sizeof(original_contents));
+  for (uint32_t index = 0; index < sizeof(original_contents); ++index)
+    OOOS_CHECK(after_abort[index] == original_contents[index]);
   const uint8_t field_name[] = {'x'};
   const uint8_t first_value[] = {1, 1, 0, 0, 0, 1};
   uint64_t revision = 0;
@@ -680,7 +703,7 @@ int OofsTransactionsStageCommitAndAbortAtomically() {
   OOOS_CHECK(volume.Move(1, new_name, sizeof(new_name), directory_id,
                         new_name, sizeof(new_name), new_object, new_revision,
                         &new_revision) == OofsVolumeStatus::kOk);
-  OOOS_CHECK(new_revision == 2);
+  OOOS_CHECK(new_revision == 3);
 
   OofsVolume before_commit;
   before_commit.SetMutationWorkspace(MutationWorkspace());
@@ -704,7 +727,7 @@ int OofsTransactionsStageCommitAndAbortAtomically() {
              OofsVolumeStatus::kNotFound);
   OOOS_CHECK(reopened.Lookup(directory_id, new_name, sizeof(new_name), &entry) ==
              OofsVolumeStatus::kOk);
-  OOOS_CHECK(entry.object_id == new_object && entry.revision == 2);
+  OOOS_CHECK(entry.object_id == new_object && entry.revision == 3);
   OOOS_CHECK(reopened.GetMetadataField(
                  2, field_name, sizeof(field_name), value, sizeof(value),
                  &value_length, &observed_revision) == OofsVolumeStatus::kOk);

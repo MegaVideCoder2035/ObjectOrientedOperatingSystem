@@ -707,3 +707,9 @@ VFS transaction tokens are opaque to clients and bind to the verified sender,
 service endpoint, and mount incarnation. Forward only the private driver token.
 When abort discards staged revisions, invalidate affected file tokens so a
 caller cannot continue with a revision from data that no longer exists.
+
+Keep transaction-local VFS projections explicitly bounded and scoped to the
+client token, verified sender, parent folder, service, and mount incarnation.
+Reserve a projection slot before issuing a persistent mutation. Remove the
+projection on commit, abort, process exit, or ambiguous failure. Do not use a
+transaction-local lookup result as a global namespace entry before commit.

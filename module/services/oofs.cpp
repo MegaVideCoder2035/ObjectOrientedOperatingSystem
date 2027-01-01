@@ -281,10 +281,13 @@ bool TransactionRequestAllowed(
   const ooos::module::OofsVolume& volume = g_mounts[slot].volume;
   switch (request.operation) {
     case Operation::kEnumerate:
-    case Operation::kLookup:
-    case Operation::kReadRange:
     case Operation::kSync:
       return !volume.transaction_active() && request.transaction_id == 0;
+    case Operation::kLookup:
+    case Operation::kReadRange:
+      return volume.transaction_active()
+                 ? request.transaction_id == volume.transaction_id()
+                 : request.transaction_id == 0;
     case Operation::kGet:
       return volume.transaction_active()
                  ? request.transaction_id == volume.transaction_id()

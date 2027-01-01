@@ -25,6 +25,7 @@ constexpr uint32_t kMaximumPathBytes = 4096;
 constexpr uint32_t kMaximumReadBytes =
     module::kVfsObjectMaximumRangeBytes;
 constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
+constexpr uint64_t kUseCurrentTransaction = UINT64_MAX;
 
 struct Descriptor {
   bool occupied = false;
@@ -45,6 +46,7 @@ uint32_t g_reply_receive_handle = kInvalidHandle;
 uint32_t g_reply_endpoint = 0;
 uint64_t g_vfs_owner = 0;
 uint32_t g_next_request_id = 1;
+uint64_t g_current_transaction = 0;
 bool g_standard_descriptor_open[3] = {true, true, true};
 
 uint32_t NextRequestId() {
@@ -193,7 +195,8 @@ bool ConnectToVfs() {
 
 bool VfsCall(module::VfsObjectOperation operation, const uint8_t* payload,
              uint32_t payload_length, uint8_t* reply_payload,
-             uint32_t reply_capacity, uint32_t* reply_length) {
+             uint32_t reply_capacity, uint32_t* reply_length,
+             uint64_t transaction_id = kUseCurrentTransaction) {
   if (reply_length == nullptr ||
       (reply_capacity != 0 && reply_payload == nullptr) ||
       payload_length > module::kVfsObjectMaximumPayloadBytes ||
@@ -204,6 +207,8 @@ bool VfsCall(module::VfsObjectOperation operation, const uint8_t* payload,
     return false;
   }
   if (!ConnectToVfs()) return false;
+  if (transaction_id == kUseCurrentTransaction)
+    transaction_id = g_current_transaction;
 
   const uint32_t request_capacity =
       module::kVfsObjectRequestHeaderBytes + payload_length;
@@ -216,7 +221,7 @@ bool VfsCall(module::VfsObjectOperation operation, const uint8_t* payload,
   const uint32_t request_id = NextRequestId();
   const module::VfsObjectRequest request{
       module::kVfsObjectProtocolVersion, request_id, operation,
-      g_reply_endpoint, 0, payload_length, payload};
+      g_reply_endpoint, transaction_id, payload_length, payload};
   if (module::EncodeVfsObjectRequest(
           request, request_wire, request_capacity, &encoded_length) !=
       module::VfsObjectProtocolStatus::kOk) {
@@ -683,6 +688,63 @@ bool CloseDirectoryList(uint64_t cursor) {
   return true;
 }
 
+bool BeginObjectTransaction(uint32_t folder_id, const uint8_t save_id[16],
+                            uint64_t* token) {
+  if (folder_id == 0 || save_id == nullptr || token == nullptr) {
+    errno = EINVAL;
+    return false;
+  }
+  if (g_current_transaction != 0) {
+    errno = EBUSY;
+    return false;
+  }
+  uint8_t payload[module::kVfsObjectBeginRequestBytes]{};
+  wire::Write32(payload, folder_id);
+  for (uint32_t index = 0; index < module::kVfsObjectSaveIdBytes; ++index)
+    payload[sizeof(uint32_t) + index] = save_id[index];
+  uint8_t result[sizeof(uint64_t)]{};
+  uint32_t result_length = 0;
+  if (!VfsCall(module::VfsObjectOperation::kBegin, payload, sizeof(payload),
+               result, sizeof(result), &result_length, 0)) {
+    return false;
+  }
+  if (result_length != sizeof(result)) {
+    errno = EIO;
+    return false;
+  }
+  const uint64_t issued = wire::Read64(result);
+  if (issued == 0) {
+    errno = EIO;
+    return false;
+  }
+  g_current_transaction = issued;
+  *token = issued;
+  return true;
+}
+
+bool FinishObjectTransaction(uint64_t token,
+                             module::VfsObjectOperation operation) {
+  if (token == 0 || g_current_transaction != token ||
+      (operation != module::VfsObjectOperation::kCommit &&
+       operation != module::VfsObjectOperation::kAbort)) {
+    errno = EINVAL;
+    return false;
+  }
+  uint32_t result_length = 0;
+  const bool finished =
+      VfsCall(operation, nullptr, 0, nullptr, 0, &result_length, token);
+  g_current_transaction = 0;
+  return finished && result_length == 0;
+}
+
+bool CommitObjectTransaction(uint64_t token) {
+  return FinishObjectTransaction(token, module::VfsObjectOperation::kCommit);
+}
+
+bool AbortObjectTransaction(uint64_t token) {
+  return FinishObjectTransaction(token, module::VfsObjectOperation::kAbort);
+}
+
 void InitializeFileDescriptors(uint32_t discovery_endpoint) {
   g_discovery_endpoint = discovery_endpoint;
 }
@@ -794,6 +856,7 @@ extern "C" int open(const char* path, int flags, ...) {
   uint64_t identity = 0;
   const bool exists = LookupComponent(folder, path + final_component_offset,
                                       final_component_length, &kind, &identity);
+  if (!exists && errno != ENOENT) return -1;
   if ((flags & O_CREAT) != 0) {
     if (exists) {
       if ((flags & O_EXCL) != 0) {

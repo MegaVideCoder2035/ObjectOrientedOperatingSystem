@@ -1333,3 +1333,18 @@ behavior was not exercised in QEMU during this review.
   matching token. Ordinary reads remain fenced. Module compilation and the
   existing protocol/storage suites pass; a direct VFS transaction smoke is
   still needed.
+
+- Finding 120 (fixed): `HandleObjectLookup` did not copy the validated driver
+  transaction ID into its filesystem-v2 Lookup request. The OOFS service
+  rejected lookups during an active transaction, so libc could not create or
+  open a file in the transaction. VFS now forwards the private ID and keeps a
+  bounded transaction-local index of newly created files for lookup/open until
+  finish. The disk ELF smoke commits a new file, reads it after commit, then
+  overwrites and aborts a second transaction while preserving the committed
+  bytes.
+- Finding 121 (fixed): libc applied the transaction token while resolving the
+  global mount-point prefix of an absolute path. A token bound to `/storage`
+  was therefore rejected when VFS looked up `/storage` from the global root.
+  VFS now accepts a verified token for namespace-only lookup outside its
+  filesystem binding, then requires the matching mount for driver operations.
+  The QEMU disk ELF transaction smoke covers this path.

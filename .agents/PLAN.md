@@ -39,7 +39,7 @@ bugs before adding dependent features.
 | Messages | Handle-based endpoints with a 32-slot global endpoint registry, per-sender 64 KiB channels, 64 MiB endpoint limit, dynamic storage, and syscalls 1-24; `CreateEndpoint` returns the receive handle and endpoint ID; blocking send/receive, sender identity, scoped device DMA/PCI/MMIO and legacy port operations, process-local heap growth, trusted service bindings, ring-3 child creation, timer sleep, and deferred private IRQ event delivery | `kernel/message.cpp`, `kernel/native_messages.cpp`, `kernel/syscall_handler.cpp`, `kernel/handle.cpp`, `kernel/process_launch.cpp`, `kernel/kernel_event_dispatcher.cpp`, `tests/unit/kernel/`, `docs/protocols/process_events.md` | Generalize device-interrupt subscriptions and support more IRQ-backed modules |
 | Serialization | Allocator-backed values, nested lists/maps, and arbitrary u32-length byte/string values; explicit little-endian encoding; host and kernel smoke coverage | `core/serialization.cpp`, `core/include/ooos/serialization.h`, `core/include/ooos/wire.h`, `tests/unit/serialization/` | Use the codec for OOFS record/value pages and preserve allocator ownership across runtime boundaries |
 | Services/VFS | One ring-3 VFS owns global namespace and mount table; v4 implements directory/file Lookup, paged listing with sender-bound CloseList, create-directory/file, sender-bound file tokens, Describe, chunked ReadRange, revision-checked WriteRange/Resize, Close, same-volume Move, and Remove; file IDs are opaque VFS mappings; `FolderTree::Move` preserves IDs and `FolderTree::Remove` rejects nonempty folders; v2 routes these mutations to OOFS under trusted filesystem/block bindings; mount ranges are checked against kernel-issued device identity and overlapping v2 mounts are rejected even through endpoint aliases; a QEMU two-volume, two-boot check mounts `/configuration`, seeds or preserves its EROFS files, then creates, writes, and reads proof files through VFS on both volumes across restart and verifies a moved directory | `module/services/vfs.cpp`, `module/services/oofs.cpp`, `module/services/mount_table.cpp`, `module/protocols/filesystem_v2_protocol.cpp`, `module/protocols/vfs_object_protocol.cpp`, `kernel/Makefile` | Broader mutation failure tests |
-| Storage | EROFS is mounted/read through ring-3 VFS; virtio-blk accepts block requests only from kernel-selected OOFS; OOFS probes Flush before exposing writable mounts and VFS rejects overlapping ranges by kernel device identity; ABI smoke checks direct block denial, while OOFS exercises bounded geometry/read/write/flush through VFS and persists files across QEMU restart; host integration covers extents, shrink/remove, lazy bitmap groups, B+ tree growth, no-space preservation, and journal interruption; OOFS mutation workspaces and transaction overlays use `core::Allocator`; the OOFS service stages one transaction per volume, checks object revisions and absent names, fences reads/unrelated writes, aborts, and commits one merged journal plan; host tests cover multi-object staging and failures at all journal flush boundaries | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Add the VFS transaction client path, normalize per-object revisions across staged operations, persist 128 save receipts with oldest eviction and QuerySave, finish bitmap index growth/multi-group allocation, and validate device-level interrupted writes with suitable flush guarantees |
+| Storage | EROFS is mounted/read through ring-3 VFS; virtio-blk accepts block requests only from kernel-selected OOFS; OOFS probes Flush before writable mounts and VFS rejects overlapping ranges by kernel device identity; QEMU persists files across restart; host integration covers extents, lazy bitmap groups, B+ tree growth, no-space preservation, and journal interruption; VFS v5 exposes sender-scoped transaction tokens and the disk ELF demo verifies commit, read-after-commit, and abort of an overwrite | `core/erofs_image.cpp`, `module/services/virtio_blk.cpp`, `module/oofs_journal.cpp`, `module/oofs_disk_format.cpp`, `module/oofs_readonly.cpp`, `module/oofs_volume.cpp`, `module/services/oofs.cpp`, `module/services/vfs.cpp`, `userspace/libc/file_descriptor.cpp`, `tools/oofs.cpp`, `tests/integration/oofs_image_test.cpp` | Add read-your-writes for staged file contents, atomic VFS directory projection updates, one revision advance per object, 128 durable save receipts with oldest eviction and QuerySave, VFS conflict/failure/restart tests, and device-level interrupted-write validation |
 | Drivers/windowing | Ring-3 VGA text and VTerm launch from EROFS. The kernel routes IRQ1 through a private device-interrupt event; the PS/2 module reads via its bounded port capability and sends scan bytes to the logical keyboard service; the service reads QWERTY through VFS and publishes translated events. VTerm consumes events for canonical stdin; QEMU verifies shifted typing and backspace editing in a disk-loaded application. Set 1 Caps Lock now toggles once per physical press despite typematic make bytes. | `module/services/ps2_keyboard.cpp`, `module/services/keyboard.cpp`, `module/services/virtual_terminal.cpp`, `userspace/examples/keyboard_smoke.cpp`, `docs/protocols/keyboard.md`, `docs/protocols/process_events.md` | Extended-key and driver-failure input tests, generalize IRQ subscription to more devices, additional disk layouts, display recovery, framebuffer, and windowing |
 | Executables/compatibility | Partial | Bounded static ELF64 loader and ring-3 EROFS smoke-process launch | General process lifecycle, POSIX layer, later PE/WinAPI |
 | Userspace runtime | Static `libooos_userspace.a` adds `CreateProcess`, `SleepForMilliseconds`, VTerm-backed stdout/stderr, canonical VTerm-backed stdin, and path-based `remove`, `unlink`, and `rmdir`; the disk demo reads a repository-built ELF through VFS/OOFS/virtio-blk, starts it as a ring-3 child, writes via VTerm to VGA text mode, and waits three seconds before exit. `make demo-check` seeds a two-volume disk matching the ABI smoke layout and exercises libc removal | `userspace/libc/terminal.cpp`, `userspace/libc/file_descriptor.cpp`, `userspace/examples/`, `kernel/Makefile`, `README.md`, QEMU `make demo-check` | Parent wait/join, broader libc conformance, Windows enumeration adapters, and standard-stream smoke coverage |
@@ -495,12 +495,19 @@ other mounted filesystems. Application and library sources belong in
    interrupted-write validation against a real device or faithful device
    fault model remains outstanding.
    VFS object protocol v5 carries a sender-scoped explicit transaction token;
-   Begin/Commit/Abort now allocate and retire sender/mount-bound VFS tokens;
-   Set, WriteRange, and Resize forward their private OOFS transaction ID and
-   permission checks read through the staged transaction view. Abort invalidates
-   mount file tokens to discard staged revisions. Transactional Create,
-   Remove, Move, QuerySave, durable receipts, and per-object revision
-   normalization remain. Outside transactions it routes create-file,
+   Begin/Commit/Abort allocate and retire sender/mount-bound VFS tokens.
+   Set, WriteRange, Resize, CreateFile, Lookup, Open, Get, ReadRange, Describe,
+   and file Move/Remove route through the validated token. VFS keeps a bounded
+   transaction-local index for newly created files so lookup and open can see
+   them before commit. Path traversal may use a verified token for namespace
+   lookup outside the bound filesystem; mutations and driver reads remain bound
+   to the transaction's service and mount incarnation. Abort invalidates mount
+   file tokens to discard staged revisions. Directory mutations inside a
+   transaction remain unsupported because the VFS folder projection does not
+   yet stage and publish those changes atomically. Reads of modified content
+   before commit are also not yet supported. QuerySave, durable receipts,
+   one revision advance per changed object, and broader VFS transaction
+   conflict/failure/restart coverage remain. Outside transactions VFS routes create-file,
    write-range, resize, and same-volume Move.
    Remove and Move name source/parent folders and components at the VFS boundary;
    VFS resolves the source revision and stages folder identity changes until
@@ -530,12 +537,13 @@ other mounted filesystems. Application and library sources belong in
    14-image journal remains rejected intact. Splits that would divide one
    object's extent records across leaves remain unsupported. The OOFS service
    now stages object revisions and name misses in one per-volume overlay and
-   commits one merged plan; host tests cover commit, abort, remount, and journal
-   flush failures. Remaining storage milestones: (a) VFS transaction dispatch,
-   one revision advance per changed object, and 128 durable save receipts with
-   oldest eviction; (b) end-to-end VFS tests for conflicts, failures, and
-   restart; and (c) device-level fault-point validation with suitable flush
-   guarantees. The persistent virtio restart path is demonstrated by
+   commits one merged plan; host tests cover commit, abort, remount, rewrite
+   rollback, and journal flush failures. Remaining storage milestones: (a)
+   staged read-your-writes for file contents and transactional directory
+   namespace publication; (b) one revision advance per changed object and 128
+   durable save receipts with oldest eviction; (c) end-to-end VFS tests for
+   conflicts, failures, and restart; and (d) device-level fault-point
+   validation with suitable flush guarantees. The persistent virtio restart path is demonstrated by
    `make -C kernel check`; this is a first persistent-disk demonstration, not
    completion of the permanent-storage milestone.
    Do not add process or endpoint state per record.
