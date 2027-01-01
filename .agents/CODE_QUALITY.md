@@ -723,3 +723,10 @@ created object starts at revision 1; further staged updates keep that value.
 For an existing object, all staged updates return its original revision plus
 one, so VFS must accept an unchanged revision only when the validated
 transaction token is present.
+
+Save request fingerprints are deterministic and non-cryptographic. Include the
+operation and every semantic payload byte in order, while excluding per-hop
+request IDs and private VFS tokens so retries can be compared. Never use this
+fingerprint for authentication, integrity protection, or authorization. Keep
+the receipt outcome and fingerprint in the same durable commit before claiming
+restart-safe QuerySave.

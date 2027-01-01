@@ -6,9 +6,10 @@ mount points. A filesystem service owns format-specific state for each mount
 instance. Filesystem v2 Get/Set are implemented for OOFS and are reachable
 through VFS v5 sender-bound file tokens. The OOFS service supports journaled
 transactions; VFS exposes Begin/Commit/Abort and routes Set, WriteRange, and
-Resize with sender/mount-bound tokens. Transactional namespace operations,
-QuerySave receipts, and direct VFS transaction integration coverage remain
-incomplete.
+Resize with sender/mount-bound tokens. VFS supplies staged-request fingerprints
+and QuerySave replies include the saved fingerprint and outcome. Durable
+receipt persistence, transactional namespace operations, and direct VFS
+transaction integration coverage remain incomplete.
 
 Each operation is one request and one reply on the filesystem service's public
 endpoint. The requester creates a reply endpoint and includes its ID in the
@@ -245,8 +246,11 @@ Namespace and range payloads are also encoded:
   object ID, and expected object revision are in the common header.
 - `Begin` and `QuerySave` carry the client-generated save ID as 16 opaque
   bytes. Begin has no transaction ID; its successful reply returns the
-  transaction ID. Commit and Abort carry no payload and identify that
-  transaction in the common header.
+  transaction ID. Commit and Abort carry the VFS-computed 16-byte staged
+  request fingerprint and identify the transaction in the common header.
+  QuerySave replies with that fingerprint followed by one outcome byte:
+  `kCommitted` (1) or `kAborted` (2). A missing receipt returns
+  `OutcomeUnknown`.
 - `Expect` carries no payload for an existing object; object ID and expected
   revision are in the header. The expected revision must be nonzero. To expect
   a name to remain absent, object ID is zero, parent ID identifies the

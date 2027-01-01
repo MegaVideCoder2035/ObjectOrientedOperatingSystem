@@ -209,6 +209,7 @@ $(BUILD)/discovery.elf: $(BUILD)/discovery.o $(BUILD)/discovery_protocol.o \
 
 $(BUILD)/vfs.o: $(ROOT)/module/Makefile $(ROOT)/module/services/vfs.cpp \
 	$(ROOT)/core/include/core/allocator.h \
+	$(ROOT)/core/include/ooos/request_fingerprint.h \
 	$(ROOT)/module/include/ooos/vfs_namespace.h \
 	$(ROOT)/module/include/ooos/mount_table.h \
 	$(ROOT)/module/include/ooos/filesystem_protocol.h \

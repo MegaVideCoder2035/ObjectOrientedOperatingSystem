@@ -271,8 +271,15 @@ int TransactionEnvelopeValidatesSaveAndNameExpectations() {
   request.mount_instance = 2;
   request.reply_endpoint = 3;
   request.transaction_id = 11;
+  uint8_t fingerprint[kFilesystemV2RequestFingerprintBytes]{};
+  request.payload = fingerprint;
+  request.payload_length = sizeof(fingerprint);
   OOOS_CHECK(ValidateFilesystemV2Request(request) ==
              FilesystemV2CodecStatus::kOk);
+  request.payload_length -= 1;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kInvalidFrame);
+  request.payload_length += 1;
   request.operation = FilesystemV2Operation::kAbort;
   OOOS_CHECK(ValidateFilesystemV2Request(request) ==
              FilesystemV2CodecStatus::kOk);

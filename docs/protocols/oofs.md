@@ -741,10 +741,14 @@ publishes them in one journal commit. The service implements Begin, object and
 name-miss Expect, Commit, and Abort, and fences reads and unrelated writes while
 a transaction is active. VFS v5 exposes sender/mount-bound Begin, Commit, and
 Abort, and routes Set, WriteRange, and Resize through the driver transaction
-ID. VFS uses the staged view for permission checks, rejects unsupported
-transactional namespace mutations, and invalidates mount file tokens after
-Abort. Save receipts are not persisted, and repeated updates to one object
-still need to be normalized to a single revision advance. Host volume tests
+ID. VFS computes a deterministic 128-bit non-cryptographic fingerprint over
+the ordered successful staged mutation frames and sends it with Commit and
+Abort. QuerySave returns the fingerprint and committed/aborted outcome.
+Receipt lookup currently lives in the mounted volume object's RAM table and is
+lost on unmount/remount or service/machine restart; the persistent receipt tree
+and journal integration remain unimplemented. VFS uses the staged view for permission checks, rejects
+unsupported transactional namespace mutations, and invalidates mount file tokens after
+Abort. Host volume tests
 cover staged metadata and Move, abort, remount, and failures at each journal
 flush boundary; VFS transaction service integration still needs direct
 end-to-end coverage.
@@ -758,9 +762,12 @@ end-to-end coverage.
   their ancestors. Enumeration cursors carry parent revision and last key;
   restart on revision change.
 - Keep the 128 newest durable save receipts per volume, evicting the oldest.
-  Commit a bounded receipt table with metadata, keyed by save ID and storing
-  request fingerprint and outcome. Identical retries return the saved outcome;
-  conflicting reuse is rejected. After uncertain reply recover and query.
+  The current bounded in-memory implementation rejects duplicate retained IDs
+  and supports QuerySave, but does not survive service restart. Persist receipt
+  pages and their eviction metadata in the same journal commit as object
+  changes before treating QuerySave as crash-safe. Identical retries return the
+  saved outcome; conflicting reuse is rejected. After uncertain reply recover
+  and query.
   Missing/evicted evidence returns `OutcomeUnknown`; do not replay blindly.
 - Reap unsubmitted work after verified exit/expiry. Submitted work must finish
   or recover even if its client exits. The current process-event protocol

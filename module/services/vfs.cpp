@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 #include "core/allocator.h"
+#include "ooos/request_fingerprint.h"
 #include "ooos/discovery_protocol.h"
 #include "ooos/filesystem_protocol.h"
 #include "ooos/filesystem_v2_protocol.h"
@@ -116,6 +117,7 @@ struct TransactionState {
   uint32_t mount_instance;
   uint64_t driver_transaction_id;
   uint8_t save_id[ooos::module::kVfsObjectSaveIdBytes];
+  uint8_t fingerprint[16];
 };
 
 struct TransactionObjectState {
@@ -345,6 +347,37 @@ bool HasTransactionForMount(ooos::ServiceId service,
     }
   }
   return false;
+}
+
+bool IsTransactionalMutation(ooos::module::VfsObjectOperation operation) {
+  using ooos::module::VfsObjectOperation;
+  return operation == VfsObjectOperation::kCreateFile ||
+         operation == VfsObjectOperation::kSet ||
+         operation == VfsObjectOperation::kSetPermissions ||
+         operation == VfsObjectOperation::kPatch ||
+         operation == VfsObjectOperation::kWriteRange ||
+         operation == VfsObjectOperation::kResize ||
+         operation == VfsObjectOperation::kMove ||
+         operation == VfsObjectOperation::kRemove;
+}
+
+void AddTransactionalRequestFingerprint(
+    TransactionState& transaction,
+    const ooos::module::VfsObjectRequest& request) {
+  ooos::RequestFingerprint fingerprint{
+      ooos::wire::Read64(transaction.fingerprint),
+      ooos::wire::Read64(transaction.fingerprint + sizeof(uint64_t))};
+  const uint8_t operation = static_cast<uint8_t>(request.operation);
+  fingerprint = ooos::ExtendRequestFingerprint(fingerprint, &operation, 1);
+  uint8_t length_bytes[sizeof(uint32_t)];
+  ooos::wire::Write32(length_bytes, request.payload_length);
+  fingerprint = ooos::ExtendRequestFingerprint(
+      fingerprint, length_bytes, sizeof(length_bytes));
+  fingerprint = ooos::ExtendRequestFingerprint(
+      fingerprint, request.payload, request.payload_length);
+  ooos::wire::Write64(transaction.fingerprint, fingerprint.first);
+  ooos::wire::Write64(transaction.fingerprint + sizeof(uint64_t),
+                      fingerprint.second);
 }
 
 ooos::module::VfsObjectStatus GetFileIdentity(
@@ -3140,11 +3173,16 @@ ooos::module::VfsObjectStatus HandleObjectBegin(
   TransactionState& transaction = g_transactions[slot];
   transaction = TransactionState{true, token, sender, mount.folder,
                                  mount.filesystem_service, mount.instance_id,
-                                 driver_reply.transaction_id, {}};
+                                 driver_reply.transaction_id, {}, {}};
   for (uint32_t index = 0;
        index < ooos::module::kVfsObjectSaveIdBytes; ++index) {
     transaction.save_id[index] = begin.save_id[index];
   }
+  const ooos::RequestFingerprint initial_fingerprint =
+      ooos::EmptyRequestFingerprint();
+  ooos::wire::Write64(transaction.fingerprint, initial_fingerprint.first);
+  ooos::wire::Write64(transaction.fingerprint + sizeof(uint64_t),
+                      initial_fingerprint.second);
   uint32_t payload_length = 0;
   const auto encoded = ooos::module::EncodeVfsObjectTransactionResult(
       token, g_object_reply_payload, sizeof(g_object_reply_payload),
@@ -3158,6 +3196,58 @@ ooos::module::VfsObjectStatus HandleObjectBegin(
   }
   reply->payload = g_object_reply_payload;
   reply->payload_length = payload_length;
+  return ooos::module::VfsObjectStatus::kOk;
+}
+
+ooos::module::VfsObjectStatus HandleObjectQuerySave(
+    const ooos::module::VfsObjectRequest& request,
+    ooos::module::VfsObjectReply* reply) {
+  if (request.transaction_id != 0 || reply == nullptr)
+    return ooos::module::VfsObjectStatus::kInvalidRequest;
+  ooos::module::VfsObjectBeginRequest query{};
+  const auto decoded = ooos::module::DecodeVfsObjectBeginRequest(
+      request.payload, request.payload_length, &query);
+  if (decoded != ooos::module::VfsObjectStatus::kOk)
+    return decoded;
+  if (!g_vfs.folders.IsValid(query.folder_id))
+    return ooos::module::VfsObjectStatus::kNotFound;
+  ooos::MountInfo mount{};
+  const ooos::ServiceStatus routed = FindMount(query.folder_id, &mount);
+  if (routed != ooos::ServiceStatus::kOk)
+    return routed == ooos::ServiceStatus::kNotFound
+               ? ooos::module::VfsObjectStatus::kReadOnly
+               : MapFolderStatus(routed);
+  if (mount.protocol_version != ooos::kFilesystemProtocolVersion2)
+    return ooos::module::VfsObjectStatus::kReadOnly;
+
+  ooos::module::FilesystemV2Request driver_request{};
+  driver_request.request_id = request.request_id;
+  driver_request.operation = ooos::module::FilesystemV2Operation::kQuerySave;
+  driver_request.mount_instance = mount.instance_id;
+  driver_request.payload = query.save_id;
+  driver_request.payload_length = ooos::module::kFilesystemV2SaveIdBytes;
+  ooos::module::FilesystemV2Reply driver_reply{};
+  if (!FilesystemV2Call(mount.filesystem_service, driver_request,
+                        &driver_reply)) {
+    (void)g_vfs.mounts.SetMountAvailable(mount.filesystem_service, false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  const auto status = MapFilesystemV2Status(driver_reply.status);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
+  if (driver_reply.payload_length !=
+          ooos::module::kFilesystemV2SaveReceiptBytes ||
+      driver_reply.payload == nullptr ||
+      (driver_reply.payload[ooos::module::kFilesystemV2RequestFingerprintBytes] !=
+           static_cast<uint8_t>(
+               ooos::module::FilesystemV2SaveOutcome::kCommitted) &&
+       driver_reply.payload[ooos::module::kFilesystemV2RequestFingerprintBytes] !=
+           static_cast<uint8_t>(
+               ooos::module::FilesystemV2SaveOutcome::kAborted))) {
+    (void)g_vfs.mounts.SetMountAvailable(mount.filesystem_service, false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  reply->payload = driver_reply.payload;
+  reply->payload_length = driver_reply.payload_length;
   return ooos::module::VfsObjectStatus::kOk;
 }
 
@@ -3181,6 +3271,8 @@ ooos::module::VfsObjectStatus HandleObjectFinishTransaction(
           : ooos::module::FilesystemV2Operation::kAbort;
   driver_request.mount_instance = transaction.mount_instance;
   driver_request.transaction_id = transaction.driver_transaction_id;
+  driver_request.payload = transaction.fingerprint;
+  driver_request.payload_length = sizeof(transaction.fingerprint);
   ooos::module::FilesystemV2Reply driver_reply{};
   if (!FilesystemV2Call(transaction.service, driver_request, &driver_reply)) {
     (void)g_vfs.mounts.SetMountAvailable(transaction.service, false);
@@ -3206,7 +3298,7 @@ ooos::module::VfsObjectStatus HandleObjectFinishTransaction(
   return status;
 }
 
-ooos::module::VfsObjectStatus HandleObjectOperation(
+ooos::module::VfsObjectStatus HandleObjectOperationImpl(
     uint64_t sender, const ooos::module::VfsObjectRequest& request,
     ooos::module::VfsObjectReply* reply, void*) {
   if (request.transaction_id != 0 &&
@@ -3224,7 +3316,8 @@ ooos::module::VfsObjectStatus HandleObjectOperation(
       request.operation != ooos::module::VfsObjectOperation::kClose &&
       request.operation != ooos::module::VfsObjectOperation::kCloseList &&
       request.operation != ooos::module::VfsObjectOperation::kCommit &&
-      request.operation != ooos::module::VfsObjectOperation::kAbort) {
+      request.operation != ooos::module::VfsObjectOperation::kAbort &&
+      request.operation != ooos::module::VfsObjectOperation::kQuerySave) {
     return ooos::module::VfsObjectStatus::kUnsupported;
   }
   switch (request.operation) {
@@ -3260,6 +3353,8 @@ ooos::module::VfsObjectStatus HandleObjectOperation(
     case ooos::module::VfsObjectOperation::kCommit:
     case ooos::module::VfsObjectOperation::kAbort:
       return HandleObjectFinishTransaction(sender, request);
+    case ooos::module::VfsObjectOperation::kQuerySave:
+      return HandleObjectQuerySave(request, reply);
     case ooos::module::VfsObjectOperation::kClose:
       return HandleObjectClose(sender, request);
     case ooos::module::VfsObjectOperation::kCloseList:
@@ -3267,6 +3362,22 @@ ooos::module::VfsObjectStatus HandleObjectOperation(
     default:
       return ooos::module::VfsObjectStatus::kUnsupported;
   }
+}
+
+ooos::module::VfsObjectStatus HandleObjectOperation(
+    uint64_t sender, const ooos::module::VfsObjectRequest& request,
+    ooos::module::VfsObjectReply* reply, void* context) {
+  const ooos::module::VfsObjectStatus status =
+      HandleObjectOperationImpl(sender, request, reply, context);
+  if (status == ooos::module::VfsObjectStatus::kOk &&
+      request.transaction_id != 0 &&
+      IsTransactionalMutation(request.operation)) {
+    const int slot = FindTransaction(request.transaction_id);
+    if (slot >= 0 && g_transactions[slot].owner == sender) {
+      AddTransactionalRequestFingerprint(g_transactions[slot], request);
+    }
+  }
+  return status;
 }
 
 void HandleKernelEventNotification(const uint8_t* bytes, uint32_t length,

@@ -453,6 +453,9 @@ OofsVolumeStatus OofsVolume::Mount(
   }
   if (!flush(context)) return OofsVolumeStatus::kUnsupported;
   if (transaction_id_ != 0) ClearTransaction();
+  for (SaveReceipt& receipt : save_receipts_) receipt = SaveReceipt{};
+  save_receipt_count_ = 0;
+  next_save_receipt_sequence_ = 1;
   read_blocks_ = read_blocks;
   write_blocks_ = write_blocks;
   flush_ = flush;
@@ -2927,6 +2930,13 @@ OofsVolumeStatus OofsVolume::BeginTransaction(
       workspace_->allocate == nullptr || workspace_->free == nullptr) {
     return OofsVolumeStatus::kInvalidArgument;
   }
+  for (const SaveReceipt& receipt : save_receipts_) {
+    if (!receipt.occupied) continue;
+    bool matches = true;
+    for (uint32_t index = 0; index < kOofsV2TransactionSaveIdBytes; ++index)
+      matches = matches && receipt.save_id[index] == save_id[index];
+    if (matches) return OofsVolumeStatus::kConflict;
+  }
   transaction_id_ = transaction_id;
   for (uint32_t index = 0; index < kOofsV2TransactionSaveIdBytes; ++index)
     transaction_save_id_[index] = save_id[index];
@@ -3147,10 +3157,12 @@ void OofsVolume::ClearTransaction() {
     transaction_save_id_[index] = 0;
 }
 
-OofsVolumeStatus OofsVolume::CommitTransaction(uint64_t transaction_id) {
+OofsVolumeStatus OofsVolume::CommitTransaction(
+    uint64_t transaction_id, const uint8_t* fingerprint) {
   if (transaction_id == 0 || transaction_id != transaction_id_)
     return OofsVolumeStatus::kInvalidArgument;
   if (transaction_block_count_ == 0) {
+    RecordSaveReceipt(fingerprint, OofsSaveOutcome::kCommitted);
     ClearTransaction();
     return OofsVolumeStatus::kOk;
   }
@@ -3174,17 +3186,72 @@ OofsVolumeStatus OofsVolume::CommitTransaction(uint64_t transaction_id) {
     return refreshed == OofsVolumeStatus::kOk ? status
                                                : OofsVolumeStatus::kOutcomeUnknown;
   }
+  RecordSaveReceipt(fingerprint, OofsSaveOutcome::kCommitted);
   ClearTransaction();
   const OofsVolumeStatus refreshed = RefreshReader();
   return refreshed == OofsVolumeStatus::kOk ? OofsVolumeStatus::kOk
                                              : OofsVolumeStatus::kOutcomeUnknown;
 }
 
-OofsVolumeStatus OofsVolume::AbortTransaction(uint64_t transaction_id) {
+OofsVolumeStatus OofsVolume::AbortTransaction(
+    uint64_t transaction_id, const uint8_t* fingerprint) {
   if (transaction_id == 0 || transaction_id != transaction_id_)
     return OofsVolumeStatus::kInvalidArgument;
+  RecordSaveReceipt(fingerprint, OofsSaveOutcome::kAborted);
   ClearTransaction();
   return RefreshReader();
+}
+
+void OofsVolume::RecordSaveReceipt(const uint8_t* fingerprint,
+                                   OofsSaveOutcome outcome) {
+  if (fingerprint == nullptr) return;
+  uint32_t slot = kOofsV2MaximumSaveReceipts;
+  if (save_receipt_count_ < kOofsV2MaximumSaveReceipts) {
+    for (uint32_t index = 0; index < kOofsV2MaximumSaveReceipts; ++index) {
+      if (!save_receipts_[index].occupied) {
+        slot = index;
+        break;
+      }
+    }
+  } else {
+    slot = 0;
+    for (uint32_t index = 1; index < kOofsV2MaximumSaveReceipts; ++index) {
+      if (save_receipts_[index].sequence < save_receipts_[slot].sequence)
+        slot = index;
+    }
+  }
+  if (slot == kOofsV2MaximumSaveReceipts) return;
+  SaveReceipt& receipt = save_receipts_[slot];
+  receipt.occupied = true;
+  for (uint32_t index = 0; index < kOofsV2TransactionSaveIdBytes; ++index)
+    receipt.save_id[index] = transaction_save_id_[index];
+  for (uint32_t index = 0; index < kOofsV2SaveFingerprintBytes; ++index)
+    receipt.fingerprint[index] = fingerprint[index];
+  receipt.outcome = outcome;
+  receipt.sequence = next_save_receipt_sequence_;
+  if (next_save_receipt_sequence_ != UINT64_MAX)
+    ++next_save_receipt_sequence_;
+  if (save_receipt_count_ < kOofsV2MaximumSaveReceipts)
+    ++save_receipt_count_;
+}
+
+OofsVolumeStatus OofsVolume::QuerySave(
+    const uint8_t* save_id, uint8_t* fingerprint,
+    OofsSaveOutcome* outcome) const {
+  if (save_id == nullptr || fingerprint == nullptr || outcome == nullptr)
+    return OofsVolumeStatus::kInvalidArgument;
+  for (const SaveReceipt& receipt : save_receipts_) {
+    if (!receipt.occupied) continue;
+    bool matches = true;
+    for (uint32_t index = 0; index < kOofsV2TransactionSaveIdBytes; ++index)
+      matches = matches && receipt.save_id[index] == save_id[index];
+    if (!matches) continue;
+    for (uint32_t index = 0; index < kOofsV2SaveFingerprintBytes; ++index)
+      fingerprint[index] = receipt.fingerprint[index];
+    *outcome = receipt.outcome;
+    return OofsVolumeStatus::kOk;
+  }
+  return OofsVolumeStatus::kOutcomeUnknown;
 }
 
 OofsVolumeStatus OofsVolume::CreateDirectory(

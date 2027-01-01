@@ -793,6 +793,57 @@ int OofsTransactionsStageCommitAndAbortAtomically() {
   return 0;
 }
 
+int OofsSaveReceiptsRetainLatestOutcomes() {
+  BuildImage();
+  OofsVolume volume;
+  volume.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                          kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  uint8_t first_save_id[kOofsV2TransactionSaveIdBytes]{};
+  uint8_t first_fingerprint[kOofsV2SaveFingerprintBytes]{};
+  for (uint32_t index = 0; index < sizeof(first_save_id); ++index) {
+    first_save_id[index] = static_cast<uint8_t>(index + 1);
+    first_fingerprint[index] = static_cast<uint8_t>(0xA0 + index);
+  }
+  OOOS_CHECK(volume.BeginTransaction(1, first_save_id) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(volume.AbortTransaction(1, first_fingerprint) ==
+             OofsVolumeStatus::kOk);
+  uint8_t observed_fingerprint[kOofsV2SaveFingerprintBytes]{};
+  OofsSaveOutcome observed_outcome{};
+  OOOS_CHECK(volume.QuerySave(first_save_id, observed_fingerprint,
+                              &observed_outcome) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(observed_outcome == OofsSaveOutcome::kAborted);
+  for (uint32_t index = 0; index < sizeof(first_fingerprint); ++index)
+    OOOS_CHECK(observed_fingerprint[index] == first_fingerprint[index]);
+  OOOS_CHECK(volume.BeginTransaction(2, first_save_id) ==
+             OofsVolumeStatus::kConflict);
+
+  uint8_t save_id[kOofsV2TransactionSaveIdBytes]{};
+  uint8_t fingerprint[kOofsV2SaveFingerprintBytes]{};
+  for (uint32_t receipt = 0; receipt < kOofsV2MaximumSaveReceipts + 1;
+       ++receipt) {
+    for (uint32_t index = 0; index < sizeof(save_id); ++index)
+      save_id[index] = static_cast<uint8_t>(receipt + index + 50);
+    for (uint32_t index = 0; index < sizeof(fingerprint); ++index)
+      fingerprint[index] = static_cast<uint8_t>(receipt * 3 + index);
+    OOOS_CHECK(volume.BeginTransaction(receipt + 10, save_id) ==
+               OofsVolumeStatus::kOk);
+    OOOS_CHECK(volume.CommitTransaction(receipt + 10, fingerprint) ==
+               OofsVolumeStatus::kOk);
+  }
+  for (uint32_t index = 0; index < sizeof(save_id); ++index)
+    save_id[index] = static_cast<uint8_t>(index + 50);
+  OOOS_CHECK(volume.QuerySave(save_id, observed_fingerprint, &observed_outcome) ==
+             OofsVolumeStatus::kOutcomeUnknown);
+  for (uint32_t index = 0; index < sizeof(save_id); ++index)
+    save_id[index] = static_cast<uint8_t>(index + 51);
+  OOOS_CHECK(volume.QuerySave(save_id, observed_fingerprint, &observed_outcome) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(observed_outcome == OofsSaveOutcome::kCommitted);
+  return 0;
+}
+
 int OofsTransactionCommitRecoversAtJournalFlushBoundaries() {
   const uint8_t field_name[] = {'x'};
   const uint8_t value[] = {1, 1, 0, 0, 0, 1};
@@ -2117,6 +2168,8 @@ int main() {
         GetSetObjectMetadataFields},
       {"oofs.transactions_stage_commit_and_abort_atomically",
        OofsTransactionsStageCommitAndAbortAtomically},
+      {"oofs.save_receipts_retain_latest_outcomes",
+       OofsSaveReceiptsRetainLatestOutcomes},
       {"oofs.transaction_commit_recovers_at_journal_flush_boundaries",
        OofsTransactionCommitRecoversAtJournalFlushBoundaries},
        {"oofs.remove_object_with_external_metadata_atomically",

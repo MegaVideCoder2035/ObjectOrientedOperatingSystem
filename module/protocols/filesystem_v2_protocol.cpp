@@ -357,12 +357,22 @@ FilesystemV2CodecStatus ValidateFilesystemV2Request(
                  : FilesystemV2CodecStatus::kInvalidFrame;
     }
     case FilesystemV2Operation::kCommit:
+      return request.object_id == 0 && request.parent_id == 0 &&
+                     request.expected_revision == 0 && request.offset == 0 &&
+                     request.transaction_id != 0 &&
+                     request.payload_length ==
+                         kFilesystemV2RequestFingerprintBytes &&
+                     request.payload != nullptr
+                 ? FilesystemV2CodecStatus::kOk
+                 : FilesystemV2CodecStatus::kInvalidFrame;
     case FilesystemV2Operation::kAbort:
       return request.object_id == 0 && request.parent_id == 0 &&
                      request.expected_revision == 0 && request.offset == 0 &&
-                     request.transaction_id != 0
-                 ? ValidateFilesystemV2EmptyPayload(request.payload,
-                                                    request.payload_length)
+                     request.transaction_id != 0 &&
+                     request.payload_length ==
+                         kFilesystemV2RequestFingerprintBytes &&
+                     request.payload != nullptr
+                 ? FilesystemV2CodecStatus::kOk
                  : FilesystemV2CodecStatus::kInvalidFrame;
     case FilesystemV2Operation::kQuerySave: {
       const uint8_t* save_id = nullptr;

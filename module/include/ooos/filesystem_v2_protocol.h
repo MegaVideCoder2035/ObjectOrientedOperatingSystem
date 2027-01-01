@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "ooos/request_fingerprint.h"
+
 namespace ooos::module {
 
 constexpr uint8_t kFilesystemV2ProtocolVersion = 2;
@@ -16,6 +18,10 @@ constexpr uint32_t kFilesystemV2ReadRangeLengthBytes = sizeof(uint32_t);
 constexpr uint32_t kFilesystemV2MaximumComponentBytes = 31;
 constexpr uint32_t kFilesystemV2MaximumEnumeratedEntries = 128;
 constexpr uint32_t kFilesystemV2SaveIdBytes = 16;
+constexpr uint32_t kFilesystemV2RequestFingerprintBytes =
+    kRequestFingerprintBytes;
+constexpr uint32_t kFilesystemV2SaveReceiptBytes =
+    kFilesystemV2RequestFingerprintBytes + sizeof(uint8_t);
 constexpr uint32_t kOofsV2MountParameterBytes = 20;
 
 enum class FilesystemV2Operation : uint8_t {
@@ -65,6 +71,11 @@ enum class FilesystemV2EntryType : uint8_t {
   kNone = 0,
   kDirectory = 1,
   kFile = 2,
+};
+
+enum class FilesystemV2SaveOutcome : uint8_t {
+  kCommitted = 1,
+  kAborted = 2,
 };
 
 // Payloads are borrowed views into the caller's frame. Operation-specific

@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "ooos/request_fingerprint.h"
 #include "ooos/oofs_journal.h"
 #include "ooos/oofs_readonly.h"
 
@@ -12,6 +13,14 @@ constexpr uint32_t kOofsV2MutationFixedMetadataImageCount = 3;
 constexpr uint32_t kOofsV2MutationMaximumBitmapStates =
     kOofsV2JournalMaximumImages - kOofsV2MutationFixedMetadataImageCount;
 constexpr uint32_t kOofsV2TransactionSaveIdBytes = 16;
+constexpr uint32_t kOofsV2SaveFingerprintBytes =
+    kRequestFingerprintBytes;
+constexpr uint32_t kOofsV2MaximumSaveReceipts = 128;
+
+enum class OofsSaveOutcome : uint8_t {
+  kCommitted = 1,
+  kAborted = 2,
+};
 
 using OofsAllocateMutationMemory = void* (*)(void* context, uint64_t size);
 using OofsFreeMutationMemory = void (*)(void* context, void* memory,
@@ -148,8 +157,16 @@ class OofsVolume {
   OofsVolumeStatus ExpectTransactionName(
       uint64_t transaction_id, uint64_t parent_id, const uint8_t* name,
       uint8_t name_length, uint64_t expected_parent_revision);
-  OofsVolumeStatus CommitTransaction(uint64_t transaction_id);
-  OofsVolumeStatus AbortTransaction(uint64_t transaction_id);
+  OofsVolumeStatus CommitTransaction(
+      uint64_t transaction_id,
+      const uint8_t fingerprint[kOofsV2SaveFingerprintBytes] = nullptr);
+  OofsVolumeStatus AbortTransaction(
+      uint64_t transaction_id,
+      const uint8_t fingerprint[kOofsV2SaveFingerprintBytes] = nullptr);
+  OofsVolumeStatus QuerySave(
+      const uint8_t save_id[kOofsV2TransactionSaveIdBytes],
+      uint8_t fingerprint[kOofsV2SaveFingerprintBytes],
+      OofsSaveOutcome* outcome) const;
   bool transaction_active() const { return transaction_id_ != 0; }
   uint64_t transaction_id() const { return transaction_id_; }
   const uint8_t* transaction_save_id() const { return transaction_save_id_; }
@@ -169,6 +186,14 @@ class OofsVolume {
     uint64_t object_id;
     uint64_t base_revision;
     bool created;
+  };
+
+  struct SaveReceipt {
+    bool occupied;
+    uint8_t save_id[kOofsV2TransactionSaveIdBytes];
+    uint8_t fingerprint[kOofsV2SaveFingerprintBytes];
+    OofsSaveOutcome outcome;
+    uint64_t sequence;
   };
 
   static bool JournalReadBlock(void* context, uint64_t block,
@@ -217,6 +242,9 @@ class OofsVolume {
                                        uint64_t* next_revision);
   void ClearTransactionRevision(uint64_t object_id);
   void ClearTransaction();
+  void RecordSaveReceipt(
+      const uint8_t fingerprint[kOofsV2SaveFingerprintBytes],
+      OofsSaveOutcome outcome);
   OofsVolumeStatus RefreshReader();
 
   OofsReadDeviceBlocks read_blocks_ = nullptr;
@@ -244,6 +272,9 @@ class OofsVolume {
   TransactionObjectRevision* transaction_objects_ = nullptr;
   uint32_t transaction_object_count_ = 0;
   uint32_t transaction_object_capacity_ = 0;
+  SaveReceipt save_receipts_[kOofsV2MaximumSaveReceipts]{};
+  uint32_t save_receipt_count_ = 0;
+  uint64_t next_save_receipt_sequence_ = 1;
 };
 
 }  // namespace ooos::module

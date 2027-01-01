@@ -162,14 +162,20 @@ check rather than decoded with shifted fields.
 
 `Begin` uses token zero and carries folder ID u32 followed by a 128-bit save
 ID. Its successful reply contains the VFS-issued opaque u64 token. `Commit`
-and `Abort` carry that token in the request header and have empty payloads.
+and `Abort` carry that token in the request header and have empty payloads;
+VFS fingerprints successful staged mutations in order and sends the fingerprint
+to the filesystem driver. `QuerySave` uses token zero and the same folder-ID
+plus save-ID payload as Begin. It returns the 16-byte fingerprint and one
+outcome byte (committed or aborted).
 Tokens are sender-bound, mount-bound, and invalidated on process exit or
 terminal completion. Mutations must carry the token in the header when they
 belong to the transaction; zero selects ordinary mutation semantics. VFS
 forwards only its private driver transaction ID. Set, WriteRange, and Resize
 are currently routed transactionally. Abort invalidates open file tokens for
 the mount so clients cannot retain revisions from discarded staged data.
-Create, Remove, Move, and transactional `QuerySave` are still pending.
+Create, Remove, and Move are routed transactionally. OOFS retains QuerySave
+receipts in memory for one mounted-volume lifetime; persistence across
+unmount/remount or restart remains pending.
 
 ## VFS v5 field payloads
 

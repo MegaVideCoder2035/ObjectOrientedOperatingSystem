@@ -479,14 +479,34 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
     } else {
       const ooos::module::OofsVolumeStatus status =
           request.operation == ooos::module::FilesystemV2Operation::kCommit
-              ? g_mounts[slot].volume.CommitTransaction(request.transaction_id)
-              : g_mounts[slot].volume.AbortTransaction(request.transaction_id);
+              ? g_mounts[slot].volume.CommitTransaction(
+                    request.transaction_id, request.payload)
+              : g_mounts[slot].volume.AbortTransaction(
+                    request.transaction_id, request.payload);
       reply.status = MapReadStatus(status);
       reply.transaction_id = request.transaction_id;
     }
   } else if (request.operation ==
              ooos::module::FilesystemV2Operation::kQuerySave) {
-    reply.status = ooos::module::FilesystemV2Status::kOutcomeUnknown;
+    const int slot = FindMount(request.mount_instance);
+    const uint8_t* save_id = nullptr;
+    if (slot < 0) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
+    } else if (ooos::module::DecodeFilesystemV2SaveId(
+                   request.payload, request.payload_length, &save_id) !=
+               ooos::module::FilesystemV2CodecStatus::kOk) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
+    } else {
+      ooos::module::OofsSaveOutcome outcome{};
+      reply.status = MapReadStatus(g_mounts[slot].volume.QuerySave(
+          save_id, g_reply_payload, &outcome));
+      if (reply.status == ooos::module::FilesystemV2Status::kOk) {
+        g_reply_payload[ooos::module::kFilesystemV2RequestFingerprintBytes] =
+            static_cast<uint8_t>(outcome);
+        reply.payload = g_reply_payload;
+        reply.payload_length = ooos::module::kFilesystemV2SaveReceiptBytes;
+      }
+    }
   } else if (request.operation == ooos::module::FilesystemV2Operation::kMount) {
     (void)MountVolume(request, &reply);
   } else if (request.operation ==
