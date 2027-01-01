@@ -124,7 +124,7 @@ Existing wire formats stay unchanged:
 
 | Boundary | Existing contract | Proposed evolution |
 |---|---|---|
-| Client to VFS | Folder v3 handles namespace/create/mount; VFS file v1 reads 1–45 bytes by path. | Add object protocol v4 to the same VFS listener, identified by first byte 4. Keep v1/v3 parsers unchanged. |
+| Client to VFS | Folder v3 and file v1 remain compatibility paths. | Object protocol v5 uses the same listener, a distinct first-byte version, and a 64-bit explicit transaction token in every request. VFS validates token owner and mount before forwarding. Folder v3 and file v1 parsers remain unchanged. |
 | VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | The v2 envelope, mount binding, local directory mapping, enumeration, lookup, range read, create-directory/file, write, resize, and field operations are implemented. The OOFS volume and service can stage mutations in one allocator-backed overlay, check object revisions and absent names, abort, and commit a merged journal plan. VFS has no client transaction dispatcher yet; durable save receipts, one revision advance per changed object, arbitrary 64-bit file sizes, and full integration remain. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
 | Driver to device | Block v1 supports geometry, read, write, flush, up to 8 logical blocks and 4096 bytes per transfer. | Require successful flush, exclusive writer control, and recovery from timed-out I/O for writable mounts. |
 | Legacy kernel service | `file_protocol.md` is transitional. | New operations never route through the kernel file service. |
@@ -144,17 +144,19 @@ from a kernel-issued trusted mount binding that associates the service
 endpoint, verified owner, and protocol version. Confirm the selected version
 during mount; fail closed if the binding is absent or mismatched.
 
-### Proposed v4 envelope
+### VFS object protocol v5 envelope
 
-Object protocol v4 is a proposal with a 16 KiB maximum frame and 12 KiB range
-data limit. Request fields, in order, are version u8, request ID u32, opcode
-u8, reply endpoint ID u32, payload length u16, then bounded payload. Replies
-are version u8, request ID u32, status u8, payload length u16, then payload.
-All integers are little-endian. Reject mismatched lengths, unknown operations,
-and invalid field combinations. Existing codecs retain their current limits.
-The envelope operation tags and common status values are specified below.
-Payloads implemented by the prototype are specified in the next section;
-unsupported operations remain reserved in the envelope.
+Object protocol v5 has a 16 KiB maximum frame and 12 KiB range data limit.
+Request fields, in order, are version u8, request ID u32, opcode u8, reply
+endpoint ID u32, opaque transaction token u64, payload length u16, then bounded
+payload. Replies remain version u8, request ID u32, status u8, payload length
+u16, then payload. All integers are little-endian. Reject mismatched lengths,
+unknown operations, and invalid field combinations. Existing folder v3 and
+file v1 codecs retain their current limits. V5 replaces the v4 request layout;
+v4 frames are rejected by the version check. The envelope operation tags and
+common status values are specified below. Payloads implemented by the
+prototype are specified in the next section; unsupported operations remain
+reserved in the envelope.
 
 The envelope codec assigns operation byte values in the order shown below.
 Operation-specific payloads and VFS dispatch are implemented for Lookup, List,

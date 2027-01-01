@@ -149,7 +149,18 @@ concrete `oo.permissions` field, unmount, and broader filesystem limits remain
 future work. Other filesystem adapters may still report field operations as
 unsupported.
 
-## VFS v4 field payloads
+## VFS object protocol v5
+
+Protocol v5 keeps the v4 reply format and adds an explicit transaction token
+to every request header. The request header is 20 bytes: version u8, request
+ID u32, operation u8, reply endpoint u32, transaction token u64, and payload
+length u16. All integers are little-endian. A zero token means the request is
+outside a transaction. Mutating operations carry the caller's opaque token;
+VFS validates its sender and mount binding before forwarding the corresponding
+driver transaction ID. Existing v4 request frames are rejected by the version
+check rather than decoded with shifted fields.
+
+## VFS v5 field payloads
 
 All integers are little-endian. `Get` carries token u64, field-name length u16,
 and field-name bytes. Its successful reply carries revision u64 followed by

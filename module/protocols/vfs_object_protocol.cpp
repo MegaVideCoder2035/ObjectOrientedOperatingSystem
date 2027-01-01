@@ -46,7 +46,8 @@ VfsObjectProtocolStatus EncodeVfsObjectRequest(
   wire::Write32(output + 1, request.request_id);
   output[5] = static_cast<uint8_t>(request.operation);
   wire::Write32(output + 6, request.reply_endpoint);
-  wire::Write16(output + 10, static_cast<uint16_t>(request.payload_length));
+  wire::Write64(output + 10, request.transaction_id);
+  wire::Write16(output + 18, static_cast<uint16_t>(request.payload_length));
   for (uint32_t index = 0; index < request.payload_length; ++index)
     output[kVfsObjectRequestHeaderBytes + index] = request.payload[index];
   *length = encoded_length;
@@ -62,7 +63,7 @@ VfsObjectProtocolStatus DecodeVfsObjectRequest(const uint8_t* input,
       input[0] != kVfsObjectProtocolVersion) {
     return VfsObjectProtocolStatus::kMalformed;
   }
-  const uint32_t payload_length = wire::Read16(input + 10);
+  const uint32_t payload_length = wire::Read16(input + 18);
   if (payload_length > kVfsObjectMaximumPayloadBytes ||
       length != kVfsObjectRequestHeaderBytes + payload_length) {
     return VfsObjectProtocolStatus::kMalformed;
@@ -72,6 +73,7 @@ VfsObjectProtocolStatus DecodeVfsObjectRequest(const uint8_t* input,
   request->request_id = wire::Read32(input + 1);
   request->operation = static_cast<VfsObjectOperation>(input[5]);
   request->reply_endpoint = wire::Read32(input + 6);
+  request->transaction_id = wire::Read64(input + 10);
   request->payload_length = payload_length;
   request->payload = input + kVfsObjectRequestHeaderBytes;
   return ValidRequest(*request) ? VfsObjectProtocolStatus::kOk

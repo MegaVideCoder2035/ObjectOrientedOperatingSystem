@@ -494,7 +494,10 @@ other mounted filesystems. Application and library sources belong in
    survives a complete guest restart through the VFS-to-OOFS path. Device-level
    interrupted-write validation against a real device or faithful device
    fault model remains outstanding.
-   VFS v4 routes create-file, write-range, resize, and same-volume Move.
+   VFS object protocol v5 adds a sender-scoped explicit transaction token to
+   each request; v5 currently only has codec coverage, with the VFS token table
+   and filesystem forwarding still pending. It routes create-file,
+   write-range, resize, and same-volume Move outside transactions.
    Remove and Move name source/parent folders and components at the VFS boundary;
    VFS resolves the source revision and stages folder identity changes until
    OOFS confirms its journaled update. OOFS rejects cycles, name conflicts,
@@ -840,7 +843,7 @@ never a PID, user ID, or token list supplied in a message.
    round-trip inline and external maps across restart. The image checker now
    validates inline and extent-backed metadata through the shared serialized
    Value decoder and requires a map. v1 is deprecated and has no runtime
-   compatibility path. Filesystem v2 and VFS v4 Get/Set now use
+   compatibility path. Filesystem v2 and VFS v5 Get/Set now use
    caller-scoped tokens and expected revisions, return serialized Values,
    and reject writes to managed `oo.*` fields. The QEMU two-boot check writes
    and validates a 96-byte field stored in external metadata extents through

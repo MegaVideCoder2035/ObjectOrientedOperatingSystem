@@ -228,6 +228,7 @@ int RequestAndReplyRoundTrip() {
   request.request_id = 0x10203040;
   request.operation = VfsObjectOperation::kWriteRange;
   request.reply_endpoint = 19;
+  request.transaction_id = 0x8877665544332211ull;
   const uint8_t payload[] = {0xAA, 0xBB, 0xCC};
   request.payload_length = 3;
   request.payload = payload;
@@ -245,6 +246,7 @@ int RequestAndReplyRoundTrip() {
   OOOS_CHECK(decoded_request.request_id == request.request_id &&
              decoded_request.operation == request.operation &&
              decoded_request.reply_endpoint == request.reply_endpoint &&
+             decoded_request.transaction_id == request.transaction_id &&
              decoded_request.payload_length == 3 &&
              decoded_request.payload[2] == 0xCC);
 
@@ -310,8 +312,8 @@ int RejectMalformedFrames() {
   OOOS_CHECK(DecodeVfsObjectRequest(wire, length, &decoded) ==
              VfsObjectProtocolStatus::kMalformed);
   wire[0] = kVfsObjectProtocolVersion;
-  wire[10] = 2;
-  wire[11] = 0;
+  wire[18] = 2;
+  wire[19] = 0;
   OOOS_CHECK(DecodeVfsObjectRequest(wire, length, &decoded) ==
              VfsObjectProtocolStatus::kMalformed);
 

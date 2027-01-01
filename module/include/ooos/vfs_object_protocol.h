@@ -5,10 +5,10 @@
 
 namespace ooos::module {
 
-constexpr uint8_t kVfsObjectProtocolVersion = 4;
+constexpr uint8_t kVfsObjectProtocolVersion = 5;
 constexpr uint32_t kVfsObjectMaximumMessageBytes = 16 * 1024;
 constexpr uint32_t kVfsObjectMaximumRangeBytes = 12 * 1024;
-constexpr uint32_t kVfsObjectRequestHeaderBytes = 12;
+constexpr uint32_t kVfsObjectRequestHeaderBytes = 20;
 constexpr uint32_t kVfsObjectReplyHeaderBytes = 8;
 constexpr uint32_t kVfsObjectMaximumPayloadBytes =
     kVfsObjectMaximumMessageBytes - kVfsObjectRequestHeaderBytes;
@@ -64,6 +64,7 @@ struct VfsObjectRequest {
   uint32_t request_id;
   VfsObjectOperation operation;
   uint32_t reply_endpoint;
+  uint64_t transaction_id;
   uint32_t payload_length;
   const uint8_t* payload;
 };

@@ -216,7 +216,7 @@ bool VfsCall(module::VfsObjectOperation operation, const uint8_t* payload,
   const uint32_t request_id = NextRequestId();
   const module::VfsObjectRequest request{
       module::kVfsObjectProtocolVersion, request_id, operation,
-      g_reply_endpoint, payload_length, payload};
+      g_reply_endpoint, 0, payload_length, payload};
   if (module::EncodeVfsObjectRequest(
           request, request_wire, request_capacity, &encoded_length) !=
       module::VfsObjectProtocolStatus::kOk) {
