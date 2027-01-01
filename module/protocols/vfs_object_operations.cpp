@@ -270,26 +270,51 @@ VfsObjectStatus DecodeVfsObjectGetRequest(
 
 VfsObjectStatus DecodeVfsObjectSetRequest(
     const uint8_t* payload, uint32_t length, VfsObjectSetRequest* request) {
-  if (payload == nullptr || request == nullptr || length < 23 ||
+  if (payload == nullptr || request == nullptr ||
+      length < kVfsObjectSetRequestHeaderBytes + 5 ||
       length > kVfsObjectMaximumPayloadBytes) {
     return VfsObjectStatus::kInvalidRequest;
   }
-  const uint16_t field_length = wire::Read16(payload + 16);
-  const uint32_t value_offset = 18u + field_length;
+  const uint16_t field_length =
+      wire::Read16(payload + kVfsObjectSetFieldLengthOffsetBytes);
+  const uint32_t value_offset = kVfsObjectSetRequestHeaderBytes + field_length;
   if (wire::Read64(payload) == 0 || wire::Read64(payload + 8) == 0 ||
       field_length == 0 || value_offset >= length ||
       length - value_offset > UINT16_MAX ||
-      !ValidFieldName(payload + 18, field_length) ||
+      !ValidFieldName(payload + kVfsObjectSetRequestHeaderBytes, field_length) ||
       !ValidEncodedValue(payload + value_offset,
                          static_cast<uint16_t>(length - value_offset))) {
     return VfsObjectStatus::kInvalidRequest;
   }
   request->token = wire::Read64(payload);
   request->expected_revision = wire::Read64(payload + 8);
-  request->field_name = payload + 18;
+  request->field_name = payload + kVfsObjectSetRequestHeaderBytes;
   request->field_name_length = field_length;
   request->encoded_value = payload + value_offset;
   request->encoded_value_length = static_cast<uint16_t>(length - value_offset);
+  return VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus DecodeVfsObjectSetPermissionsRequest(
+    const uint8_t* payload, uint32_t length,
+    VfsObjectSetPermissionsRequest* request) {
+  VfsObjectSetRequest set{};
+  const VfsObjectStatus status = DecodeVfsObjectSetRequest(payload, length,
+                                                           &set);
+  constexpr char kPermissionsField[] = "oo.permissions";
+  if (status != VfsObjectStatus::kOk || request == nullptr ||
+      set.field_name_length != sizeof(kPermissionsField) - 1) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  for (uint32_t index = 0; index < sizeof(kPermissionsField) - 1; ++index)
+    if (set.field_name[index] !=
+        static_cast<uint8_t>(kPermissionsField[index])) {
+      return VfsObjectStatus::kInvalidRequest;
+    }
+  request->token = set.token;
+  request->expected_revision = set.expected_revision;
+  request->encoded_value = set.encoded_value;
+  request->encoded_value_length = set.encoded_value_length;
   return VfsObjectStatus::kOk;
 }
 

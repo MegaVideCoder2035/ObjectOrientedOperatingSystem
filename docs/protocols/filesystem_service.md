@@ -201,7 +201,7 @@ The 49-byte reply header is:
 Operation byte assignments are Mount 1, Unmount 2, Enumerate 3, Lookup 4,
 ReadRange 5, CreateFile 6, CreateDirectory 7, Get 8, Set 9, Patch 10,
 WriteRange 11, Resize 12, Move 13, Remove 14, Begin 15, Expect 16, Commit 17,
-Abort 18, QuerySave 19, and Sync 20. Status bytes are Ok 0, End 1,
+Abort 18, QuerySave 19, Sync 20, and SetPermissions 21. Status bytes are Ok 0, End 1,
 InvalidRequest 2, NotFound 3, AlreadyExists 4, ReadOnly 5, NoSpace 6,
 Conflict 7, Unsupported 8, IoError 9, PermissionDenied 10,
 TransactionTooLarge 11, OutcomeUnknown 12, InvalidMount 13, and TableFull 14.
@@ -214,16 +214,23 @@ The first operation payload codecs are defined as follows:
 - `Set` payload: field-name length u16, field-name bytes, then one complete
   core-serialized `Value`. The request carries target object ID, expected
   revision, and optional transaction ID in the common header.
+- `SetPermissions` uses the same payload shape as `Set`, but accepts only the
+  managed `oo.permissions` field. VFS authorizes the object owner or a caller
+  whose user and process snapshots both satisfy the configured strongest
+  token. The target revision remains mandatory. Ordinary Set cannot change
+  managed fields.
 - `Patch` payload: one complete core-serialized `Map` value whose entries are
   the fields to change. The request carries target object ID, expected
   revision, and optional transaction ID in the common header.
 
 Namespace and range payloads are also encoded:
 
-- `Lookup`, `CreateFile`, and `CreateDirectory` use component length u8
-  followed by one byte-exact component of 1–31 bytes. Components reject
-  slash, backslash, control bytes, `.` and `..`. Their parent is in the
-  `parent_id` header field.
+- `Lookup` uses component length u8 followed by one byte-exact component of
+  1–31 bytes. `CreateFile` and `CreateDirectory` use that component followed
+  by an owner user ID u64. Components reject slash, backslash, control bytes,
+  `.` and `..`. Their parent is in the `parent_id` header field. VFS takes the
+  owner ID from the kernel-issued credential snapshot, never from the
+  application request.
 - `Enumerate` carries maximum entry count u16, from 1 through 128. The parent
   and cursor are in `parent_id` and `offset`.
 - `ReadRange` carries requested length u32, from 1 through 12 KiB. Object and
@@ -266,7 +273,9 @@ policy.
 
 The v2 codec checks the outer TLV type and length for these value payloads.
 Drivers still perform full bounded deserialization and enforce `oo.` managed
-field rules. Set/Patch payloads fit within the 16 KiB frame limit; larger byte
+field rules. SetPermissions is admitted only from the trusted VFS peer and
+updates only `oo.permissions`. Set/Patch payloads fit within the 16 KiB frame
+limit; larger byte
 fields use WriteRange. Save-ID, empty, and OOFS mount-parameter helpers are
 also encoded. Full transaction state and receipt semantics remain in `oofs.md`
 and are not implemented by this codec.

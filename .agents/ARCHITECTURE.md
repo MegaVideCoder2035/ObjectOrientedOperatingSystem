@@ -328,12 +328,22 @@ open tokens, check expected revisions, and protect managed `oo.*` fields.
 The QEMU two-boot check writes a 96-byte field through VFS, verifies that the
 object uses external metadata extents, then checks the same serialized map in
 the extracted configuration volume after both boots.
+VFS also assigns each new OOFS object's immutable `oo.owner` field from the
+creator's trusted user snapshot as part of the same journaled create. Records
+without that field are treated as owned by bootstrap user ID 1. A dedicated
+revision-checked SetPermissions operation permits the owner or a caller whose
+user and process snapshots both satisfy the strongest configured token to
+change only `oo.permissions`; ordinary Set still rejects managed `oo.*` fields.
 v1 is deprecated and no v1 runtime decoder remains. Object removal gathers the
 file-data and external-metadata extent leaves, updates changed separators,
 unlinks empty leaves, allows sparse nonempty leaves, and collapses unary roots
 in the same journal transaction as object, directory, and bitmap changes.
 Mutations that exceed the 14-image journal budget fail before commit. Concrete
-VFS grant checks remain outstanding. The
+VFS grant checks are active for OOFS v2. The userspace disk smoke now contains
+owner-authorized grant removal, denial, restoration, and cleanup. Its
+`demo-check` currently times out before reporting process completion, so that
+runtime path remains unverified. The host tests cover metadata persistence and
+managed-field protection. The
 build embeds the serialized
 `/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before
@@ -384,12 +394,12 @@ object without explicit persisted grants uses the configured weakest token as
 its implicit grant. Directory EXECUTE gates lookup and traversal; listing
 requires both EXECUTE and READ. File reads require READ. Creation, removal,
 move, and content mutation require WRITE and directory EXECUTE. For OOFS v2,
-VFS loads the object's managed `oo.permissions` field and checks both trusted
+VFS loads each object's managed `oo.permissions` field and checks both trusted
 user and process snapshots against its concrete grant. Missing metadata uses
-the weakest-token default; malformed policy fails closed. EROFS and v1 mounts
-still use the default grant until their filesystem protocols expose object
-metadata. Denial and grant-administration workflows still need end-to-end
-coverage.
+the weakest-token default; malformed policy fails closed. SetPermissions is
+separately authorized for the object's owner or strongest-token superuser.
+EROFS and v1 mounts still use the default grant until their filesystem
+protocols expose object metadata.
 
 Services, modules, and drivers run at ring 3 with separate address spaces.
 They request hardware operations from the kernel through per-device capability

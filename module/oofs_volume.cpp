@@ -54,9 +54,56 @@ bool FieldNameMatches(const ooos::ValueMapEntry& entry,
   return true;
 }
 
+constexpr char kOwnerFieldName[] = "oo.owner";
+constexpr uint32_t kSerializedValueHeaderBytes = sizeof(uint8_t) +
+                                                 sizeof(uint32_t);
+constexpr uint32_t kOwnerFieldKeyLengthBytes = sizeof(uint32_t);
+constexpr uint32_t kOwnerFieldKeyOffsetBytes =
+    kSerializedValueHeaderBytes + kOwnerFieldKeyLengthBytes;
+constexpr uint32_t kOwnerFieldValueOffsetBytes =
+    kOwnerFieldKeyOffsetBytes + sizeof(kOwnerFieldName) - 1;
+constexpr uint32_t kOwnerFieldDataOffsetBytes =
+    kOwnerFieldValueOffsetBytes + kSerializedValueHeaderBytes;
+constexpr uint32_t kOwnerMapPayloadBytes =
+    kOwnerFieldKeyLengthBytes + sizeof(kOwnerFieldName) - 1 +
+    kSerializedValueHeaderBytes + sizeof(uint64_t);
+constexpr uint32_t kOwnerMetadataBytes =
+    kSerializedValueHeaderBytes + kOwnerMapPayloadBytes;
+constexpr uint32_t kObjectMetadataSizeOffsetBytes = 4 * sizeof(uint64_t);
+constexpr uint32_t kObjectInlineMetadataLengthOffsetBytes =
+    kObjectMetadataSizeOffsetBytes + sizeof(uint64_t);
+constexpr uint32_t kObjectInlineMetadataOffsetBytes =
+    kObjectInlineMetadataLengthOffsetBytes + sizeof(uint8_t);
+static_assert(kOwnerMetadataBytes <= kOofsV2ObjectInlineMetadataBytes);
+
+void EncodeOwnerMetadata(uint64_t owner_user_id, uint8_t* output) {
+  output[0] = static_cast<uint8_t>(ooos::ValueType::kMap);
+  ooos::wire::Write32(output + sizeof(uint8_t), kOwnerMapPayloadBytes);
+  ooos::wire::Write32(output + kSerializedValueHeaderBytes,
+                      sizeof(kOwnerFieldName) - 1);
+  for (uint32_t index = 0; index < sizeof(kOwnerFieldName) - 1; ++index)
+    output[kOwnerFieldKeyOffsetBytes + index] =
+        static_cast<uint8_t>(kOwnerFieldName[index]);
+  output[kOwnerFieldValueOffsetBytes] =
+      static_cast<uint8_t>(ooos::ValueType::kBytes);
+  ooos::wire::Write32(output + kOwnerFieldValueOffsetBytes + sizeof(uint8_t),
+                      sizeof(uint64_t));
+  ooos::wire::Write64(output + kOwnerFieldDataOffsetBytes, owner_user_id);
+}
+
 bool IsManagedFieldName(const uint8_t* field_name, uint16_t length) {
   return field_name != nullptr && length >= 3 && field_name[0] == 'o' &&
          field_name[1] == 'o' && field_name[2] == '.';
+}
+
+bool IsPermissionsFieldName(const uint8_t* field_name, uint16_t length) {
+  constexpr char kPermissionsField[] = "oo.permissions";
+  if (field_name == nullptr || length != sizeof(kPermissionsField) - 1)
+    return false;
+  for (uint16_t index = 0; index < length; ++index)
+    if (field_name[index] != static_cast<uint8_t>(kPermissionsField[index]))
+      return false;
+  return true;
 }
 
 bool IsObjectMetadataMap(OofsMutationWorkspace* workspace,
@@ -657,10 +704,32 @@ OofsVolumeStatus OofsVolume::SetMetadataField(
     uint16_t field_name_length, const uint8_t* encoded_value,
     uint16_t value_length, uint64_t expected_revision,
     uint64_t* new_revision) {
+  return SetMetadataFieldInternal(object_id, field_name, field_name_length,
+                                  encoded_value, value_length,
+                                  expected_revision, new_revision, false);
+}
+
+OofsVolumeStatus OofsVolume::SetPermissionsField(
+    uint64_t object_id, const uint8_t* encoded_value, uint16_t value_length,
+    uint64_t expected_revision, uint64_t* new_revision) {
+  constexpr char kPermissionsField[] = "oo.permissions";
+  return SetMetadataFieldInternal(
+      object_id, reinterpret_cast<const uint8_t*>(kPermissionsField),
+      sizeof(kPermissionsField) - 1, encoded_value, value_length,
+      expected_revision, new_revision, true);
+}
+
+OofsVolumeStatus OofsVolume::SetMetadataFieldInternal(
+    uint64_t object_id, const uint8_t* field_name,
+    uint16_t field_name_length, const uint8_t* encoded_value,
+    uint16_t value_length, uint64_t expected_revision,
+    uint64_t* new_revision, bool allow_permissions) {
   if (!reader_.mounted() || object_id == 0 || field_name == nullptr ||
       field_name_length == 0 || encoded_value == nullptr || value_length == 0 ||
       expected_revision == 0 || new_revision == nullptr ||
-      IsManagedFieldName(field_name, field_name_length)) {
+      (IsManagedFieldName(field_name, field_name_length) &&
+       !(allow_permissions &&
+         IsPermissionsFieldName(field_name, field_name_length)))) {
     return OofsVolumeStatus::kInvalidArgument;
   }
   if (workspace_ == nullptr || workspace_->allocate == nullptr ||
@@ -2782,7 +2851,7 @@ OofsVolumeStatus OofsVolume::RefreshReader() {
 OofsVolumeStatus OofsVolume::CreateDirectory(
     uint64_t parent_id, const uint8_t* name, uint8_t name_length,
     uint64_t* object_id, uint64_t* revision) {
-  return CreateObject(parent_id, name, name_length, 1, object_id, revision);
+  return CreateObject(parent_id, name, name_length, 1, 0, object_id, revision);
 }
 
 OofsVolumeStatus OofsVolume::CreateFile(uint64_t parent_id,
@@ -2790,12 +2859,28 @@ OofsVolumeStatus OofsVolume::CreateFile(uint64_t parent_id,
                                         uint8_t name_length,
                                         uint64_t* object_id,
                                         uint64_t* revision) {
-  return CreateObject(parent_id, name, name_length, 2, object_id, revision);
+  return CreateObject(parent_id, name, name_length, 2, 0, object_id, revision);
+}
+
+OofsVolumeStatus OofsVolume::CreateDirectoryForUser(
+    uint64_t parent_id, const uint8_t* name, uint8_t name_length,
+    uint64_t owner_user_id, uint64_t* object_id, uint64_t* revision) {
+  if (owner_user_id == 0) return OofsVolumeStatus::kInvalidArgument;
+  return CreateObject(parent_id, name, name_length, 1, owner_user_id,
+                      object_id, revision);
+}
+
+OofsVolumeStatus OofsVolume::CreateFileForUser(
+    uint64_t parent_id, const uint8_t* name, uint8_t name_length,
+    uint64_t owner_user_id, uint64_t* object_id, uint64_t* revision) {
+  if (owner_user_id == 0) return OofsVolumeStatus::kInvalidArgument;
+  return CreateObject(parent_id, name, name_length, 2, owner_user_id,
+                      object_id, revision);
 }
 
 OofsVolumeStatus OofsVolume::CreateObject(
     uint64_t parent_id, const uint8_t* name, uint8_t name_length, uint8_t kind,
-    uint64_t* object_id, uint64_t* revision) {
+    uint64_t owner_user_id, uint64_t* object_id, uint64_t* revision) {
   if (!reader_.mounted() || parent_id == 0 || object_id == nullptr ||
       revision == nullptr || (kind != 1 && kind != 2) ||
       !ValidName(name, name_length)) {
@@ -2886,6 +2971,14 @@ OofsVolumeStatus OofsVolume::CreateObject(
   object_value[0] = kind;
   ooos::wire::Write64(object_value + 8, 1);
   ooos::wire::Write64(object_value + 16, parent_id);
+  if (owner_user_id != 0) {
+    ooos::wire::Write64(object_value + kObjectMetadataSizeOffsetBytes,
+                        kOwnerMetadataBytes);
+    object_value[kObjectInlineMetadataLengthOffsetBytes] =
+        static_cast<uint8_t>(kOwnerMetadataBytes);
+    EncodeOwnerMetadata(owner_user_id,
+                        object_value + kObjectInlineMetadataOffsetBytes);
+  }
 
   MutationBuffer<OofsMutationWorkspace::BitmapState> bitmap_states(workspace_);
   uint32_t bitmap_state_count = 0;

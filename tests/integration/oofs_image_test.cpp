@@ -45,23 +45,41 @@ void FreeValueMemory(void*, void* memory, uint64_t, uint64_t) {
 
 bool MatchesPersistentMetadata(const ooos::Value& metadata) {
   constexpr uint8_t kFieldName[] = "demo.note";
-  if (metadata.type != ooos::ValueType::kMap || metadata.entry_count != 1 ||
+  constexpr uint8_t kOwnerFieldName[] = "oo.owner";
+  if (metadata.type != ooos::ValueType::kMap || metadata.entry_count != 2 ||
       metadata.entries == nullptr) {
     return false;
   }
-  const ooos::ValueMapEntry& field = metadata.entries[0];
-  if (field.key == nullptr || field.value == nullptr ||
-      field.key_length != sizeof(kFieldName) - 1 ||
-      field.value->type != ooos::ValueType::kBytes ||
-      field.value->length != kPersistentMetadataValueBytes ||
-      field.value->bytes == nullptr) {
+  const ooos::Value* note = nullptr;
+  const ooos::Value* owner = nullptr;
+  for (uint32_t index = 0; index < metadata.entry_count; ++index) {
+    const ooos::ValueMapEntry& entry = metadata.entries[index];
+    if (entry.key == nullptr || entry.value == nullptr) return false;
+    if (entry.key_length == sizeof(kFieldName) - 1) {
+      bool matches_name = true;
+      for (uint32_t key_index = 0; key_index < sizeof(kFieldName) - 1;
+           ++key_index) {
+        if (entry.key[key_index] != kFieldName[key_index]) matches_name = false;
+      }
+      if (matches_name) note = entry.value;
+    } else if (entry.key_length == sizeof(kOwnerFieldName) - 1) {
+      bool matches_name = true;
+      for (uint32_t key_index = 0; key_index < sizeof(kOwnerFieldName) - 1;
+           ++key_index) {
+        if (entry.key[key_index] != kOwnerFieldName[key_index])
+          matches_name = false;
+      }
+      if (matches_name) owner = entry.value;
+    }
+  }
+  if (note == nullptr || owner == nullptr ||
+      note->type != ooos::ValueType::kBytes ||
+      note->length != kPersistentMetadataValueBytes || note->bytes == nullptr ||
+      owner->type != ooos::ValueType::kBytes || owner->length != 8 ||
+      owner->bytes == nullptr)
     return false;
-  }
-  for (uint32_t index = 0; index < sizeof(kFieldName) - 1; ++index) {
-    if (field.key[index] != kFieldName[index]) return false;
-  }
   for (uint32_t index = 0; index < kPersistentMetadataValueBytes; ++index) {
-    if (field.value->bytes[index] != static_cast<uint8_t>('A' + index % 26))
+    if (note->bytes[index] != static_cast<uint8_t>('A' + index % 26))
       return false;
   }
   return true;

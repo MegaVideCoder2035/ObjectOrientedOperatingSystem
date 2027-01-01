@@ -39,6 +39,7 @@ enum class FilesystemV2Operation : uint8_t {
   kAbort = 18,
   kQuerySave = 19,
   kSync = 20,
+  kSetPermissions = 21,
 };
 
 enum class FilesystemV2Status : uint8_t {
@@ -107,6 +108,12 @@ struct FilesystemV2ComponentRequest {
   uint8_t name_length;
 };
 
+struct FilesystemV2CreateObjectRequest {
+  const uint8_t* name;
+  uint8_t name_length;
+  uint64_t owner_user_id;
+};
+
 struct FilesystemV2DirectoryEntryView {
   FilesystemV2EntryType type;
   uint64_t object_id;
@@ -172,6 +179,12 @@ FilesystemV2CodecStatus EncodeFilesystemV2ComponentPayload(
 FilesystemV2CodecStatus DecodeFilesystemV2ComponentPayload(
     const uint8_t* payload, uint16_t length,
     FilesystemV2ComponentRequest* request);
+FilesystemV2CodecStatus EncodeFilesystemV2CreateObjectPayload(
+    const uint8_t* name, uint8_t name_length, uint64_t owner_user_id,
+    uint8_t* output, uint32_t capacity, uint16_t* length);
+FilesystemV2CodecStatus DecodeFilesystemV2CreateObjectPayload(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2CreateObjectRequest* request);
 FilesystemV2CodecStatus EncodeFilesystemV2EnumerationLimit(
     uint16_t maximum_entries, uint8_t* output, uint32_t capacity,
     uint16_t* length);

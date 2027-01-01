@@ -19,6 +19,9 @@ constexpr uint32_t kVfsObjectDescribeResultBytes = 32;
 constexpr uint32_t kVfsObjectReadRangeRequestBytes = 20;
 constexpr uint32_t kVfsObjectWriteRangeHeaderBytes = 24;
 constexpr uint32_t kVfsObjectResizeRequestBytes = 24;
+constexpr uint32_t kVfsObjectSetRequestHeaderBytes =
+    sizeof(uint64_t) * 2 + sizeof(uint16_t);
+constexpr uint32_t kVfsObjectSetFieldLengthOffsetBytes = sizeof(uint64_t) * 2;
 constexpr uint32_t kVfsObjectMutationResultBytes = 16;
 constexpr uint32_t kVfsObjectGetResultHeaderBytes = sizeof(uint64_t);
 
@@ -57,6 +60,13 @@ struct VfsObjectSetRequest {
   uint64_t expected_revision;
   const uint8_t* field_name;
   uint16_t field_name_length;
+  const uint8_t* encoded_value;
+  uint16_t encoded_value_length;
+};
+
+struct VfsObjectSetPermissionsRequest {
+  uint64_t token;
+  uint64_t expected_revision;
   const uint8_t* encoded_value;
   uint16_t encoded_value_length;
 };
@@ -140,6 +150,9 @@ VfsObjectStatus DecodeVfsObjectGetRequest(
     const uint8_t* payload, uint32_t length, VfsObjectGetRequest* request);
 VfsObjectStatus DecodeVfsObjectSetRequest(
     const uint8_t* payload, uint32_t length, VfsObjectSetRequest* request);
+VfsObjectStatus DecodeVfsObjectSetPermissionsRequest(
+    const uint8_t* payload, uint32_t length,
+    VfsObjectSetPermissionsRequest* request);
 VfsObjectStatus EncodeVfsObjectGetResult(
     uint64_t revision, const uint8_t* encoded_value,
     uint32_t encoded_value_length, uint8_t* output, uint32_t capacity,

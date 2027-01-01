@@ -9,7 +9,8 @@ namespace {
 bool ValidOperation(FilesystemV2Operation operation) {
   const uint8_t value = static_cast<uint8_t>(operation);
   return value >= static_cast<uint8_t>(FilesystemV2Operation::kMount) &&
-         value <= static_cast<uint8_t>(FilesystemV2Operation::kSync);
+         value <=
+             static_cast<uint8_t>(FilesystemV2Operation::kSetPermissions);
 }
 
 bool ValidStatus(FilesystemV2Status status) {
@@ -225,13 +226,13 @@ FilesystemV2CodecStatus ValidateFilesystemV2Request(
     }
     case FilesystemV2Operation::kCreateFile:
     case FilesystemV2Operation::kCreateDirectory: {
-      FilesystemV2ComponentRequest component{};
+      FilesystemV2CreateObjectRequest create{};
       if (request.object_id != 0 || request.parent_id == 0 ||
           request.offset != 0 || request.transaction_id != 0) {
         return FilesystemV2CodecStatus::kInvalidFrame;
       }
-      return DecodeFilesystemV2ComponentPayload(
-          request.payload, request.payload_length, &component);
+      return DecodeFilesystemV2CreateObjectPayload(
+          request.payload, request.payload_length, &create);
     }
     case FilesystemV2Operation::kReadRange: {
       uint32_t requested_length = 0;
@@ -267,6 +268,26 @@ FilesystemV2CodecStatus ValidateFilesystemV2Request(
       }
       return DecodeFilesystemV2SetPayload(request.payload,
                                           request.payload_length, &field);
+    }
+    case FilesystemV2Operation::kSetPermissions: {
+      constexpr char kPermissionsField[] = "oo.permissions";
+      FilesystemV2FieldRequest field{};
+      if (request.object_id == 0 || request.parent_id != 0 ||
+          request.expected_revision == 0 || request.offset != 0 ||
+          request.transaction_id != 0 ||
+          DecodeFilesystemV2SetPayload(request.payload,
+                                       request.payload_length, &field) !=
+              FilesystemV2CodecStatus::kOk ||
+          field.field_name_length != sizeof(kPermissionsField) - 1) {
+        return FilesystemV2CodecStatus::kInvalidFrame;
+      }
+      for (uint32_t index = 0; index < sizeof(kPermissionsField) - 1; ++index)
+        if (field.field_name[index] !=
+            static_cast<uint8_t>(kPermissionsField[index])) {
+          return FilesystemV2CodecStatus::kInvalidFrame;
+        }
+      return ValidateFilesystemV2ValuePayload(
+          field.encoded_value, field.encoded_value_length);
     }
     case FilesystemV2Operation::kPatch:
       if (request.object_id == 0 || request.parent_id != 0 ||
@@ -493,6 +514,42 @@ FilesystemV2CodecStatus DecodeFilesystemV2ComponentPayload(
   }
   request->name = payload + sizeof(uint8_t);
   request->name_length = name_length;
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus EncodeFilesystemV2CreateObjectPayload(
+    const uint8_t* name, uint8_t name_length, uint64_t owner_user_id,
+    uint8_t* output, uint32_t capacity, uint16_t* length) {
+  if (!ValidComponent(name, name_length) || owner_user_id == 0 ||
+      output == nullptr || length == nullptr) {
+    return FilesystemV2CodecStatus::kInvalidFrame;
+  }
+  const uint32_t payload_length = sizeof(uint8_t) + name_length + sizeof(uint64_t);
+  if (capacity < payload_length)
+    return FilesystemV2CodecStatus::kBufferTooSmall;
+  output[0] = name_length;
+  for (uint32_t index = 0; index < name_length; ++index)
+    output[1 + index] = name[index];
+  wire::Write64(output + 1 + name_length, owner_user_id);
+  *length = static_cast<uint16_t>(payload_length);
+  return FilesystemV2CodecStatus::kOk;
+}
+
+FilesystemV2CodecStatus DecodeFilesystemV2CreateObjectPayload(
+    const uint8_t* payload, uint16_t length,
+    FilesystemV2CreateObjectRequest* request) {
+  if (payload == nullptr || request == nullptr || length < 1 + 1 + 8)
+    return FilesystemV2CodecStatus::kMalformed;
+  const uint8_t name_length = payload[0];
+  if (length != 1 + name_length + sizeof(uint64_t) ||
+      !ValidComponent(payload + 1, name_length)) {
+    return FilesystemV2CodecStatus::kMalformed;
+  }
+  const uint64_t owner_user_id = wire::Read64(payload + 1 + name_length);
+  if (owner_user_id == 0) return FilesystemV2CodecStatus::kMalformed;
+  request->name = payload + 1;
+  request->name_length = name_length;
+  request->owner_user_id = owner_user_id;
   return FilesystemV2CodecStatus::kOk;
 }
 

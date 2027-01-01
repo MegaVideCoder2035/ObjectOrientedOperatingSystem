@@ -47,6 +47,7 @@ constexpr char kConfigurationDirectoryName[] = "configuration";
 constexpr char kPermissionConfigurationName[] = "permissions.oov";
 constexpr char kUserConfigurationName[] = "users.oov";
 constexpr char kObjectPermissionsField[] = "oo.permissions";
+constexpr char kObjectOwnerField[] = "oo.owner";
 
 uint64_t Call(uint64_t number, uint64_t first = 0, uint64_t second = 0,
               uint64_t third = 0, uint64_t fourth = 0, uint64_t fifth = 0) {
@@ -632,6 +633,77 @@ bool HasEffectiveObjectPermission(uint64_t sender,
   return check(ooos::module::kVfsNeedsRead, policy.read) &&
          check(ooos::module::kVfsNeedsWrite, policy.write) &&
          check(ooos::module::kVfsNeedsExecute, policy.execute);
+}
+
+bool GetObjectOwner(const ooos::MountInfo& mount, uint64_t object_id,
+                    uint64_t* owner_user_id) {
+  if (owner_user_id == nullptr || object_id == 0 ||
+      mount.protocol_version != ooos::kFilesystemProtocolVersion2) {
+    return false;
+  }
+  uint8_t payload[sizeof(uint16_t) + sizeof(kObjectOwnerField) - 1]{};
+  uint16_t payload_length = 0;
+  if (ooos::module::EncodeFilesystemV2GetPayload(
+          reinterpret_cast<const uint8_t*>(kObjectOwnerField),
+          sizeof(kObjectOwnerField) - 1, payload, sizeof(payload),
+          &payload_length) != ooos::module::FilesystemV2CodecStatus::kOk) {
+    return false;
+  }
+  ooos::module::FilesystemV2Request get{};
+  get.request_id = NextInternalRequestId();
+  get.operation = ooos::module::FilesystemV2Operation::kGet;
+  get.mount_instance = mount.instance_id;
+  get.object_id = object_id;
+  get.payload = payload;
+  get.payload_length = payload_length;
+  ooos::module::FilesystemV2Reply result{};
+  if (get.request_id == 0 ||
+      !FilesystemV2Call(mount.filesystem_service, get, &result)) {
+    return false;
+  }
+  if (result.status == ooos::module::FilesystemV2Status::kNotFound) {
+    *owner_user_id = ooos::kRootUserId;
+    return true;
+  }
+  if (result.status != ooos::module::FilesystemV2Status::kOk ||
+      result.object_id != object_id || result.revision == 0 ||
+      result.payload == nullptr || result.payload_length == 0) {
+    return false;
+  }
+  const ooos::ValueAllocator allocator{nullptr, AllocatePolicyDocument,
+                                       ReleasePolicyDocument};
+  ooos::ValueDocument document{};
+  if (ooos::DeserializeValue(result.payload, result.payload_length, allocator,
+                             &document) != ooos::SerializationStatus::kOk) {
+    ooos::ReleaseValueDocument(allocator, &document);
+    return false;
+  }
+  const bool valid = document.root.type == ooos::ValueType::kBytes &&
+                     document.root.length == sizeof(uint64_t) &&
+                     document.root.bytes != nullptr;
+  uint64_t owner = 0;
+  if (valid) owner = ooos::wire::Read64(document.root.bytes);
+  ooos::ReleaseValueDocument(allocator, &document);
+  if (!valid || owner == 0) return false;
+  *owner_user_id = owner;
+  return true;
+}
+
+bool IsPermissionAdministrator(uint64_t sender,
+                               const ooos::MountInfo& mount,
+                               uint64_t object_id) {
+  const auto* credentials = g_process_credentials.Find(sender);
+  if (credentials == nullptr) return false;
+  uint64_t owner_user_id = 0;
+  if (!GetObjectOwner(mount, object_id, &owner_user_id)) return false;
+  const ooos::PermissionTokenId strongest =
+      g_permission_policy.order.Strongest();
+  const bool is_superuser = ooos::HasEffectivePermission(
+      g_permission_policy.order, credentials->user_tokens,
+      credentials->user_token_count, credentials->process_tokens,
+      credentials->process_token_count, &strongest, 1);
+  return ooos::CanManageObjectPermissions(credentials->user_id,
+                                          owner_user_id, is_superuser);
 }
 
 bool HasEffectiveFolderPermission(uint64_t sender, ooos::FolderId folder,
@@ -1274,12 +1346,15 @@ ooos::module::VfsObjectStatus HandleObjectCreateDirectory(
       }
       if (!HasFreeV2FolderIdentitySlot())
         return ooos::module::VfsObjectStatus::kTableFull;
-      uint8_t payload[ooos::module::kFilesystemV2MaximumComponentBytes + 1]{};
+      const auto* credentials = g_process_credentials.Find(sender);
+      if (credentials == nullptr || credentials->user_id == 0)
+        return ooos::module::VfsObjectStatus::kPermissionDenied;
+      uint8_t payload[ooos::module::kFilesystemV2MaximumComponentBytes + 9]{};
       uint16_t payload_length = 0;
-      if (ooos::module::EncodeFilesystemV2ComponentPayload(
+      if (ooos::module::EncodeFilesystemV2CreateObjectPayload(
               reinterpret_cast<const uint8_t*>(component.component),
-              component.component_length, payload, sizeof(payload),
-              &payload_length) !=
+              component.component_length, credentials->user_id, payload,
+              sizeof(payload), &payload_length) !=
           ooos::module::FilesystemV2CodecStatus::kOk) {
         return ooos::module::VfsObjectStatus::kInvalidRequest;
       }
@@ -1387,12 +1462,16 @@ ooos::module::VfsObjectStatus HandleObjectCreateFile(
                            ooos::module::kVfsNeedsExecute;
   if (!HasEffectiveFolderPermission(sender, component.folder_id, required))
     return ooos::module::VfsObjectStatus::kPermissionDenied;
-  uint8_t payload[ooos::module::kFilesystemV2MaximumComponentBytes + 1]{};
+  const auto* credentials = g_process_credentials.Find(sender);
+  if (credentials == nullptr || credentials->user_id == 0)
+    return ooos::module::VfsObjectStatus::kPermissionDenied;
+  uint8_t payload[ooos::module::kFilesystemV2MaximumComponentBytes + 9]{};
   uint16_t payload_length = 0;
-  if (ooos::module::EncodeFilesystemV2ComponentPayload(
+  if (ooos::module::EncodeFilesystemV2CreateObjectPayload(
           reinterpret_cast<const uint8_t*>(component.component),
-          component.component_length, payload, sizeof(payload),
-          &payload_length) != ooos::module::FilesystemV2CodecStatus::kOk) {
+          component.component_length, credentials->user_id, payload,
+          sizeof(payload), &payload_length) !=
+      ooos::module::FilesystemV2CodecStatus::kOk) {
     return ooos::module::VfsObjectStatus::kInvalidRequest;
   }
   ooos::module::FilesystemV2Request create{};
@@ -1808,6 +1887,97 @@ ooos::module::VfsObjectStatus HandleObjectSet(
   ooos::module::FilesystemV2Request set{};
   set.request_id = request.request_id;
   set.operation = ooos::module::FilesystemV2Operation::kSet;
+  set.mount_instance = token.mount_instance;
+  set.object_id = token.object;
+  set.expected_revision = field.expected_revision;
+  set.payload = payload;
+  set.payload_length = payload_length;
+  ooos::module::FilesystemV2Reply result{};
+  if (!FilesystemV2Call(token.service, set, &result)) {
+    (void)g_vfs.mounts.SetMountAvailable(token.service, false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  status = MapFilesystemV2Status(result.status);
+  if (status != ooos::module::VfsObjectStatus::kOk) {
+    if (status == ooos::module::VfsObjectStatus::kOutcomeUnknown ||
+        status == ooos::module::VfsObjectStatus::kIoError)
+      (void)g_vfs.mounts.SetMountAvailable(token.service, false);
+    return status;
+  }
+  if (result.object_id != token.object || result.revision <= token.revision) {
+    (void)g_vfs.mounts.SetMountAvailable(token.service, false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  for (OpenTokenState& open : g_open_tokens) {
+    if (open.occupied && open.service == token.service &&
+        open.mount_instance == token.mount_instance &&
+        open.object == token.object) {
+      open.revision = result.revision;
+    }
+  }
+  uint32_t result_length = 0;
+  status = ooos::module::EncodeVfsObjectMutationResult(
+      result.revision, token.size, g_object_reply_payload,
+      sizeof(g_object_reply_payload), &result_length);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
+  reply->payload = g_object_reply_payload;
+  reply->payload_length = result_length;
+  return ooos::module::VfsObjectStatus::kOk;
+}
+
+ooos::module::VfsObjectStatus HandleObjectSetPermissions(
+    uint64_t sender, const ooos::module::VfsObjectRequest& request,
+    ooos::module::VfsObjectReply* reply) {
+  ooos::module::VfsObjectSetPermissionsRequest field{};
+  ooos::module::VfsObjectStatus status =
+      ooos::module::DecodeVfsObjectSetPermissionsRequest(
+          request.payload, request.payload_length, &field);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
+  const int slot = FindOpenToken(field.token);
+  if (slot < 0 || g_open_tokens[slot].owner != sender)
+    return ooos::module::VfsObjectStatus::kStaleToken;
+  OpenTokenState& token = g_open_tokens[slot];
+  ooos::MountInfo mount{};
+  if (!CurrentTokenMount(token, &mount))
+    return ooos::module::VfsObjectStatus::kInvalidMount;
+  if (mount.protocol_version != ooos::kFilesystemProtocolVersion2)
+    return ooos::module::VfsObjectStatus::kReadOnly;
+  if (field.expected_revision != token.revision)
+    return ooos::module::VfsObjectStatus::kConflict;
+  if (!HasEffectiveFolderPermission(sender, token.parent_folder,
+                                    ooos::module::kVfsNeedsExecute) ||
+      !IsPermissionAdministrator(sender, mount, token.object)) {
+    return ooos::module::VfsObjectStatus::kPermissionDenied;
+  }
+
+  const ooos::ValueAllocator allocator{nullptr, AllocatePolicyDocument,
+                                       ReleasePolicyDocument};
+  ooos::ValueDocument document{};
+  const ooos::SerializationLimits limits{8, 512};
+  if (ooos::DeserializeValue(field.encoded_value, field.encoded_value_length,
+                             allocator, &document, limits) !=
+      ooos::SerializationStatus::kOk) {
+    ooos::ReleaseValueDocument(allocator, &document);
+    return ooos::module::VfsObjectStatus::kInvalidRequest;
+  }
+  ooos::ObjectPermissionPolicy policy{};
+  const bool valid_policy = ooos::DecodeObjectPermissionPolicy(
+      g_permission_policy.order, &document.root, &policy);
+  ooos::ReleaseValueDocument(allocator, &document);
+  if (!valid_policy) return ooos::module::VfsObjectStatus::kInvalidRequest;
+
+  uint8_t payload[ooos::module::kFilesystemV2MaximumMessageBytes]{};
+  uint16_t payload_length = 0;
+  if (ooos::module::EncodeFilesystemV2SetPayload(
+          reinterpret_cast<const uint8_t*>(kObjectPermissionsField),
+          sizeof(kObjectPermissionsField) - 1, field.encoded_value,
+          field.encoded_value_length, payload, sizeof(payload),
+          &payload_length) != ooos::module::FilesystemV2CodecStatus::kOk) {
+    return ooos::module::VfsObjectStatus::kInvalidRequest;
+  }
+  ooos::module::FilesystemV2Request set{};
+  set.request_id = request.request_id;
+  set.operation = ooos::module::FilesystemV2Operation::kSetPermissions;
   set.mount_instance = token.mount_instance;
   set.object_id = token.object;
   set.expected_revision = field.expected_revision;
@@ -2578,6 +2748,8 @@ ooos::module::VfsObjectStatus HandleObjectOperation(
       return HandleObjectGet(sender, request, reply);
     case ooos::module::VfsObjectOperation::kSet:
       return HandleObjectSet(sender, request, reply);
+    case ooos::module::VfsObjectOperation::kSetPermissions:
+      return HandleObjectSetPermissions(sender, request, reply);
     case ooos::module::VfsObjectOperation::kReadRange:
       return HandleObjectReadRange(sender, request, reply);
     case ooos::module::VfsObjectOperation::kWriteRange:
@@ -3074,12 +3246,13 @@ bool SeedConfigurationFile(ooos::ServiceId service_endpoint,
     ReleaseConfigurationBytes(seed_bytes, seed_length);
     return false;
   }
-  uint8_t component[ooos::module::kFilesystemV2MaximumComponentBytes + 1]{};
+  uint8_t component[ooos::module::kFilesystemV2MaximumComponentBytes + 9]{};
   uint16_t component_length = 0;
-  if (ooos::module::EncodeFilesystemV2ComponentPayload(
+  if (ooos::module::EncodeFilesystemV2CreateObjectPayload(
           reinterpret_cast<const uint8_t*>(name),
-          static_cast<uint8_t>(name_length), component, sizeof(component),
-          &component_length) != ooos::module::FilesystemV2CodecStatus::kOk) {
+          static_cast<uint8_t>(name_length), ooos::kRootUserId, component,
+          sizeof(component), &component_length) !=
+      ooos::module::FilesystemV2CodecStatus::kOk) {
     ReleaseConfigurationBytes(seed_bytes, seed_length);
     return false;
   }

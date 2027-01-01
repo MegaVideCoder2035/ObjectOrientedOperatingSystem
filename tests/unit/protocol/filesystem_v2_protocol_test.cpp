@@ -9,7 +9,12 @@ namespace {
 using namespace ooos::module;
 
 int CreateAllowsZeroParentRevision() {
-  uint8_t payload[] = {5, 'p', 'r', 'o', 'o', 'f'};
+  uint8_t payload[18]{};
+  uint16_t payload_length = 0;
+  constexpr uint8_t name[] = {'p', 'r', 'o', 'o', 'f'};
+  OOOS_CHECK(EncodeFilesystemV2CreateObjectPayload(
+                 name, sizeof(name), 73, payload, sizeof(payload),
+                 &payload_length) == FilesystemV2CodecStatus::kOk);
   FilesystemV2Request request{};
   request.request_id = 9;
   request.operation = FilesystemV2Operation::kCreateFile;
@@ -17,7 +22,7 @@ int CreateAllowsZeroParentRevision() {
   request.reply_endpoint = 7;
   request.parent_id = 1;
   request.payload = payload;
-  request.payload_length = sizeof(payload);
+  request.payload_length = payload_length;
 
   uint8_t wire[kFilesystemV2MaximumMessageBytes]{};
   uint32_t length = 0;
@@ -36,11 +41,21 @@ int CreateAllowsZeroParentRevision() {
              FilesystemV2CodecStatus::kOk);
   OOOS_CHECK(ValidateFilesystemV2Request(request) ==
              FilesystemV2CodecStatus::kOk);
+  FilesystemV2CreateObjectRequest create{};
+  OOOS_CHECK(DecodeFilesystemV2CreateObjectPayload(
+                 payload, payload_length, &create) ==
+             FilesystemV2CodecStatus::kOk);
+  OOOS_CHECK(create.owner_user_id == 73 && create.name_length == sizeof(name));
   return 0;
 }
 
 int CreateStillAcceptsExpectedParentRevision() {
-  uint8_t payload[1 + 5] = {5, 'p', 'r', 'o', 'o', 'f'};
+  uint8_t payload[18]{};
+  uint16_t payload_length = 0;
+  constexpr uint8_t name[] = {'p', 'r', 'o', 'o', 'f'};
+  OOOS_CHECK(EncodeFilesystemV2CreateObjectPayload(
+                 name, sizeof(name), 1, payload, sizeof(payload),
+                 &payload_length) == FilesystemV2CodecStatus::kOk);
   FilesystemV2Request request{};
   request.operation = FilesystemV2Operation::kCreateFile;
   request.mount_instance = 1;
@@ -48,7 +63,7 @@ int CreateStillAcceptsExpectedParentRevision() {
   request.parent_id = 1;
   request.expected_revision = 1;
   request.payload = payload;
-  request.payload_length = sizeof(payload);
+  request.payload_length = payload_length;
   OOOS_CHECK(ValidateFilesystemV2Request(request) ==
              FilesystemV2CodecStatus::kOk);
   request.transaction_id = 4;
@@ -158,6 +173,35 @@ int FieldOperationsRejectUnsupportedTransactions() {
   return 0;
 }
 
+int SetPermissionsRequiresManagedFieldAndRevision() {
+  constexpr uint8_t field[] = "oo.permissions";
+  constexpr uint8_t map[] = {6, 0, 0, 0, 0};
+  uint8_t payload[64]{};
+  uint16_t payload_length = 0;
+  OOOS_CHECK(EncodeFilesystemV2SetPayload(
+                 field, sizeof(field) - 1, map, sizeof(map), payload,
+                 sizeof(payload), &payload_length) ==
+             FilesystemV2CodecStatus::kOk);
+  FilesystemV2Request request{};
+  request.operation = FilesystemV2Operation::kSetPermissions;
+  request.mount_instance = 1;
+  request.reply_endpoint = 1;
+  request.object_id = 2;
+  request.expected_revision = 3;
+  request.payload = payload;
+  request.payload_length = payload_length;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kOk);
+  request.operation = FilesystemV2Operation::kSet;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kOk);
+  request.operation = FilesystemV2Operation::kSetPermissions;
+  request.expected_revision = 0;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kInvalidFrame);
+  return 0;
+}
+
 int TransactionEnvelopeValidatesSaveAndNameExpectations() {
   uint8_t save_id[kFilesystemV2SaveIdBytes]{};
   for (uint32_t index = 0; index < sizeof(save_id); ++index)
@@ -245,6 +289,8 @@ int main() {
        RemoveRequiresAValidComponentPayload},
       {"filesystem_v2.field_operations_reject_transactions",
        FieldOperationsRejectUnsupportedTransactions},
+      {"filesystem_v2.set_permissions_is_revision_checked",
+       SetPermissionsRequiresManagedFieldAndRevision},
       {"filesystem_v2.transaction_envelope_validates_save_and_expect",
        TransactionEnvelopeValidatesSaveAndNameExpectations},
   };

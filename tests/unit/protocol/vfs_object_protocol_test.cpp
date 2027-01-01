@@ -1,5 +1,6 @@
 #include <cstdint>
 
+#include "ooos/wire.h"
 #include "ooos/vfs_authorization.h"
 #include "ooos/vfs_object_dispatcher.h"
 #include "ooos/vfs_object_operations.h"
@@ -122,6 +123,33 @@ int DecodeMutationPayloads() {
              VfsObjectStatus::kOk);
   OOOS_CHECK(result_length == sizeof(result) && result[0] == 4 &&
              result[8] == 0 && result[9] == 0x10);
+  return 0;
+}
+
+int SetPermissionsPayloadRequiresManagedField() {
+  constexpr char kPermissionsField[] = "oo.permissions";
+  uint8_t payload[kVfsObjectSetRequestHeaderBytes +
+                  sizeof(kPermissionsField) - 1 + 5]{};
+  ooos::wire::Write64(payload, 9);
+  ooos::wire::Write64(payload + sizeof(uint64_t), 4);
+  ooos::wire::Write16(payload + kVfsObjectSetFieldLengthOffsetBytes,
+                      sizeof(kPermissionsField) - 1);
+  for (uint32_t index = 0; index < sizeof(kPermissionsField) - 1; ++index)
+    payload[kVfsObjectSetRequestHeaderBytes + index] =
+        static_cast<uint8_t>(kPermissionsField[index]);
+  uint8_t* map = payload + kVfsObjectSetRequestHeaderBytes +
+                 sizeof(kPermissionsField) - 1;
+  map[0] = 6;
+  ooos::wire::Write32(map + 1, 0);
+  VfsObjectSetPermissionsRequest request{};
+  OOOS_CHECK(DecodeVfsObjectSetPermissionsRequest(
+                 payload, sizeof(payload), &request) == VfsObjectStatus::kOk);
+  OOOS_CHECK(request.token == 9 && request.expected_revision == 4 &&
+             request.encoded_value_length == 5);
+  payload[kVfsObjectSetRequestHeaderBytes] = 'x';
+  OOOS_CHECK(DecodeVfsObjectSetPermissionsRequest(
+                 payload, sizeof(payload), &request) ==
+             VfsObjectStatus::kInvalidRequest);
   return 0;
 }
 
@@ -419,6 +447,7 @@ int OperationPermissionMapping() {
       {VfsObjectOperation::kUnmount, kVfsNeedsWrite | kVfsNeedsExecute},
       {VfsObjectOperation::kClose, kVfsNeedsNoPermission},
       {VfsObjectOperation::kCloseList, kVfsNeedsNoPermission},
+      {VfsObjectOperation::kSetPermissions, kVfsNeedsNoPermission},
   };
   for (const Case& test : cases)
     OOOS_CHECK(RequiredPermissions(test.operation) == test.required);
@@ -436,6 +465,8 @@ int main() {
        MovePayloadUsesFolderIdsAndNames},
       {"vfs_object.encode_operation_results", EncodeOperationResults},
       {"vfs_object.mutation_payloads", DecodeMutationPayloads},
+      {"vfs_object.set_permissions_payload",
+       SetPermissionsPayloadRequiresManagedField},
       {"vfs_object.field_get_set_payloads", FieldGetSetPayloads},
       {"vfs_object.request_reply_round_trip", RequestAndReplyRoundTrip},
       {"vfs_object.reject_malformed_frames", RejectMalformedFrames},

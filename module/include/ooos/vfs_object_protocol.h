@@ -37,6 +37,7 @@ enum class VfsObjectOperation : uint8_t {
   kUnmount = 21,
   kClose = 22,
   kCloseList = 23,
+  kSetPermissions = 24,
 };
 
 enum class VfsObjectStatus : uint8_t {

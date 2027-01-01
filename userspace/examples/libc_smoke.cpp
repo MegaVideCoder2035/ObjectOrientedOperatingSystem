@@ -1,8 +1,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ooos/serialization.h"
 #include "errno.h"
 #include "fcntl.h"
+#include "ooos/file_descriptor.h"
 #include "ooos/process.h"
 #include "ooos/process_create_protocol.h"
 #include "stdio.h"
@@ -10,6 +12,7 @@
 #include "string.h"
 #include "sys/stat.h"
 #include "unistd.h"
+#include "ooos/wire.h"
 
 extern "C" char** environ;
 
@@ -38,6 +41,76 @@ int SmokePathRemoval() {
   return 0;
 }
 
+uint16_t EncodeSmokePermissions(bool allow_weakest, uint8_t* output,
+                                uint32_t capacity) {
+  constexpr char kNames[][8] = {"read", "write", "execute"};
+  constexpr uint8_t kNameLengths[] = {4, 5, 7};
+  constexpr uint32_t kEntryCount = 3;
+  constexpr uint32_t kGrantValueBytes = 13;
+  const uint32_t list_payload_bytes = allow_weakest ? kGrantValueBytes : 0;
+  const uint32_t value_bytes = sizeof(uint8_t) + sizeof(uint32_t) +
+                               list_payload_bytes;
+  uint32_t map_payload_bytes = 0;
+  for (uint8_t name_length : kNameLengths)
+    map_payload_bytes += sizeof(uint32_t) + name_length + value_bytes;
+  const uint32_t total_bytes = sizeof(uint8_t) + sizeof(uint32_t) +
+                               map_payload_bytes;
+  if (output == nullptr || capacity < total_bytes ||
+      total_bytes > UINT16_MAX) {
+    return 0;
+  }
+  output[0] = static_cast<uint8_t>(ooos::ValueType::kMap);
+  ooos::wire::Write32(output + 1, map_payload_bytes);
+  uint32_t cursor = sizeof(uint8_t) + sizeof(uint32_t);
+  for (uint32_t index = 0; index < kEntryCount; ++index) {
+    ooos::wire::Write32(output + cursor, kNameLengths[index]);
+    cursor += sizeof(uint32_t);
+    for (uint32_t byte = 0; byte < kNameLengths[index]; ++byte)
+      output[cursor++] = static_cast<uint8_t>(kNames[index][byte]);
+    output[cursor++] = static_cast<uint8_t>(ooos::ValueType::kList);
+    ooos::wire::Write32(output + cursor, list_payload_bytes);
+    cursor += sizeof(uint32_t);
+    if (allow_weakest) {
+      output[cursor++] = static_cast<uint8_t>(ooos::ValueType::kInteger);
+      ooos::wire::Write32(output + cursor, sizeof(uint64_t));
+      cursor += sizeof(uint32_t);
+      ooos::wire::Write64(output + cursor, 1);
+      cursor += sizeof(uint64_t);
+    }
+  }
+  return cursor == total_bytes ? static_cast<uint16_t>(total_bytes) : 0;
+}
+
+int SmokePermissionOwnership() {
+  constexpr char kPath[] = "/storage/libc-permissions.smoke";
+  const int descriptor = open(kPath, O_CREAT | O_EXCL | O_RDWR);
+  if (descriptor < 0) return 33;
+  uint8_t permissions[96]{};
+  uint16_t permissions_length =
+      EncodeSmokePermissions(false, permissions, sizeof(permissions));
+  if (permissions_length == 0 ||
+      ooos::userspace::SetObjectPermissions(descriptor, permissions,
+                                            permissions_length) != 0) {
+    (void)close(descriptor);
+    return 34;
+  }
+  struct stat information{};
+  if (fstat(descriptor, &information) == 0 || errno != EACCES) {
+    (void)close(descriptor);
+    return 35;
+  }
+  permissions_length =
+      EncodeSmokePermissions(true, permissions, sizeof(permissions));
+  if (permissions_length == 0 ||
+      ooos::userspace::SetObjectPermissions(descriptor, permissions,
+                                            permissions_length) != 0 ||
+      fstat(descriptor, &information) != 0) {
+    (void)close(descriptor);
+    return 36;
+  }
+  return close(descriptor) == 0 && unlink(kPath) == 0 ? 0 : 37;
+}
+
 int LaunchConsoleDemoWhenMounted() {
   const int descriptor = open("/storage/console.elf", O_RDONLY);
   if (descriptor < 0) return errno == ENOENT ? 0 : 20;
@@ -45,6 +118,11 @@ int LaunchConsoleDemoWhenMounted() {
   if (remove_status != 0) {
     (void)close(descriptor);
     return remove_status;
+  }
+  const int permission_status = SmokePermissionOwnership();
+  if (permission_status != 0) {
+    (void)close(descriptor);
+    return permission_status;
   }
   struct stat information{};
   if (fstat(descriptor, &information) != 0 || information.st_size <= 0 ||

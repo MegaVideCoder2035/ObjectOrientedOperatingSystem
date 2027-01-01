@@ -488,6 +488,29 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
       }
     }
   } else if (request.operation ==
+             ooos::module::FilesystemV2Operation::kSetPermissions) {
+    const int slot = FindMount(request.mount_instance);
+    ooos::module::FilesystemV2FieldRequest field{};
+    if (slot < 0) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
+    } else if (ooos::module::DecodeFilesystemV2SetPayload(
+                   request.payload, request.payload_length, &field) !=
+               ooos::module::FilesystemV2CodecStatus::kOk) {
+      reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
+    } else {
+      uint64_t revision = 0;
+      const ooos::module::OofsVolumeStatus status =
+          g_mounts[slot].volume.SetPermissionsField(
+              request.object_id, field.encoded_value,
+              field.encoded_value_length, request.expected_revision,
+              &revision);
+      reply.status = MapReadStatus(status);
+      if (status == ooos::module::OofsVolumeStatus::kOk) {
+        reply.object_id = request.object_id;
+        reply.revision = revision;
+      }
+    }
+  } else if (request.operation ==
              ooos::module::FilesystemV2Operation::kReadRange) {
     const int slot = FindMount(request.mount_instance);
     uint32_t requested_length = 0;
@@ -537,11 +560,11 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
              request.operation ==
                  ooos::module::FilesystemV2Operation::kCreateFile) {
     const int slot = FindMount(request.mount_instance);
-    ooos::module::FilesystemV2ComponentRequest component{};
+    ooos::module::FilesystemV2CreateObjectRequest create{};
     if (slot < 0) {
       reply.status = ooos::module::FilesystemV2Status::kInvalidMount;
-    } else if (ooos::module::DecodeFilesystemV2ComponentPayload(
-                   request.payload, request.payload_length, &component) !=
+    } else if (ooos::module::DecodeFilesystemV2CreateObjectPayload(
+                   request.payload, request.payload_length, &create) !=
                ooos::module::FilesystemV2CodecStatus::kOk) {
       reply.status = ooos::module::FilesystemV2Status::kInvalidRequest;
     } else {
@@ -550,12 +573,12 @@ void HandleRequest(const uint8_t* input, uint32_t input_length,
       const ooos::module::OofsVolumeStatus status =
           request.operation ==
                   ooos::module::FilesystemV2Operation::kCreateDirectory
-              ? g_mounts[slot].volume.CreateDirectory(
-                    request.parent_id, component.name, component.name_length,
-                    &object_id, &revision)
-              : g_mounts[slot].volume.CreateFile(
-                    request.parent_id, component.name, component.name_length,
-                    &object_id, &revision);
+              ? g_mounts[slot].volume.CreateDirectoryForUser(
+                    request.parent_id, create.name, create.name_length,
+                    create.owner_user_id, &object_id, &revision)
+              : g_mounts[slot].volume.CreateFileForUser(
+                    request.parent_id, create.name, create.name_length,
+                    create.owner_user_id, &object_id, &revision);
       reply.status = MapReadStatus(status);
       if (status == ooos::module::OofsVolumeStatus::kOk) {
         reply.object_id = object_id;

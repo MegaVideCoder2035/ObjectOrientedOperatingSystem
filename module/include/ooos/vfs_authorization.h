@@ -52,6 +52,7 @@ constexpr uint8_t RequiredPermissions(VfsObjectOperation operation) {
       return kVfsNeedsWrite | kVfsNeedsExecute;
     case VfsObjectOperation::kClose:
     case VfsObjectOperation::kCloseList:
+    case VfsObjectOperation::kSetPermissions:
       return kVfsNeedsNoPermission;
   }
   return kVfsNeedsRead | kVfsNeedsWrite | kVfsNeedsExecute;

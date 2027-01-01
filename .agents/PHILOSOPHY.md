@@ -142,7 +142,13 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     device capability. VFS requires this binding for native mounts; discovery
     names and numeric endpoint IDs grant no hardware authority.
 
-17. Access permission system is to store permissions in fields of files as objects.
+17. Store each file object's access grants in its managed `oo.permissions`
+    metadata field. Each object also has an immutable `oo.owner` user ID.
+    The owner or a process whose user and process token sets both satisfy the
+    strongest configured token may update permissions through a dedicated,
+    revision-checked operation. Ordinary field writes cannot change owner or
+    permission metadata. VFS takes the creator's owner ID from trusted kernel
+    credentials and persists it atomically with OOFS object creation.
 
 18. There is to be modular window system based on message exchange and events.
     Instead of desktop or desktops tiling is to be used.

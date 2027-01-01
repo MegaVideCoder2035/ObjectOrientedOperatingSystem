@@ -98,12 +98,24 @@ class OofsVolume {
                                     uint16_t value_length,
                                     uint64_t expected_revision,
                                     uint64_t* new_revision);
+  OofsVolumeStatus SetPermissionsField(
+      uint64_t object_id, const uint8_t* encoded_value,
+      uint16_t value_length, uint64_t expected_revision,
+      uint64_t* new_revision);
   OofsVolumeStatus CreateDirectory(uint64_t parent_id, const uint8_t* name,
                                    uint8_t name_length, uint64_t* object_id,
                                    uint64_t* revision);
   OofsVolumeStatus CreateFile(uint64_t parent_id, const uint8_t* name,
                               uint8_t name_length, uint64_t* object_id,
                               uint64_t* revision);
+  OofsVolumeStatus CreateDirectoryForUser(
+      uint64_t parent_id, const uint8_t* name, uint8_t name_length,
+      uint64_t owner_user_id, uint64_t* object_id, uint64_t* revision);
+  OofsVolumeStatus CreateFileForUser(uint64_t parent_id, const uint8_t* name,
+                                     uint8_t name_length,
+                                     uint64_t owner_user_id,
+                                     uint64_t* object_id,
+                                     uint64_t* revision);
   OofsVolumeStatus WriteRange(uint64_t object_id, uint64_t offset,
                               const uint8_t* data, uint32_t length,
                               uint64_t expected_revision,
@@ -149,7 +161,13 @@ class OofsVolume {
                 uint32_t* path_count = nullptr);
   OofsVolumeStatus CreateObject(uint64_t parent_id, const uint8_t* name,
                                 uint8_t name_length, uint8_t kind,
-                                uint64_t* object_id, uint64_t* revision);
+                                uint64_t owner_user_id, uint64_t* object_id,
+                                uint64_t* revision);
+  OofsVolumeStatus SetMetadataFieldInternal(
+      uint64_t object_id, const uint8_t* field_name,
+      uint16_t field_name_length, const uint8_t* encoded_value,
+      uint16_t value_length, uint64_t expected_revision,
+      uint64_t* new_revision, bool allow_permissions);
   OofsVolumeStatus ReplaceFileData(uint64_t object_id, uint64_t new_size,
                                    uint64_t write_offset,
                                    const uint8_t* write_data,

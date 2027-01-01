@@ -132,4 +132,11 @@ bool CanAccessObject(const PermissionTokenOrder& order,
                                 grant->tokens, grant->count);
 }
 
+bool CanManageObjectPermissions(uint64_t requester_user_id,
+                                uint64_t owner_user_id,
+                                bool has_strongest_token) {
+  return requester_user_id != 0 && owner_user_id != 0 &&
+         (requester_user_id == owner_user_id || has_strongest_token);
+}
+
 }  // namespace ooos

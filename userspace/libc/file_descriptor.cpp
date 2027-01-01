@@ -601,6 +601,56 @@ int RemovePath(const char* path, bool require_directory, bool require_file) {
   return 0;
 }
 
+int SetObjectPermissions(int descriptor, const uint8_t* encoded_value,
+                         uint16_t encoded_value_length) {
+  if (encoded_value == nullptr || encoded_value_length == 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  Descriptor* entry = FindDescriptor(descriptor);
+  if (entry == nullptr) {
+    errno = EBADF;
+    return -1;
+  }
+  constexpr char kPermissionsField[] = "oo.permissions";
+  const uint32_t payload_length =
+      module::kVfsObjectSetRequestHeaderBytes + sizeof(kPermissionsField) - 1 +
+      encoded_value_length;
+  if (payload_length > module::kVfsObjectMaximumPayloadBytes) {
+    errno = EINVAL;
+    return -1;
+  }
+  auto* payload = static_cast<uint8_t*>(malloc(payload_length));
+  if (payload == nullptr) {
+    errno = ENOMEM;
+    return -1;
+  }
+  wire::Write64(payload, entry->token);
+  wire::Write64(payload + 8, entry->revision);
+  wire::Write16(payload + module::kVfsObjectSetFieldLengthOffsetBytes,
+                sizeof(kPermissionsField) - 1);
+  for (uint32_t index = 0; index < sizeof(kPermissionsField) - 1; ++index)
+    payload[module::kVfsObjectSetRequestHeaderBytes + index] =
+        static_cast<uint8_t>(kPermissionsField[index]);
+  for (uint32_t index = 0; index < encoded_value_length; ++index)
+    payload[module::kVfsObjectSetRequestHeaderBytes +
+            sizeof(kPermissionsField) - 1 + index] = encoded_value[index];
+  uint8_t result[module::kVfsObjectMutationResultBytes]{};
+  uint32_t result_length = 0;
+  const bool updated = VfsCall(module::VfsObjectOperation::kSetPermissions,
+                               payload, payload_length, result, sizeof(result),
+                               &result_length);
+  free(payload);
+  if (!updated) return -1;
+  if (result_length != sizeof(result)) {
+    errno = EIO;
+    return -1;
+  }
+  entry->revision = wire::Read64(result);
+  entry->size = wire::Read64(result + 8);
+  return 0;
+}
+
 bool ListDirectoryPage(uint32_t folder_id, uint64_t cursor,
                        uint16_t maximum_entries, uint8_t* result,
                        uint32_t result_capacity, uint32_t* result_length) {

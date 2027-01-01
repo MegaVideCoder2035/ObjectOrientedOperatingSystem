@@ -64,6 +64,14 @@ accounts, passwords, or resource-share tables. Per-object grants live in each
 object's `oo.permissions` metadata field as specified in
 `docs/protocols/oofs.md`. No quota is enforced from this file yet.
 
+OOFS objects also carry the immutable `oo.owner` field, an eight-byte
+little-endian user ID assigned by VFS from the creator's trusted kernel
+credential snapshot. The owner or a caller whose user and process token sets
+both satisfy the strongest configured token may update `oo.permissions` using
+the dedicated revision-checked SetPermissions operation. Older objects
+without an owner field belong to bootstrap user ID 1. Ordinary field Set
+cannot change managed ownership or permission metadata.
+
 ## Decode and ownership rules
 
 The generic serialized-value decoder applies its normal depth and allocation
@@ -77,10 +85,12 @@ order to evaluate live kernel-issued user and process credential snapshots.
 Missing per-object grant metadata means an implicit grant from the configured
 weakest token. A present `oo.permissions` map must contain exactly `read`,
 `write`, and `execute` lists of configured token IDs; an empty list denies
-that operation. Malformed maps and unknown token IDs fail closed. The core
-decoder is implemented, but filesystem persistence and VFS checks against the
-concrete traversed objects are not yet wired. Storage is a per-filesystem
-adapter concern; the logical grant metadata remains attached to the VFS object.
+that operation. Malformed maps and unknown token IDs fail closed. VFS checks
+concrete grants on OOFS v2 objects and verifies the owner or strongest-token
+authority for permission changes. EROFS and v1 continue to use the weakest
+token default because those protocols do not expose object metadata. Storage
+is a per-filesystem adapter concern; the logical grant metadata remains
+attached to the VFS object.
 
 ## Implementation
 
@@ -95,8 +105,8 @@ adapter concern; the logical grant metadata remains attached to the VFS object.
 VFS policy loading uses bounded v1 filesystem reads (at most 45 bytes per
 request) and caps the encoded file at 64 KiB. It decodes with a heap-backed
 `ValueAllocator` and retains the document because the policy order borrows the
-dominance matrix from it. This is policy loading only; VFS grant enforcement
-remains the next step.
+dominance matrix from it. VFS uses the loaded policy for operation
+authorization and concrete OOFS v2 object grants.
 
 `ProcessTable` retains the validated order and initializes the kernel root
 with the configured strongest token. Each `ProcessInfo` stores a bounded,
@@ -136,10 +146,10 @@ The current VFS mapping is:
 | Create, mutate, move, remove, mount, and transaction operations | WRITE and EXECUTE |
 | Close and close-list | No resource grant; the sender must still own the token |
 
-These implicit grants are currently applied at the request boundary. Exact
-per-object and per-parent grants are not yet loaded from OOFS or checked for
-each concrete target. That work must preserve directory traversal semantics
-and deny direct driver calls that bypass VFS.
+VFS applies implicit grants at the request boundary and loads exact
+per-object and per-parent grants from OOFS v2. It checks the concrete target
+and each directory ancestor, preserving traversal semantics and rejecting
+direct driver calls that bypass VFS.
 
 ## In-memory object grants
 
@@ -151,7 +161,7 @@ empty list denies access. `ValidateObjectPermissionPolicy` rejects unknown
 tokens and counts above 128, and `CanAccessObject` fails closed for invalid
 operations or credentials.
 
-This is currently an in-memory core policy shape with host tests. It is not
-serialized by OOFS or attached to VFS records. Define the versioned media
-encoding and migration/default rules before persisting or enabling it on EROFS
-and foreign filesystems.
+Core decodes the managed `oo.permissions` field; OOFS persists it in the
+object metadata map. Missing permission metadata grants the weakest token,
+while malformed maps fail closed. EROFS and v1 continue to use the weakest
+token default because their current protocols do not expose object metadata.

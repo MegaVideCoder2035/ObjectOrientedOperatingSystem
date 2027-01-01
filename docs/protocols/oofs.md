@@ -323,6 +323,7 @@ Directory 9   revision 20
 
 Document 42   revision 7   parent 9   name "atlas"
   oo.kind       "Document"                  immutable
+  oo.owner      <8-byte little-endian user ID> immutable
   oo.permissions {read:[1], write:[2], execute:[]} managed
   title         "Coast survey"              mutable
   contents      <byte string, 8388608 bytes>
@@ -347,19 +348,35 @@ must fail closed. VFS evaluates the field against both the trusted user and
 process token snapshots. Directory EXECUTE controls traversal, while listing
 also requires READ. Never execute methods stored on media.
 
+Every OOFS v2 object created through VFS also stores `oo.owner` as exactly
+eight little-endian bytes containing the creator's kernel-authenticated user
+ID. VFS supplies this ID from the private process credential snapshot in the
+same create request, and OOFS persists it in the object metadata map as part
+of the journaled creation. Legacy records without `oo.owner` are treated as
+owned by bootstrap user ID 1. VFS exposes a dedicated revision-checked
+SetPermissions operation: the owner or a process whose user and process token
+sets both satisfy the strongest configured token may change `oo.permissions`.
+Ordinary Set cannot alter either managed field. Changing the owner is not
+supported by this operation.
+
 The permission contract belongs to the logical VFS object and is independent
 of the backing filesystem. Each filesystem adapter must keep the metadata
 associated with that object and expose it through the filesystem protocol.
 OOFS stores common small metadata inline in the object record and updates it
 atomically with that record. The implemented v2 descriptor is specified below.
-VFS v4 loads `oo.permissions` from OOFS v2 and checks both trusted user and
-process token snapshots against concrete object grants. Missing metadata uses
-the weakest-token default, while malformed metadata fails closed. Directory
+VFS v4 loads `oo.owner` and `oo.permissions` from OOFS v2, checks both trusted
+user and process token snapshots against concrete object grants, and permits
+the owner or strongest-token superuser to update grants through a dedicated
+operation. Missing permission metadata uses the weakest-token default, while
+malformed metadata fails closed. Directory
 permissions are checked for the requested directory and each VFS ancestor;
 listing additionally requires READ on the listed directory. EROFS and v1
 mounts still use the default grant because their current protocols do not
-expose object metadata. Grant-denial and grant-administration workflows still
-need end-to-end coverage.
+expose object metadata. The disk libc smoke contains an owner-authorized grant
+change, a denied read, restoration of the weakest-token grant, and cleanup.
+The current `demo-check` times out before it reports process completion, so
+this runtime path is not yet verified. Host tests verify owner persistence and
+that ordinary Set cannot modify the managed permission field.
 
 ### Variable-size object metadata
 

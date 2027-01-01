@@ -402,14 +402,6 @@ full are still open boundaries.
   correctness issues were found. `make test`, `make modules`, and `make check`
   pass.
 
-## Keyboard Set 1 modifier review (2027-01-01)
-
-- Finding 114 (fixed): Caps Lock toggled on every Set 1 make byte. A held key
-  emits typematic make bytes, so one physical press could flip the lock state
-  repeatedly. The decoder now tracks the make/release edge and toggles once
-  per press. The keyboard layout unit test covers repeated make, release, and
-  the next physical press. Full host and QEMU checks pass.
-
 ## IOMMU boot discovery review (2026-12-25)
 
 - Reviewed ACPI RSDP scanning, RSDT/XSDT bounds and checksums, DMAR table
@@ -1222,9 +1214,13 @@ behavior was not exercised in QEMU during this review.
   concrete OOFS v2 object's `oo.permissions` field for VFS operations, checks
   both user and process snapshots, and walks directory ancestors for EXECUTE.
   Missing fields retain the configured weakest-token grant; malformed fields
-  deny access. Explicit-grant denial/state-preservation tests and a safe
-  grant-administration operation remain outstanding. EROFS and v1 still use
-  the default grant because their protocols do not expose object metadata.
+  deny access. OOFS v2 creation persists the trusted creator as immutable
+  `oo.owner`, and revision-checked SetPermissions is limited to that owner or
+  a strongest-token superuser. Host coverage checks owner persistence and
+  managed-field protection. Non-owner denial, superuser override, and
+  end-to-end denial/state-preservation coverage remain open. EROFS and v1
+  still use the default grant because their protocols do not expose object
+  metadata.
 - Finding 110 (fixed): the first per-object grant lookup prototype stalled
   QEMU during Lookup/Open. VFS now assigns an internal downstream request ID
   from its reserved high range; `FilesystemV2Call` verifies the trusted driver
@@ -1294,3 +1290,12 @@ behavior was not exercised in QEMU during this review.
   repeatedly. The decoder now tracks the make/release edge and toggles once
   per press. The keyboard layout unit test covers repeated make, release, and
   the next physical press. Full host and QEMU checks pass.
+
+## OOFS permission administration review (2027-01-01)
+
+- Finding 115 (open): after adding the owner-authorized SetPermissions smoke
+  to the disk-backed libc application, `make -C kernel demo-check` reaches the
+  boot but does not report libc process completion before its 45-second QEMU
+  timeout. The kernel check and host tests pass. The failure has not yet been
+  isolated to the new filesystem calls or the existing disk-ELF read path;
+  keep owner-grant runtime coverage pending until the timeout is diagnosed.

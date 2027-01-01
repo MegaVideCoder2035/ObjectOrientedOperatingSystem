@@ -180,6 +180,15 @@ int DecodeObjectPermissions() {
   return 0;
 }
 
+int PermissionOwnerOrSuperuserCanManageGrants() {
+  OOOS_CHECK(ooos::CanManageObjectPermissions(7, 7, false));
+  OOOS_CHECK(ooos::CanManageObjectPermissions(1, 7, true));
+  OOOS_CHECK(!ooos::CanManageObjectPermissions(1, 7, false));
+  OOOS_CHECK(!ooos::CanManageObjectPermissions(0, 7, true));
+  OOOS_CHECK(!ooos::CanManageObjectPermissions(7, 0, false));
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -190,6 +199,8 @@ int main() {
       {"object.immutable_write", ImmutableWrite},
       {"object.permission_grants", ObjectPermissionGrants},
       {"object.decode_permissions", DecodeObjectPermissions},
+      {"object.permission_owner_or_superuser",
+       PermissionOwnerOrSuperuserCanManageGrants},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }

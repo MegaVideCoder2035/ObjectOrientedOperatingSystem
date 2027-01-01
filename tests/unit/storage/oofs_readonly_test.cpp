@@ -5,6 +5,7 @@
 
 #include "ooos/oofs_readonly.h"
 #include "ooos/oofs_volume.h"
+#include "ooos/serialization.h"
 #include "ooos/wire.h"
 #include "test_harness.h"
 
@@ -1094,9 +1095,54 @@ int CreateDirectoryAndFileSurviveRemount() {
   const uint8_t file_name[] = {'t', 'i', 'l', 'e'};
   uint64_t file_id = 0;
   uint64_t file_revision = 0;
-  OOOS_CHECK(restarted.CreateFile(directory_id, file_name, sizeof(file_name),
-                                  &file_id, &file_revision) ==
+  constexpr uint64_t kOwnerUserId = 77;
+  OOOS_CHECK(restarted.CreateFileForUser(
+                 directory_id, file_name, sizeof(file_name), kOwnerUserId,
+                 &file_id, &file_revision) ==
              OofsVolumeStatus::kOk);
+  constexpr uint8_t kOwnerField[] =
+      {'o', 'o', '.', 'o', 'w', 'n', 'e', 'r'};
+  uint8_t encoded_owner[32]{};
+  uint32_t encoded_owner_length = 0;
+  uint64_t owner_revision = 0;
+  OOOS_CHECK(restarted.GetMetadataField(
+                 file_id, kOwnerField, sizeof(kOwnerField), encoded_owner,
+                 sizeof(encoded_owner), &encoded_owner_length,
+                 &owner_revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(owner_revision == 1 && encoded_owner_length == 13 &&
+             encoded_owner[0] ==
+                 static_cast<uint8_t>(ooos::ValueType::kBytes) &&
+             ooos::wire::Read32(encoded_owner + 1) == sizeof(uint64_t) &&
+             ooos::wire::Read64(encoded_owner + 5) == kOwnerUserId);
+
+  uint8_t permissions[48] = {6, 43, 0, 0, 0};
+  uint32_t cursor = 5;
+  constexpr char kPermissionNames[][8] = {"read", "write", "execute"};
+  constexpr uint8_t kPermissionNameLengths[] = {4, 5, 7};
+  for (uint32_t index = 0; index < 3; ++index) {
+    ooos::wire::Write32(permissions + cursor, kPermissionNameLengths[index]);
+    cursor += sizeof(uint32_t);
+    for (uint32_t byte = 0; byte < kPermissionNameLengths[index]; ++byte)
+      permissions[cursor++] =
+          static_cast<uint8_t>(kPermissionNames[index][byte]);
+    permissions[cursor++] = static_cast<uint8_t>(ooos::ValueType::kList);
+    ooos::wire::Write32(permissions + cursor, 0);
+    cursor += sizeof(uint32_t);
+  }
+  OOOS_CHECK(cursor == sizeof(permissions));
+  uint64_t permissions_revision = 0;
+  constexpr char kPermissionsField[] = "oo.permissions";
+  OOOS_CHECK(restarted.SetMetadataField(
+                 file_id,
+                 reinterpret_cast<const uint8_t*>(kPermissionsField),
+                 sizeof(kPermissionsField) - 1, permissions, sizeof(permissions),
+                 1, &permissions_revision) ==
+             OofsVolumeStatus::kInvalidArgument);
+  OOOS_CHECK(restarted.SetPermissionsField(file_id, permissions,
+                                            sizeof(permissions), 1,
+                                            &permissions_revision) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(permissions_revision == 2);
   OofsVolume second_restart;
   second_restart.SetMutationWorkspace(MutationWorkspace());
   OOOS_CHECK(second_restart.Mount(ReadImage, WriteImage, FlushImage, nullptr,
@@ -1105,6 +1151,13 @@ int CreateDirectoryAndFileSurviveRemount() {
   OOOS_CHECK(second_restart.Lookup(directory_id, file_name, sizeof(file_name),
                                    &entry) == OofsVolumeStatus::kOk);
   OOOS_CHECK(entry.object_id == file_id && entry.kind == 2);
+  encoded_owner_length = 0;
+  OOOS_CHECK(second_restart.GetMetadataField(
+                 file_id, kOwnerField, sizeof(kOwnerField), encoded_owner,
+                 sizeof(encoded_owner), &encoded_owner_length,
+                 &owner_revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(owner_revision == 2 && encoded_owner_length == 13 &&
+             ooos::wire::Read64(encoded_owner + 5) == kOwnerUserId);
   return 0;
 }
 
