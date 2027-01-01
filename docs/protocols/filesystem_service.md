@@ -238,9 +238,11 @@ Namespace and range payloads are also encoded:
   transaction ID. Commit and Abort carry no payload and identify that
   transaction in the common header.
 - `Expect` carries no payload for an existing object; object ID and expected
-  revision are in the header. To expect a name to remain absent, object ID is
-  zero, parent ID identifies the directory, expected revision is the parent
-  revision, and the component payload names the absent entry.
+  revision are in the header. The expected revision must be nonzero. To expect
+  a name to remain absent, object ID is zero, parent ID identifies the
+  directory, expected revision is the parent's revision, and the component
+  payload names the absent entry. Commit rechecks both the parent revision and
+  the absence of that name.
 - OOFS `Mount` carries its 20-byte block selector and range: block-service
   endpoint u32, first logical block u64, logical block count u64. The codec
   rejects zero endpoint/count and range overflow; the driver still verifies

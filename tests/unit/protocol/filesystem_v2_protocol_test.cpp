@@ -158,6 +158,77 @@ int FieldOperationsRejectUnsupportedTransactions() {
   return 0;
 }
 
+int TransactionEnvelopeValidatesSaveAndNameExpectations() {
+  uint8_t save_id[kFilesystemV2SaveIdBytes]{};
+  for (uint32_t index = 0; index < sizeof(save_id); ++index)
+    save_id[index] = static_cast<uint8_t>(index + 1);
+
+  FilesystemV2Request request{};
+  request.operation = FilesystemV2Operation::kBegin;
+  request.mount_instance = 2;
+  request.reply_endpoint = 3;
+  request.payload = save_id;
+  request.payload_length = sizeof(save_id);
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kOk);
+
+  request.operation = FilesystemV2Operation::kQuerySave;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kOk);
+  request.payload_length -= 1;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kMalformed);
+
+  const uint8_t name[] = {'n', 'e', 'w'};
+  uint8_t component[16]{};
+  uint16_t component_length = 0;
+  OOOS_CHECK(EncodeFilesystemV2ComponentPayload(
+                 name, sizeof(name), component, sizeof(component),
+                 &component_length) == FilesystemV2CodecStatus::kOk);
+  request = FilesystemV2Request{};
+  request.operation = FilesystemV2Operation::kExpect;
+  request.mount_instance = 2;
+  request.reply_endpoint = 3;
+  request.parent_id = 7;
+  request.expected_revision = 4;
+  request.transaction_id = 11;
+  request.payload = component;
+  request.payload_length = component_length;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kOk);
+  request.expected_revision = 0;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kInvalidFrame);
+
+  request = FilesystemV2Request{};
+  request.operation = FilesystemV2Operation::kExpect;
+  request.mount_instance = 2;
+  request.reply_endpoint = 3;
+  request.object_id = 9;
+  request.expected_revision = 4;
+  request.transaction_id = 11;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kOk);
+  request.expected_revision = 0;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kInvalidFrame);
+
+  request = FilesystemV2Request{};
+  request.operation = FilesystemV2Operation::kCommit;
+  request.mount_instance = 2;
+  request.reply_endpoint = 3;
+  request.transaction_id = 11;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kOk);
+  request.operation = FilesystemV2Operation::kAbort;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kOk);
+  request.transaction_id = 0;
+  OOOS_CHECK(ValidateFilesystemV2Request(request) ==
+             FilesystemV2CodecStatus::kInvalidFrame);
+  return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -174,6 +245,8 @@ int main() {
        RemoveRequiresAValidComponentPayload},
       {"filesystem_v2.field_operations_reject_transactions",
        FieldOperationsRejectUnsupportedTransactions},
+      {"filesystem_v2.transaction_envelope_validates_save_and_expect",
+       TransactionEnvelopeValidatesSaveAndNameExpectations},
   };
   return RunTests(tests, sizeof(tests) / sizeof(tests[0]));
 }
