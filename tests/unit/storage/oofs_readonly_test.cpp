@@ -1108,6 +1108,328 @@ int CreateDirectoryAndFileSurviveRemount() {
   return 0;
 }
 
+int CreateRecordsSplitObjectAndDirectoryIndexes() {
+  constexpr uint32_t kCreatedObjects = 100;
+  BuildImage(2048);
+  OofsVolume volume;
+  volume.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                          g_active_block_count, kBlockBytes, 0,
+                          g_active_block_count) == OofsVolumeStatus::kOk);
+  uint8_t name[8] = {'i', 't', 'e', 'm', '-', '0', '0', '0'};
+  for (uint32_t item = 0; item < kCreatedObjects; ++item) {
+    name[5] = static_cast<uint8_t>('0' + (item / 100) % 10);
+    name[6] = static_cast<uint8_t>('0' + (item / 10) % 10);
+    name[7] = static_cast<uint8_t>('0' + item % 10);
+    uint64_t object_id = 0;
+    uint64_t revision = 0;
+    OOOS_CHECK(volume.CreateFile(1, name, sizeof(name), &object_id,
+                                 &revision) == OofsVolumeStatus::kOk);
+    OOOS_CHECK(object_id == item + 3 && revision == 1);
+  }
+
+  const uint64_t object_root = ooos::wire::Read64(g_image[18] + 16);
+  const uint64_t directory_root = ooos::wire::Read64(g_image[18] + 24);
+  OofsV2BtreePageView object_root_page{};
+  OofsV2BtreePageView directory_root_page{};
+  OOOS_CHECK(DecodeOofsV2BtreePage(
+                 ImageBlock(object_root), object_root, g_active_block_count,
+                 kCreatedObjects + 1, OofsV2TreeKind::kObject,
+                 &object_root_page) == OofsDiskStatus::kOk);
+  OOOS_CHECK(DecodeOofsV2BtreePage(
+                 ImageBlock(directory_root), directory_root,
+                 g_active_block_count, kCreatedObjects + 1,
+                 OofsV2TreeKind::kDirectory, &directory_root_page) ==
+             OofsDiskStatus::kOk);
+  OOOS_CHECK(object_root_page.level == 1 && object_root_page.entry_count >= 1);
+  OOOS_CHECK(directory_root_page.level == 1 &&
+             directory_root_page.entry_count == 1);
+
+  OofsVolume restarted;
+  restarted.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(restarted.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                             g_active_block_count, kBlockBytes, 0,
+                             g_active_block_count) == OofsVolumeStatus::kOk);
+  for (uint32_t item = 0; item < kCreatedObjects; ++item) {
+    name[5] = static_cast<uint8_t>('0' + (item / 100) % 10);
+    name[6] = static_cast<uint8_t>('0' + (item / 10) % 10);
+    name[7] = static_cast<uint8_t>('0' + item % 10);
+    OofsReadOnlyEntry entry{};
+    OOOS_CHECK(restarted.Lookup(1, name, sizeof(name), &entry) ==
+               OofsVolumeStatus::kOk);
+    OOOS_CHECK(entry.object_id == item + 3 && entry.kind == 2);
+  }
+  return 0;
+}
+
+int SplitFullDirectoryIndexParentAndGrowRoot() {
+  constexpr uint32_t kDirectoryCapacity =
+      (kBlockBytes - kOofsV2BtreePageHeaderBytes) /
+      (kOofsV2DirectoryKeyBytes + kOofsV2DirectoryValueBytes);
+  constexpr uint32_t kLeafCount = kDirectoryCapacity + 1;
+  constexpr uint64_t kDirectoryRoot = 30;
+  constexpr uint64_t kFirstLeaf = 31;
+  BuildImage(2048);
+
+  auto write_key = [](uint8_t* key, uint32_t index) {
+    ooos::wire::Write64(key, 1);
+    key[8] = 6;
+    key[9] = 'a';
+    key[10] = static_cast<uint8_t>('0' + (index / 10000) % 10);
+    key[11] = static_cast<uint8_t>('0' + (index / 1000) % 10);
+    key[12] = static_cast<uint8_t>('0' + (index / 100) % 10);
+    key[13] = static_cast<uint8_t>('0' + (index / 10) % 10);
+    key[14] = static_cast<uint8_t>('0' + index % 10);
+  };
+  uint8_t* root = ImageBlock(kDirectoryRoot);
+  for (uint32_t byte = 0; byte < kBlockBytes; ++byte) root[byte] = 0;
+  BuildPageHeader(root, OofsV2TreeKind::kDirectory, kDirectoryCapacity,
+                  kOofsV2DirectoryKeyBytes, 0);
+  root[7] = 1;
+  ooos::wire::Write64(root + 32, kFirstLeaf);
+  g_image[23][kOofsV2BitmapHeaderBytes + kDirectoryRoot / 8] |=
+      static_cast<uint8_t>(1u << (kDirectoryRoot % 8));
+  for (uint32_t leaf_index = 0; leaf_index < kLeafCount; ++leaf_index) {
+    const uint64_t leaf_block = kFirstLeaf + leaf_index;
+    uint8_t* leaf = ImageBlock(leaf_block);
+    for (uint32_t byte = 0; byte < kBlockBytes; ++byte) leaf[byte] = 0;
+    BuildPageHeader(leaf, OofsV2TreeKind::kDirectory, kDirectoryCapacity,
+                    kOofsV2DirectoryKeyBytes, kOofsV2DirectoryValueBytes);
+    if (leaf_index + 1 < kLeafCount)
+      ooos::wire::Write64(leaf + 24, leaf_block + 1);
+    for (uint32_t entry_index = 0; entry_index < kDirectoryCapacity;
+         ++entry_index) {
+      const uint32_t global_index =
+          leaf_index * kDirectoryCapacity + entry_index;
+      uint8_t* record = leaf + kOofsV2BtreePageHeaderBytes +
+                        entry_index * (kOofsV2DirectoryKeyBytes +
+                                       kOofsV2DirectoryValueBytes);
+      write_key(record, global_index);
+      ooos::wire::Write64(record + kOofsV2DirectoryKeyBytes, 2);
+    }
+    if (leaf_index != 0) {
+      uint8_t* separator = root + kOofsV2BtreePageHeaderBytes +
+                           (leaf_index - 1) *
+                               (kOofsV2DirectoryKeyBytes + sizeof(uint64_t));
+      write_key(separator, leaf_index * kDirectoryCapacity);
+      ooos::wire::Write64(separator + kOofsV2DirectoryKeyBytes, leaf_block);
+    }
+    const uint64_t mask = 1ull << (leaf_block % 8);
+    g_image[23][kOofsV2BitmapHeaderBytes + leaf_block / 8] |=
+        static_cast<uint8_t>(mask);
+  }
+  ooos::wire::Write64(g_image[18] + 24, kDirectoryRoot);
+
+  OofsVolume volume;
+  volume.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                          g_active_block_count, kBlockBytes, 0,
+                          g_active_block_count) == OofsVolumeStatus::kOk);
+  constexpr uint8_t kNewName[] = {'z', 'z', 'z', 'z'};
+  uint64_t object_id = 0;
+  uint64_t revision = 0;
+  OOOS_CHECK(volume.CreateFile(1, kNewName, sizeof(kNewName), &object_id,
+                               &revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(object_id == 3 && revision == 1);
+
+  const uint64_t new_root = ooos::wire::Read64(g_image[18] + 24);
+  OofsV2BtreePageView root_page{};
+  OOOS_CHECK(DecodeOofsV2BtreePage(
+                 ImageBlock(new_root), new_root, g_active_block_count, 2,
+                 OofsV2TreeKind::kDirectory, &root_page) ==
+             OofsDiskStatus::kOk);
+  OOOS_CHECK(root_page.level == 2 && root_page.entry_count == 1 &&
+             root_page.first_child == kDirectoryRoot);
+  OofsVolume restarted;
+  restarted.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(restarted.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                             g_active_block_count, kBlockBytes, 0,
+                             g_active_block_count) == OofsVolumeStatus::kOk);
+  OofsReadOnlyEntry entry{};
+  OOOS_CHECK(restarted.Lookup(1, kNewName, sizeof(kNewName), &entry) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(entry.object_id == object_id && entry.kind == 2);
+  constexpr uint8_t kLastOldName[] = {'a', '0', '7', '1', '3', '9'};
+  OOOS_CHECK(restarted.Lookup(1, kLastOldName, sizeof(kLastOldName), &entry) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(entry.object_id == 2);
+  return 0;
+}
+
+int SplitFullObjectIndexParentAndGrowRoot() {
+  constexpr uint32_t kObjectLeafCapacity =
+      (kBlockBytes - kOofsV2BtreePageHeaderBytes) /
+      (sizeof(uint64_t) + kOofsV2ObjectValueBytes);
+  constexpr uint32_t kObjectInternalCapacity =
+      (kBlockBytes - kOofsV2BtreePageHeaderBytes) /
+      (sizeof(uint64_t) + sizeof(uint64_t));
+  constexpr uint32_t kLeafCount = kObjectInternalCapacity + 1;
+  constexpr uint32_t kObjectCount = kLeafCount * kObjectLeafCapacity;
+  constexpr uint64_t kObjectRoot = 30;
+  constexpr uint64_t kFirstLeaf = 31;
+  constexpr uint64_t kBlockCount = 30000;
+  BuildImage(kBlockCount);
+
+  uint8_t* root = ImageBlock(kObjectRoot);
+  for (uint32_t byte = 0; byte < kBlockBytes; ++byte) root[byte] = 0;
+  BuildPageHeader(root, OofsV2TreeKind::kObject, kObjectInternalCapacity,
+                  sizeof(uint64_t), 0);
+  root[7] = 1;
+  ooos::wire::Write64(root + 32, kFirstLeaf);
+  g_image[23][kOofsV2BitmapHeaderBytes + kObjectRoot / 8] |=
+      static_cast<uint8_t>(1u << (kObjectRoot % 8));
+  for (uint32_t leaf_index = 0; leaf_index < kLeafCount; ++leaf_index) {
+    const uint64_t leaf_block = kFirstLeaf + leaf_index;
+    uint8_t* leaf = ImageBlock(leaf_block);
+    for (uint32_t byte = 0; byte < kBlockBytes; ++byte) leaf[byte] = 0;
+    BuildPageHeader(leaf, OofsV2TreeKind::kObject, kObjectLeafCapacity,
+                    sizeof(uint64_t), kOofsV2ObjectValueBytes);
+    if (leaf_index + 1 < kLeafCount)
+      ooos::wire::Write64(leaf + 24, leaf_block + 1);
+    for (uint32_t entry_index = 0; entry_index < kObjectLeafCapacity;
+         ++entry_index) {
+      const uint32_t object_number =
+          leaf_index * kObjectLeafCapacity + entry_index + 1;
+      uint8_t* record = leaf + kOofsV2BtreePageHeaderBytes +
+                        entry_index *
+                            (sizeof(uint64_t) + kOofsV2ObjectValueBytes);
+      ooos::wire::Write64(record, object_number);
+      uint8_t* value = record + sizeof(uint64_t);
+      value[0] = object_number == 1 ? 1 : 2;
+      ooos::wire::Write64(value + 8, 1);
+      if (object_number != 1) ooos::wire::Write64(value + 16, 1);
+    }
+    if (leaf_index != 0) {
+      uint8_t* separator = root + kOofsV2BtreePageHeaderBytes +
+                           (leaf_index - 1) *
+                               (sizeof(uint64_t) + sizeof(uint64_t));
+      ooos::wire::Write64(separator,
+                          (leaf_index * kObjectLeafCapacity) + 1);
+      ooos::wire::Write64(separator + sizeof(uint64_t), leaf_block);
+    }
+    g_image[23][kOofsV2BitmapHeaderBytes + leaf_block / 8] |=
+        static_cast<uint8_t>(1u << (leaf_block % 8));
+  }
+  ooos::wire::Write64(g_image[18] + 16, kObjectRoot);
+
+  OofsVolume volume;
+  volume.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                          kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  constexpr uint8_t kNewName[] = {'z', 'z', 'z', 'z'};
+  uint64_t object_id = 0;
+  uint64_t revision = 0;
+  OOOS_CHECK(volume.CreateFile(1, kNewName, sizeof(kNewName), &object_id,
+                               &revision) == OofsVolumeStatus::kOk);
+  OOOS_CHECK(object_id == static_cast<uint64_t>(kObjectCount) + 1 &&
+             revision == 1);
+  const uint64_t new_root = ooos::wire::Read64(g_image[18] + 16);
+  OofsV2BtreePageView root_page{};
+  OOOS_CHECK(DecodeOofsV2BtreePage(ImageBlock(new_root), new_root, kBlockCount,
+                                   2, OofsV2TreeKind::kObject, &root_page) ==
+             OofsDiskStatus::kOk);
+  OOOS_CHECK(root_page.level == 2 && root_page.entry_count == 1 &&
+             root_page.first_child == kObjectRoot);
+
+  OofsVolume restarted;
+  restarted.SetMutationWorkspace(MutationWorkspace());
+  OOOS_CHECK(restarted.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                             kBlockCount, kBlockBytes, 0, kBlockCount) ==
+             OofsVolumeStatus::kOk);
+  OofsReadOnlyEntry entry{};
+  OOOS_CHECK(restarted.Lookup(1, kNewName, sizeof(kNewName), &entry) ==
+             OofsVolumeStatus::kOk);
+  OOOS_CHECK(entry.object_id == object_id && entry.kind == 2);
+  return 0;
+}
+
+int CreateSplitIndexesRecoverAtomicallyAtJournalBoundaries() {
+  constexpr uint32_t kObjectLeafCapacity =
+      (kBlockBytes - kOofsV2BtreePageHeaderBytes) /
+      (sizeof(uint64_t) + kOofsV2ObjectValueBytes);
+  constexpr uint32_t kDirectoryLeafCapacity =
+      (kBlockBytes - kOofsV2BtreePageHeaderBytes) /
+      (kOofsV2DirectoryKeyBytes + kOofsV2DirectoryValueBytes);
+  for (uint32_t failed_flush = 1; failed_flush <= 5; ++failed_flush) {
+    BuildImage(2048);
+    uint8_t* objects = g_image[19];
+    BuildPageHeader(objects, OofsV2TreeKind::kObject, kObjectLeafCapacity,
+                    sizeof(uint64_t), kOofsV2ObjectValueBytes);
+    for (uint32_t index = 0; index < kObjectLeafCapacity; ++index) {
+      const uint64_t id = index + 1;
+      uint8_t* record = objects + kOofsV2BtreePageHeaderBytes +
+                        index * (sizeof(uint64_t) + kOofsV2ObjectValueBytes);
+      ooos::wire::Write64(record, id);
+      uint8_t* value = record + sizeof(uint64_t);
+      value[0] = id == 1 ? 1 : 2;
+      ooos::wire::Write64(value + 8, 1);
+      if (id != 1) ooos::wire::Write64(value + 16, 1);
+    }
+
+    uint8_t* directory = g_image[20];
+    BuildPageHeader(directory, OofsV2TreeKind::kDirectory,
+                    kDirectoryLeafCapacity, kOofsV2DirectoryKeyBytes,
+                    kOofsV2DirectoryValueBytes);
+    for (uint32_t index = 0; index < kDirectoryLeafCapacity; ++index) {
+      uint8_t* record = directory + kOofsV2BtreePageHeaderBytes +
+                        index * (kOofsV2DirectoryKeyBytes +
+                                 kOofsV2DirectoryValueBytes);
+      ooos::wire::Write64(record, 1);
+      record[8] = 5;
+      record[9] = 'a';
+      record[10] = static_cast<uint8_t>('0' + (index / 1000) % 10);
+      record[11] = static_cast<uint8_t>('0' + (index / 100) % 10);
+      record[12] = static_cast<uint8_t>('0' + (index / 10) % 10);
+      record[13] = static_cast<uint8_t>('0' + index % 10);
+      ooos::wire::Write64(record + kOofsV2DirectoryKeyBytes, 2);
+    }
+
+    OofsVolume volume;
+    volume.SetMutationWorkspace(MutationWorkspace());
+    OOOS_CHECK(volume.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                            g_active_block_count, kBlockBytes, 0,
+                            g_active_block_count) == OofsVolumeStatus::kOk);
+    g_flush_count = 0;
+    g_fail_flush_at = failed_flush;
+    constexpr uint8_t kNewName[] = {'z', 'z', 'z', 'z'};
+    uint64_t object_id = 0;
+    uint64_t revision = 0;
+    const OofsVolumeStatus create_status =
+        volume.CreateFile(1, kNewName, sizeof(kNewName), &object_id, &revision);
+    if (failed_flush == 2) {
+      OOOS_CHECK(create_status == OofsVolumeStatus::kIoError);
+    } else {
+      OOOS_CHECK(create_status == OofsVolumeStatus::kOutcomeUnknown);
+    }
+
+    g_fail_flush_at = 0;
+    g_flush_count = 0;
+    OofsVolume recovered;
+    recovered.SetMutationWorkspace(MutationWorkspace());
+    OOOS_CHECK(recovered.Mount(ReadImage, WriteImage, FlushImage, nullptr, 0,
+                               g_active_block_count, kBlockBytes, 0,
+                               g_active_block_count) == OofsVolumeStatus::kOk);
+    OofsReadOnlyEntry entry{};
+    const OofsVolumeStatus lookup =
+        recovered.Lookup(1, kNewName, sizeof(kNewName), &entry);
+    const bool committed = failed_flush >= 3;
+    OOOS_CHECK(lookup == (committed ? OofsVolumeStatus::kOk
+                                    : OofsVolumeStatus::kNotFound));
+    for (uint64_t block = 25; block < 29; ++block) {
+      const uint8_t mask = static_cast<uint8_t>(1u << (block % 8));
+      const bool allocated =
+          (g_image[23][kOofsV2BitmapHeaderBytes + block / 8] & mask) != 0;
+      OOOS_CHECK(allocated == committed);
+    }
+    if (committed) {
+      OOOS_CHECK(entry.object_id == kObjectLeafCapacity + 1 &&
+                 entry.kind == 2);
+    }
+  }
+  return 0;
+}
+
 int WriteResizeAndReopenFile() {
   BuildImage();
   OofsVolume volume;
@@ -1536,6 +1858,14 @@ int main() {
        SplitFullExtentLeafAndPropagateThroughFullRoot},
       {"oofs.create_records_survive_remount",
        CreateDirectoryAndFileSurviveRemount},
+      {"oofs.create_records_split_object_and_directory_indexes",
+       CreateRecordsSplitObjectAndDirectoryIndexes},
+      {"oofs.split_full_directory_parent_and_grow_root",
+       SplitFullDirectoryIndexParentAndGrowRoot},
+      {"oofs.split_full_object_parent_and_grow_root",
+       SplitFullObjectIndexParentAndGrowRoot},
+      {"oofs.create_split_indexes_recover_at_journal_boundaries",
+       CreateSplitIndexesRecoverAtomicallyAtJournalBoundaries},
       {"oofs.write_resize_and_reopen_file", WriteResizeAndReopenFile},
       {"oofs.mutation_requires_caller_workspace",
        MutationRequiresCallerWorkspace},

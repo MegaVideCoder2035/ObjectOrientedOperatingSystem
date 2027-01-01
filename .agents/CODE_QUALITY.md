@@ -45,8 +45,9 @@ This file tracks concrete readability and maintenance work. It complements
   after durable completion. It streams copy-on-write data through a 4 KiB
   workspace. Extent descriptors and per-mutation bitmap images are allocated
   through the caller's allocator and freed after the operation; the bitmap
-  image count is bounded by the journal's 14-image budget. Extent and bitmap
-  indexes now propagate splits through full parents. `format` starts with
+  image count is bounded by the journal's 14-image budget. Object, directory,
+  extent, and bitmap indexes propagate splits through full parents. New index
+  pages and bitmap changes share one journal plan. `format` starts with
   group 0; a mutation creates at most one missing group per journal plan. The
   OOFS service owns the allocator arena and shares its mutation workspace
   across mounted volumes. A volume without
@@ -571,6 +572,17 @@ one-new-group transaction bound explicit until staging can safely overlay
 multiple pending index insertions. QEMU caught an oversized stack frame during
 the first freestanding pass; page images now use allocator-backed buffers, and
 the complete check passes with a roughly 2.6 KiB mutation frame.
+
+## 2027-01-01 OOFS object and directory index growth
+
+`CreateObject` now stages object and directory B+ tree split cascades in one
+journal plan. Keep separator propagation and root growth covered for both
+trees. Allocate 4 KiB scratch pages and bitmap state through the configured
+workspace allocator; stack-local pages faulted in the ring-3 OOFS process.
+The insertion and allocation routines are currently local lambdas in
+`CreateObject`; consider extracting shared tree mutation helpers when another
+operation needs the same behavior, without adding a generic abstraction for a
+single call site.
 
 ## 2026-12-30 Small allocation alignment
 

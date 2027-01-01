@@ -129,7 +129,9 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     leaves without redistribution, and collapses unary roots. Every resulting
     page and bitmap change is committed with the object and directory update.
     The fixed 14-image journal bound still rejects oversized mutations, and
-    Bitmap-index leaves and full parents split with the same propagation rule.
+    Object, directory, extent, and bitmap-index leaves and full parents split
+    with the same propagation rule; each allocated page is committed with its
+    bitmap update and root change.
     `oofs format` seeds group 0; `format-eager` initializes all groups. A
     mutation can create one missing group
     and journal its bitmap and index pages with file metadata. A mutation that

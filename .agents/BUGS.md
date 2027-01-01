@@ -163,16 +163,16 @@ Status: findings 8-12 are fixed on 2026-12-24.
 
 ### Remaining coverage
 
-- The ring-3 VFS-to-OOFS Move request is built and compiled, but the host
-  integration test invokes `OofsVolume` directly. Add end-to-end service
-  request tests for Move and Remove covering equal client request IDs, stale
-  source revisions, route invalidation, and folder identity publication.
-- Directory index splits on a full destination leaf remain unsupported and
-  should be implemented with parent-propagating B+ tree splits before claiming
-  unrestricted directory growth.
-- Nonempty-file removal now releases extent and allocation-bitmap records in
-  the deletion journal plan. Files whose extent records span multiple leaves
-  remain unsupported until removal can stage all affected leaves.
+- The ring-3 VFS-to-OOFS Move path now has a QEMU two-boot assertion. Broader
+  VFS mutation fault tests still need equal client request IDs, stale source
+  revisions, route invalidation, and folder identity publication cases.
+- Object and directory index splits now propagate through full internal pages
+  and grow roots. Host stress tests verify both tree types across remount, and
+  five journal flush-failure points verify old-or-new recovery for a combined
+  object/directory split. Index growth still needs lazy bitmap-group creation
+  when no already indexed group has free space.
+- Cross-leaf file and metadata extent removal is covered by the newer Finding
+  111 review below.
 
 ## Findings (prioritized)
 
@@ -1261,3 +1261,19 @@ behavior was not exercised in QEMU during this review.
   each boot. The added operations outlasted the old 15-second QEMU check
   timeout; the smoke completed under a 30-second bound, so both check boots
   now use that bound. Full host and QEMU checks pass.
+
+## OOFS object and directory index growth review (2027-01-01)
+
+- Finding 113 (fixed): `CreateObject` previously returned no-space when either
+  the object or directory index leaf filled. New right pages, parent splits,
+  and root growth are now staged together with the bitmap allocation and
+  catalog roots. A 100-object restart test splits both leaves; synthetic full
+  internal parents force object and directory root growth. Five journal flush
+  failures prove the combined split recovers to the complete old or new state,
+  including the corresponding bitmap bits.
+- Code review found the bitmap staging array should be allocated only when a
+  split needs it and should scale with indexed group count. The allocator now
+  initializes it lazily and reuses clean full-group slots. QEMU exposed a
+  second ring-3 stack overflow from 4 KiB local page images in `CreateObject`;
+  those images now use the configured allocator. Focused OOFS tests, the full
+  host suite, module build, and both QEMU checks pass.

@@ -187,9 +187,13 @@ revision. OOFS validates both directory parents, rejects destination conflicts
 and directory cycles, and journals the object-parent update with removal and
 insertion of directory index entries. VFS stages folder-tree reparenting and
 publishes it only after the driver confirms the durable move. Cross-volume
-moves and moves that carry a mounted subtree are rejected. A destination leaf
-that cannot accept the new entry is currently reported as no space; B+ tree
-split propagation for directory indexes remains future work.
+moves and moves that carry a mounted subtree are rejected. Full object and
+directory index leaves now split with parent propagation, and full internal
+roots grow by one level. New index pages are reserved in existing bitmap
+groups; tree pages, bitmap updates, object state, and catalog roots share the
+same journal plan. A split that exceeds the 14-image budget is rejected intact.
+Index-page allocation currently requires an already indexed bitmap group with
+free space; lazy creation of a group during index growth remains future work.
 
 Remove takes the source parent, object ID, and expected revision in the
 filesystem v2 header and the component name as a component payload. OOFS checks
