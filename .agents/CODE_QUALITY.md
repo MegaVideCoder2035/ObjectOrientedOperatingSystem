@@ -76,9 +76,11 @@ This file tracks concrete readability and maintenance work. It complements
   a confirmed successful reply. Keep uncertain replies fail-closed by fencing
   the affected mount.
 - OOFS Remove keeps object/extent/bitmap and directory-entry changes in one
-  journal plan. Preserve that atomic boundary when extending file sizes or
-  supporting extents spread across multiple leaves; do not implement deletion
-  as Resize-to-zero followed by a separate delete commit. Populated directories
+  journal plan, including streams spread across multiple leaves. Preserve that
+  atomic boundary; do not implement deletion as Resize-to-zero followed by a
+  separate delete commit. Empty leaves are unlinked, separators are updated,
+  sparse nonempty pages are retained without rebalancing, and unary roots are
+  collapsed. Reject an over-budget plan before commit. Populated directories
   return a distinct status.
 - Preserve the paired fault tests around Remove's durable marker: pre-marker
   failure leaves file data reachable, while an uncertain post-marker failure
@@ -663,6 +665,7 @@ stale revisions, malformed serialized values, large values, and the persistent
 VFS-to-OOFS route.
 
 When removing an object, free its file and metadata extent streams in the same
-journal plan as its directory and object records. Until B+ leaf deletion also
-updates parent separators and removes empty non-root leaves, reject cross-leaf
-cleanup without changing the volume.
+journal plan as its directory and object records. Cross-leaf deletion updates
+parent separators, unlinks empty leaves, preserves sparse nonempty pages, and
+collapses unary roots. Keep the full mutation within the 14-image journal
+budget or reject it without persistent changes.

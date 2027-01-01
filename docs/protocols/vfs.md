@@ -4,11 +4,12 @@ Status: implemented prototype. The ring-3 VFS owns the global folder tree and
 mount table, mounts filesystem services through v1 or trusted v2 bindings,
 enumerates directories, and serves the legacy path-read protocol. Native v4
 supports create-directory/file, sender-bound open tokens, ranged reads/writes,
-field Get/Set, resize, close, close-list, and revision-aware descriptor
-metadata on the current OOFS v2 path. Clients page directory listings through the VFS and can
-release unfinished cursors. A QEMU two-boot check verifies a file written through VFS survives
-restart on the same virtio image. Remove/move, multi-object transactions,
-broader filesystem limits, and device-level power-loss testing remain.
+field Get/Set, resize, remove, close, close-list, and revision-aware descriptor
+metadata on the current OOFS v2 path. Clients page directory listings through
+the VFS and can release unfinished cursors. A QEMU two-boot check verifies a
+file written through VFS survives restart on the same virtio image. Move,
+multi-object transactions, broader filesystem limits, and device-level
+power-loss testing remain.
 
 OOFS target: all application filesystem requests use the same VFS process and
 one public request endpoint. Folder and file records are passive data, never

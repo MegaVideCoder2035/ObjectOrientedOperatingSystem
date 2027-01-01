@@ -328,9 +328,12 @@ open tokens, check expected revisions, and protect managed `oo.*` fields.
 The QEMU two-boot check writes a 96-byte field through VFS, verifies that the
 object uses external metadata extents, then checks the same serialized map in
 the extracted configuration volume after both boots.
-v1 is deprecated and no v1 runtime decoder remains. External metadata removal
-is atomic when both streams share the root extent leaf; multi-leaf cleanup and
-concrete VFS grant checks remain outstanding. The
+v1 is deprecated and no v1 runtime decoder remains. Object removal gathers the
+file-data and external-metadata extent leaves, updates changed separators,
+unlinks empty leaves, allows sparse nonempty leaves, and collapses unary roots
+in the same journal transaction as object, directory, and bitmap changes.
+Mutations that exceed the 14-image journal budget fail before commit. Concrete
+VFS grant checks remain outstanding. The
 build embeds the serialized
 `/erofs/configuration/permissions.oov` policy described
 in `docs/protocols/permissions.md`, and the kernel validates it before
@@ -531,8 +534,9 @@ with parent propagation. Lazy formatting seeds group 0, and a mutation can
 create one missing group with its bitmap page in that group. Bitmap and index
 changes commit with the file mutation. `oofs format` seeds only group 0, while
 `format-eager` initializes all groups up front. A second new group in one
-mutation exceeds the current staging bound. Remove/move, multi-object
-transactions, and device-level power-loss validation remain incomplete.
+mutation exceeds the current staging bound. Multi-object transactions and
+device-level power-loss validation remain incomplete; VFS-to-OOFS Move is the
+next namespace mutation gap.
 The current fixed namespace and eager mount
 enumeration are prototype behavior; native mounts are planned to load the root
 and page children on demand.
@@ -562,9 +566,9 @@ service supports lookup/list/range reads, create-directory/file, write/resize,
 and journal recovery. Host tests cover persistence and interrupted commits;
 the QEMU check exercises VFS-to-OOFS-to-virtio-blk persistence across restart.
 Allocation uses a journaled B+ tree of bitmap block records. Extent and bitmap
-tree splits, on-demand group creation, remove/move, multi-object transactions,
-and device-level power-loss validation remain future work. Its format and
-failure boundaries are in `docs/protocols/oofs.md`. Compatibility
+tree splits, on-demand group creation, same-volume move, multi-object
+transactions, and device-level power-loss validation remain future work. Its
+format and failure boundaries are in `docs/protocols/oofs.md`. Compatibility
 filesystems can project foreign file
 contents as one byte-string field. Object fields are public; permission checks are
 single-user policy and do not provide application confidentiality.

@@ -125,6 +125,9 @@ Example: file contents and size are mutable fields, driver's type - an immutable
     distinct metadata images; larger mutations return `TransactionTooLarge`.
     Extent leaves split with separator propagation, including internal and
     root splits; split pages and ancestors are journaled with the mutation.
+    Removal unlinks empty leaves, updates separators, permits sparse nonempty
+    leaves without redistribution, and collapses unary roots. Every resulting
+    page and bitmap change is committed with the object and directory update.
     The fixed 14-image journal bound still rejects oversized mutations, and
     Bitmap-index leaves and full parents split with the same propagation rule.
     `oofs format` seeds group 0; `format-eager` initializes all groups. A

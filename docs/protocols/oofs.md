@@ -35,8 +35,9 @@ commit marker; separate processes verify old-view preservation and committed
 replay, and the image checker accepts both results. These tests do not
 establish power-loss behavior on a persistent QEMU disk. VFS v4 routes
 create-file, write-range, and resize through filesystem v2 with sender-bound
-tokens and revision checks. Remove/move,
-multi-object transactions, and durable-device fault tests remain incomplete.
+tokens and revision checks. Create, write, resize, and remove route through
+OOFS; Move still needs an end-to-end VFS-to-OOFS path. Multi-object
+transactions and durable-device fault tests remain incomplete.
 The filesystem v2 common envelope and v4 dispatcher are implemented alongside
 their payload codecs. The design direction is approved: one ring-3 VFS process
 receives every application filesystem request, and one ring-3 OOFS driver
@@ -569,9 +570,13 @@ right child. Keys are strictly ordered. All page pointers stay within the
 volume and point to the same tree kind. Entry count must fit the page exactly;
 unused bytes at the end are zero. Leaf sibling links point to the next leaf in
 strict key order and are zero only at the final leaf. Traversal is bounded by
-the volume block count; cycles and repeated child pointers are invalid. An
-empty tree uses a zero-entry root leaf with no sibling; non-root pages are
-never empty. Extent writes split a full leaf and propagate its first-right-key
+the volume block count; cycles and repeated child pointers are invalid. A
+nonoptional empty tree uses a zero-entry root leaf with no sibling; non-root
+leaves are never empty. The optional extent tree may instead use a zero root
+pointer when empty. Deletion may leave nonempty pages sparse and does not redistribute
+entries. Empty leaves are unlinked, and unary internal roots collapse until
+the root is a leaf or has multiple children. An empty extent tree uses a zero
+root pointer. Extent writes split a full leaf and propagate its first-right-key
 separator up the recorded search path. A full internal page is split around a
 promoted separator; a full root grows by one level. New pages and every changed
 ancestor are part of the same redo-journal plan as bitmap and object changes.
@@ -615,11 +620,13 @@ zero in format v2; the v2 read-only mount rejects nonzero values rather than
 interpreting unknown records. `ReadMetadata` returns inline metadata or follows
 the high-bit extent stream. `SetMetadata` validates a serialized Value map and
 replaces it copy-on-write, journaling descriptor, extent-index, and bitmap
-updates together. Remove journals the object, directory entry, file extents,
-external metadata extents, and allocation bitmap changes together when both
-streams fit in the root extent leaf. It returns Unsupported if cleanup would
-cross extent leaves; safe parent-separator and empty-leaf maintenance is still
-needed for general multi-leaf removal. The bounded
+updates together. Remove journals the object, directory entry, all file-data
+and external-metadata extent leaves, changed ancestors, predecessor sibling
+links, and allocation bitmap changes together. Empty leaves are unlinked and
+freed, changed subtree minimum keys propagate through their ancestors, and
+unary roots collapse. Nonempty leaves may remain sparse. The complete mutation
+is rejected before commit if its distinct metadata images exceed the 14-image
+journal limit. The bounded
 read-only path validates the bitmap root page, while writable allocation
 validates bitmap records before using their bits. Internal-node key sizes
 match their tree kind. A root pointer of zero means empty only for optional

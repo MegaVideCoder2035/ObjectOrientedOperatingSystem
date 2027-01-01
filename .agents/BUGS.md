@@ -1228,14 +1228,26 @@ behavior was not exercised in QEMU during this review.
 
 ## OOFS v2 variable metadata review (2026-12-31)
 
-- Finding 109 (partial): OOFS v2 now removes file extents and an external
-  metadata stream together with the object, directory entry, and bitmap in
-  one journal transaction when both streams share the root extent leaf.
-  Removals requiring multi-leaf changes remain Unsupported until parent
-  separators and empty non-root leaves are handled atomically.
+- Finding 109 (fixed): OOFS v2 removes file extents and an external metadata
+  stream together with the object, directory entry, and bitmap in one journal
+  transaction, including streams spanning multiple extent leaves.
 - The v2 host suite covers inline/external/inline metadata transitions,
   restart, stale revisions, and bounded reads. The image checker recognizes
   high-bit stream extents, verifies size coverage, and validates inline or
   extent-backed serialized metadata as a Value map. The integration suite
   writes an external map, remounts the volume, removes it, and runs the
   checker on the resulting image.
+
+## OOFS cross-leaf removal review (2027-01-01)
+
+- Finding 111 (fixed): removal gathers all affected file-data and metadata
+  leaves, updates changed subtree minima and predecessor sibling links, unlinks
+  empty leaves, frees their bitmap allocations, permits sparse nonempty leaves,
+  and collapses unary roots. All changes share one journal plan; plans above
+  the 14-image limit are rejected before commit.
+- Regression coverage removes an object across a depth-two tree and verifies
+  root collapse, remount lookup absence, freed allocation bits, and a second
+  case where nonempty leaves survive with a changed separator. A 15-leaf case
+  verifies `TransactionTooLarge` without flush or persistent mutation. The
+  focused OOFS test, full host suite, module build, and QEMU kernel check all
+  pass; the QEMU check also verifies external metadata restart persistence.

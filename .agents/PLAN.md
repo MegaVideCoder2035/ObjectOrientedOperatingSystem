@@ -837,10 +837,14 @@ never a PID, user ID, or token list supplied in a message.
    caller-scoped tokens and expected revisions, return serialized Values,
    and reject writes to managed `oo.*` fields. The QEMU two-boot check writes
    and validates a 96-byte field stored in external metadata extents through
-   VFS. Remove now deletes external metadata with the object in one journal
-   transaction when the streams share the root extent leaf. Next handle
-   external streams across leaves without stale separators or empty non-root
-   leaves. Before concrete grants are
+   VFS. Remove now gathers file-data and external metadata extents across
+   multiple leaves, updates changed separators and predecessor links, unlinks
+   empty leaves, keeps sparse nonempty pages, and collapses unary roots in one
+   journal transaction with object, directory, and bitmap changes. Tests cover
+   multi-leaf removal, root collapse, separator updates when leaves survive,
+   restart, and rejection before commit when the leaf mutation exceeds the
+   journal budget. Run full host, module, image-checker, and QEMU persistence
+   checks before closing this increment. Before concrete grants are
    enforced, reproduce and fix the synchronous filesystem-v2 Get stall found
    when a VFS object handler loads `oo.permissions`; see Finding 110 in
    `.agents/BUGS.md`. Then enforce grants for traversed directories, targets,
@@ -929,8 +933,8 @@ These are required before calling the corresponding subsystem complete:
 4. Add resource-share enforcement to heap and process creation, followed by
    storage and CPU only when their accounting paths are ready.
 5. Resume OOFS work in Milestone 7 order: extent-tree growth, bitmap growth,
-   remove/move, multi-object transactions and receipts, expanded VFS coverage,
-   then device-level interrupted-write validation.
+   same-volume move, multi-object transactions and receipts, expanded VFS
+   coverage, then device-level interrupted-write validation.
 6. Run bug searches after every 3–5 implementation increments, record findings
    in `.agents/BUGS.md`, fix findings before dependent work, and keep code
    quality notes current.
