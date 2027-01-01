@@ -282,10 +282,13 @@ bool TransactionRequestAllowed(
   switch (request.operation) {
     case Operation::kEnumerate:
     case Operation::kLookup:
-    case Operation::kGet:
     case Operation::kReadRange:
     case Operation::kSync:
       return !volume.transaction_active() && request.transaction_id == 0;
+    case Operation::kGet:
+      return volume.transaction_active()
+                 ? request.transaction_id == volume.transaction_id()
+                 : request.transaction_id == 0;
     case Operation::kSetPermissions:
       return !volume.transaction_active() && request.transaction_id == 0;
     case Operation::kSet:

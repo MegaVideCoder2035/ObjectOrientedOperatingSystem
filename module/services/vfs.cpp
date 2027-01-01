@@ -246,6 +246,48 @@ int FindFreeTransaction() {
 }
 
 bool HasTransactionForMount(ooos::ServiceId service,
+                            uint32_t mount_instance);
+
+ooos::module::VfsObjectStatus ResolveDriverTransaction(
+    uint64_t sender, uint64_t client_token, ooos::ServiceId service,
+    uint32_t mount_instance, uint64_t* driver_token) {
+  if (driver_token == nullptr || service == 0 || mount_instance == 0)
+    return ooos::module::VfsObjectStatus::kInvalidRequest;
+  *driver_token = 0;
+  if (client_token == 0) {
+    return HasTransactionForMount(service, mount_instance)
+               ? ooos::module::VfsObjectStatus::kConflict
+               : ooos::module::VfsObjectStatus::kOk;
+  }
+  const int slot = FindTransaction(client_token);
+  if (slot < 0 || g_transactions[slot].owner != sender)
+    return ooos::module::VfsObjectStatus::kStaleToken;
+  const TransactionState& transaction = g_transactions[slot];
+  if (transaction.service != service ||
+      transaction.mount_instance != mount_instance) {
+    return ooos::module::VfsObjectStatus::kInvalidMount;
+  }
+  *driver_token = transaction.driver_transaction_id;
+  return ooos::module::VfsObjectStatus::kOk;
+}
+
+void InvalidateMountFileTokens(ooos::ServiceId service,
+                               uint32_t mount_instance) {
+  for (OpenTokenState& token : g_open_tokens) {
+    if (token.occupied && token.service == service &&
+        token.mount_instance == mount_instance) {
+      token = OpenTokenState{};
+    }
+  }
+  for (FileIdentityState& identity : g_file_identities) {
+    if (identity.occupied && identity.service == service &&
+        identity.mount_instance == mount_instance) {
+      identity = FileIdentityState{};
+    }
+  }
+}
+
+bool HasTransactionForMount(ooos::ServiceId service,
                             uint32_t mount_instance) {
   for (const TransactionState& transaction : g_transactions) {
     if (transaction.occupied && transaction.service == service &&
@@ -605,7 +647,8 @@ bool HasEffectiveVfsPermissions(uint64_t sender, uint8_t required) {
 
 bool HasEffectiveObjectPermission(uint64_t sender,
                                   const ooos::MountInfo& mount,
-                                  uint64_t object_id, uint8_t required) {
+                                  uint64_t object_id, uint8_t required,
+                                  uint64_t driver_transaction_id = 0) {
   if (!ooos::module::IsValidVfsPermissionMask(required) ||
       !HasEffectiveVfsPermissions(sender, required)) {
     return false;
@@ -633,6 +676,7 @@ bool HasEffectiveObjectPermission(uint64_t sender,
   get.operation = ooos::module::FilesystemV2Operation::kGet;
   get.mount_instance = mount.instance_id;
   get.object_id = object_id;
+  get.transaction_id = driver_transaction_id;
   get.payload = field_payload;
   get.payload_length = field_payload_length;
   ooos::module::FilesystemV2Reply result{};
@@ -750,7 +794,8 @@ bool IsPermissionAdministrator(uint64_t sender,
 }
 
 bool HasEffectiveFolderPermission(uint64_t sender, ooos::FolderId folder,
-                                  uint8_t required) {
+                                  uint8_t required,
+                                  uint64_t driver_transaction_id = 0) {
   if (!g_vfs.folders.IsValid(folder) ||
       !ooos::module::IsValidVfsPermissionMask(required)) {
     return false;
@@ -771,7 +816,8 @@ bool HasEffectiveFolderPermission(uint64_t sender, ooos::FolderId folder,
       uint64_t object_id = 0;
       if (!GetV2FolderObject(mount, current, &object_id) ||
           !HasEffectiveObjectPermission(sender, mount, object_id,
-                                        current_required)) {
+                                        current_required,
+                                        driver_transaction_id)) {
         return false;
       }
     } else if (!HasEffectiveVfsPermissions(sender, current_required)) {
@@ -1606,10 +1652,16 @@ ooos::module::VfsObjectStatus HandleObjectMutation(
     return ooos::module::VfsObjectStatus::kInvalidMount;
   if (mount.protocol_version != ooos::kFilesystemProtocolVersion2)
     return ooos::module::VfsObjectStatus::kReadOnly;
+  uint64_t driver_transaction_id = 0;
+  status = ResolveDriverTransaction(sender, request.transaction_id,
+                                    token.service, token.mount_instance,
+                                    &driver_transaction_id);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
   if (expected_revision != token.revision)
     return ooos::module::VfsObjectStatus::kConflict;
   if (!HasEffectiveObjectPermission(
-          sender, mount, token.object, ooos::module::kVfsNeedsWrite)) {
+          sender, mount, token.object, ooos::module::kVfsNeedsWrite,
+          driver_transaction_id)) {
     return ooos::module::VfsObjectStatus::kPermissionDenied;
   }
 
@@ -1628,6 +1680,7 @@ ooos::module::VfsObjectStatus HandleObjectMutation(
                            ? ooos::module::FilesystemV2Operation::kWriteRange
                            : ooos::module::FilesystemV2Operation::kResize;
   mutation.mount_instance = token.mount_instance;
+  mutation.transaction_id = driver_transaction_id;
   mutation.object_id = token.object;
   mutation.expected_revision = expected_revision;
   mutation.offset = offset;
@@ -1919,10 +1972,16 @@ ooos::module::VfsObjectStatus HandleObjectSet(
     return ooos::module::VfsObjectStatus::kInvalidMount;
   if (mount.protocol_version != ooos::kFilesystemProtocolVersion2)
     return ooos::module::VfsObjectStatus::kReadOnly;
+  uint64_t driver_transaction_id = 0;
+  status = ResolveDriverTransaction(sender, request.transaction_id,
+                                    token.service, token.mount_instance,
+                                    &driver_transaction_id);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
   if (field.expected_revision != token.revision)
     return ooos::module::VfsObjectStatus::kConflict;
   if (!HasEffectiveObjectPermission(
-          sender, mount, token.object, ooos::module::kVfsNeedsWrite)) {
+          sender, mount, token.object, ooos::module::kVfsNeedsWrite,
+          driver_transaction_id)) {
     return ooos::module::VfsObjectStatus::kPermissionDenied;
   }
   uint8_t payload[ooos::module::kFilesystemV2MaximumMessageBytes]{};
@@ -1937,6 +1996,7 @@ ooos::module::VfsObjectStatus HandleObjectSet(
   set.request_id = request.request_id;
   set.operation = ooos::module::FilesystemV2Operation::kSet;
   set.mount_instance = token.mount_instance;
+  set.transaction_id = driver_transaction_id;
   set.object_id = token.object;
   set.expected_revision = field.expected_revision;
   set.payload = payload;
@@ -1977,6 +2037,8 @@ ooos::module::VfsObjectStatus HandleObjectSet(
 ooos::module::VfsObjectStatus HandleObjectSetPermissions(
     uint64_t sender, const ooos::module::VfsObjectRequest& request,
     ooos::module::VfsObjectReply* reply) {
+  if (request.transaction_id != 0)
+    return ooos::module::VfsObjectStatus::kUnsupported;
   ooos::module::VfsObjectSetPermissionsRequest field{};
   ooos::module::VfsObjectStatus status =
       ooos::module::DecodeVfsObjectSetPermissionsRequest(
@@ -2864,6 +2926,10 @@ ooos::module::VfsObjectStatus HandleObjectFinishTransaction(
   if (slot < 0 || g_transactions[slot].owner != sender)
     return ooos::module::VfsObjectStatus::kStaleToken;
   TransactionState& transaction = g_transactions[slot];
+  const ooos::ServiceId service = transaction.service;
+  const uint32_t mount_instance = transaction.mount_instance;
+  const bool aborting =
+      request.operation == ooos::module::VfsObjectOperation::kAbort;
   ooos::module::FilesystemV2Request driver_request{};
   driver_request.request_id = request.request_id;
   driver_request.operation =
@@ -2878,18 +2944,33 @@ ooos::module::VfsObjectStatus HandleObjectFinishTransaction(
     transaction = TransactionState{};
     return ooos::module::VfsObjectStatus::kOutcomeUnknown;
   }
+  if (driver_reply.transaction_id != transaction.driver_transaction_id) {
+    (void)g_vfs.mounts.SetMountAvailable(transaction.service, false);
+    transaction = TransactionState{};
+    if (aborting) InvalidateMountFileTokens(service, mount_instance);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
   const auto status = MapFilesystemV2Status(driver_reply.status);
   if (status == ooos::module::VfsObjectStatus::kIoError ||
       status == ooos::module::VfsObjectStatus::kOutcomeUnknown) {
     (void)g_vfs.mounts.SetMountAvailable(transaction.service, false);
   }
   transaction = TransactionState{};
+  if (aborting) InvalidateMountFileTokens(service, mount_instance);
   return status;
 }
 
 ooos::module::VfsObjectStatus HandleObjectOperation(
     uint64_t sender, const ooos::module::VfsObjectRequest& request,
     ooos::module::VfsObjectReply* reply, void*) {
+  if (request.transaction_id != 0 &&
+      request.operation != ooos::module::VfsObjectOperation::kSet &&
+      request.operation != ooos::module::VfsObjectOperation::kWriteRange &&
+      request.operation != ooos::module::VfsObjectOperation::kResize &&
+      request.operation != ooos::module::VfsObjectOperation::kCommit &&
+      request.operation != ooos::module::VfsObjectOperation::kAbort) {
+    return ooos::module::VfsObjectStatus::kUnsupported;
+  }
   switch (request.operation) {
     case ooos::module::VfsObjectOperation::kLookup:
       return HandleObjectLookup(sender, request, reply);

@@ -166,8 +166,10 @@ and `Abort` carry that token in the request header and have empty payloads.
 Tokens are sender-bound, mount-bound, and invalidated on process exit or
 terminal completion. Mutations must carry the token in the header when they
 belong to the transaction; zero selects ordinary mutation semantics. VFS
-forwards only its private driver transaction ID. Transactional mutation
-forwarding and `QuerySave` are still being implemented.
+forwards only its private driver transaction ID. Set, WriteRange, and Resize
+are currently routed transactionally. Abort invalidates open file tokens for
+the mount so clients cannot retain revisions from discarded staged data.
+Create, Remove, Move, and transactional `QuerySave` are still pending.
 
 ## VFS v5 field payloads
 

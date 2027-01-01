@@ -4,9 +4,11 @@ Status: versions 1 and 2 define the message boundary between the ring-3 VFS and 
 ring-3 process for each filesystem type. The VFS owns global folder IDs and
 mount points. A filesystem service owns format-specific state for each mount
 instance. Filesystem v2 Get/Set are implemented for OOFS and are reachable
-through VFS v5 sender-bound file tokens. Filesystem-driver transaction
-operations are implemented in the OOFS service, while VFS transaction dispatch
-and durable save receipts remain incomplete.
+through VFS v5 sender-bound file tokens. The OOFS service supports journaled
+transactions; VFS exposes Begin/Commit/Abort and routes Set, WriteRange, and
+Resize with sender/mount-bound tokens. Transactional namespace operations,
+QuerySave receipts, and direct VFS transaction integration coverage remain
+incomplete.
 
 Each operation is one request and one reply on the filesystem service's public
 endpoint. The requester creates a reply endpoint and includes its ID in the

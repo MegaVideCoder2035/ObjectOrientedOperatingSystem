@@ -702,3 +702,8 @@ one journal commit. Every reader used by later staged operations must see the
 overlay, while nontransactional service reads must remain fenced from it. Test
 the old on-disk view before commit, merged state after remount, abort cleanup,
 and recovery at each journal flush boundary.
+
+VFS transaction tokens are opaque to clients and bind to the verified sender,
+service endpoint, and mount incarnation. Forward only the private driver token.
+When abort discards staged revisions, invalidate affected file tokens so a
+caller cannot continue with a revision from data that no longer exists.

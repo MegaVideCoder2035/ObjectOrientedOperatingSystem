@@ -125,7 +125,7 @@ Existing wire formats stay unchanged:
 | Boundary | Existing contract | Proposed evolution |
 |---|---|---|
 | Client to VFS | Folder v3 and file v1 remain compatibility paths. | Object protocol v5 uses the same listener, a distinct first-byte version, and a 64-bit explicit transaction token in every request. VFS validates token owner and mount before forwarding. Folder v3 and file v1 parsers remain unchanged. |
-| VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | The v2 envelope, mount binding, local directory mapping, enumeration, lookup, range read, create-directory/file, write, resize, and field operations are implemented. The OOFS volume and service can stage mutations in one allocator-backed overlay, check object revisions and absent names, abort, and commit a merged journal plan. VFS has no client transaction dispatcher yet; durable save receipts, one revision advance per changed object, arbitrary 64-bit file sizes, and full integration remain. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
+| VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | The v2 envelope, mount binding, local directory mapping, enumeration, lookup, range read, create-directory/file, write, resize, field operations, and OOFS journal transactions are implemented. VFS v5 begins/commits/aborts sender/mount-bound transactions and forwards their driver IDs for Set, WriteRange, and Resize. Transactional namespace operations, durable save receipts, one revision advance per changed object, arbitrary 64-bit file sizes, and full integration remain. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
 | Driver to device | Block v1 supports geometry, read, write, flush, up to 8 logical blocks and 4096 bytes per transfer. | Require successful flush, exclusive writer control, and recovery from timed-out I/O for writable mounts. |
 | Legacy kernel service | `file_protocol.md` is transitional. | New operations never route through the kernel file service. |
 
@@ -739,11 +739,15 @@ Subsequent mutations read the overlay, while the underlying device remains on
 the old view. `Abort` discards it; `Commit` merges distinct home blocks and
 publishes them in one journal commit. The service implements Begin, object and
 name-miss Expect, Commit, and Abort, and fences reads and unrelated writes while
-a transaction is active. The VFS client protocol does not yet expose this path,
-save receipts are not persisted, and repeated updates to one object still need
-to be normalized to a single revision advance before the transaction contract
-is complete. Host tests cover staged metadata and Move, abort, remount, and
-failures at each journal flush boundary.
+a transaction is active. VFS v5 exposes sender/mount-bound Begin, Commit, and
+Abort, and routes Set, WriteRange, and Resize through the driver transaction
+ID. VFS uses the staged view for permission checks, rejects unsupported
+transactional namespace mutations, and invalidates mount file tokens after
+Abort. Save receipts are not persisted, and repeated updates to one object
+still need to be normalized to a single revision advance. Host volume tests
+cover staged metadata and Move, abort, remount, and failures at each journal
+flush boundary; VFS transaction service integration still needs direct
+end-to-end coverage.
 
 - One publishing transaction per volume. Optional batches have a defined
   order and share one durability barrier; never split one save across commits.

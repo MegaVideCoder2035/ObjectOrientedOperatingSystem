@@ -1321,3 +1321,15 @@ behavior was not exercised in QEMU during this review.
   state. Regression tests cover two staged mutations, abort, restart, and all
   journal flush boundaries. Full host tests, module build, and kernel check
   pass.
+
+## VFS transaction token review (2027-01-01)
+
+- Finding 119 (fixed): the first VFS transaction mutation path forwarded the
+  private driver transaction ID for Set/WriteRange/Resize, but its internal
+  permission-field Get still used transaction ID zero. OOFS correctly fences
+  that request while a transaction is active, which would make every staged
+  mutation fail its permission check. VFS now tags only that internal policy
+  read with the validated driver token; OOFS allows Get only for the active
+  matching token. Ordinary reads remain fenced. Module compilation and the
+  existing protocol/storage suites pass; a direct VFS transaction smoke is
+  still needed.

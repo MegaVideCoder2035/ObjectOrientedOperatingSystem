@@ -495,11 +495,13 @@ other mounted filesystems. Application and library sources belong in
    interrupted-write validation against a real device or faithful device
    fault model remains outstanding.
    VFS object protocol v5 carries a sender-scoped explicit transaction token;
-   Begin/Commit/Abort now allocate and retire VFS tokens and call the OOFS
-   driver. Client mutation forwarding, transaction-scoped permission reads,
-   QuerySave, durable receipts, and per-object revision normalization remain.
-   Outside transactions it routes create-file, write-range, resize, and
-   same-volume Move.
+   Begin/Commit/Abort now allocate and retire sender/mount-bound VFS tokens;
+   Set, WriteRange, and Resize forward their private OOFS transaction ID and
+   permission checks read through the staged transaction view. Abort invalidates
+   mount file tokens to discard staged revisions. Transactional Create,
+   Remove, Move, QuerySave, durable receipts, and per-object revision
+   normalization remain. Outside transactions it routes create-file,
+   write-range, resize, and same-volume Move.
    Remove and Move name source/parent folders and components at the VFS boundary;
    VFS resolves the source revision and stages folder identity changes until
    OOFS confirms its journaled update. OOFS rejects cycles, name conflicts,
