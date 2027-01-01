@@ -494,10 +494,12 @@ other mounted filesystems. Application and library sources belong in
    survives a complete guest restart through the VFS-to-OOFS path. Device-level
    interrupted-write validation against a real device or faithful device
    fault model remains outstanding.
-   VFS object protocol v5 adds a sender-scoped explicit transaction token to
-   each request; v5 currently only has codec coverage, with the VFS token table
-   and filesystem forwarding still pending. It routes create-file,
-   write-range, resize, and same-volume Move outside transactions.
+   VFS object protocol v5 carries a sender-scoped explicit transaction token;
+   Begin/Commit/Abort now allocate and retire VFS tokens and call the OOFS
+   driver. Client mutation forwarding, transaction-scoped permission reads,
+   QuerySave, durable receipts, and per-object revision normalization remain.
+   Outside transactions it routes create-file, write-range, resize, and
+   same-volume Move.
    Remove and Move name source/parent folders and components at the VFS boundary;
    VFS resolves the source revision and stages folder identity changes until
    OOFS confirms its journaled update. OOFS rejects cycles, name conflicts,

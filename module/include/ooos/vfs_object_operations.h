@@ -24,9 +24,17 @@ constexpr uint32_t kVfsObjectSetRequestHeaderBytes =
 constexpr uint32_t kVfsObjectSetFieldLengthOffsetBytes = sizeof(uint64_t) * 2;
 constexpr uint32_t kVfsObjectMutationResultBytes = 16;
 constexpr uint32_t kVfsObjectGetResultHeaderBytes = sizeof(uint64_t);
+constexpr uint32_t kVfsObjectSaveIdBytes = 16;
+constexpr uint32_t kVfsObjectBeginRequestBytes = sizeof(uint32_t) +
+                                                  kVfsObjectSaveIdBytes;
 
 struct VfsObjectTokenRequest {
   uint64_t token;
+};
+
+struct VfsObjectBeginRequest {
+  uint32_t folder_id;
+  const uint8_t* save_id;
 };
 
 struct VfsObjectReadRangeRequest {
@@ -137,6 +145,12 @@ VfsObjectStatus EncodeVfsObjectFolderResult(uint32_t folder_id,
 VfsObjectStatus DecodeVfsObjectTokenRequest(const uint8_t* payload,
                                             uint32_t length,
                                             VfsObjectTokenRequest* request);
+VfsObjectStatus DecodeVfsObjectBeginRequest(
+    const uint8_t* payload, uint32_t length, VfsObjectBeginRequest* request);
+VfsObjectStatus EncodeVfsObjectTransactionResult(uint64_t token,
+                                                 uint8_t* output,
+                                                 uint32_t capacity,
+                                                 uint32_t* length);
 VfsObjectStatus DecodeVfsObjectReadRangeRequest(
     const uint8_t* payload, uint32_t length,
     VfsObjectReadRangeRequest* request);

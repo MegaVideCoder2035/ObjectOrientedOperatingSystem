@@ -37,6 +37,7 @@ constexpr uint64_t kPoll = 4;
 constexpr uint32_t kInvalidHandle = 0xFFFFFFFFu;
 constexpr uint32_t kStartupInfoVersion = 2;
 constexpr uint32_t kMaximumOpenTokens = 32;
+constexpr uint32_t kMaximumTransactions = 16;
 constexpr uint32_t kMaximumFilesystemHandles = 16;
 constexpr uint32_t kMaximumFilesystemBindings = 16;
 constexpr uint32_t kMaximumBlockServiceBindings = 16;
@@ -105,6 +106,17 @@ struct OpenTokenState {
   uint64_t revision;
 };
 
+struct TransactionState {
+  bool occupied;
+  uint64_t token;
+  uint64_t owner;
+  ooos::FolderId mount_folder;
+  ooos::ServiceId service;
+  uint32_t mount_instance;
+  uint64_t driver_transaction_id;
+  uint8_t save_id[ooos::module::kVfsObjectSaveIdBytes];
+};
+
 struct FileIdentityState {
   bool occupied;
   uint64_t identity;
@@ -150,6 +162,7 @@ struct TrustedBlockServiceBindingState {
 VfsState g_vfs;
 ListCursorState g_list_cursors[kMaximumListCursors];
 OpenTokenState g_open_tokens[kMaximumOpenTokens];
+TransactionState g_transactions[kMaximumTransactions];
 FileIdentityState g_file_identities[kMaximumFileIdentities];
 V2FolderIdentityState g_v2_folder_identities[kMaximumV2FolderIdentities];
 FilesystemHandleState g_filesystem_handles[kMaximumFilesystemHandles];
@@ -161,6 +174,7 @@ uint32_t g_filesystem_reply_receive = kInvalidHandle;
 uint32_t g_filesystem_reply_endpoint = 0;
 uint64_t g_next_list_token = 1;
 uint64_t g_next_open_token = 1;
+uint64_t g_next_transaction_token = 1;
 uint64_t g_next_file_identity = 1;
 uint32_t g_next_internal_request_id = 0x80000000u;
 ooos::ServiceId g_boot_erofs_service = 0;
@@ -211,6 +225,35 @@ int FindFreeOpenToken() {
     if (!g_open_tokens[index].occupied) return static_cast<int>(index);
   }
   return -1;
+}
+
+int FindTransaction(uint64_t token) {
+  if (token == 0) return -1;
+  for (uint32_t index = 0; index < kMaximumTransactions; ++index) {
+    if (g_transactions[index].occupied &&
+        g_transactions[index].token == token) {
+      return static_cast<int>(index);
+    }
+  }
+  return -1;
+}
+
+int FindFreeTransaction() {
+  for (uint32_t index = 0; index < kMaximumTransactions; ++index) {
+    if (!g_transactions[index].occupied) return static_cast<int>(index);
+  }
+  return -1;
+}
+
+bool HasTransactionForMount(ooos::ServiceId service,
+                            uint32_t mount_instance) {
+  for (const TransactionState& transaction : g_transactions) {
+    if (transaction.occupied && transaction.service == service &&
+        transaction.mount_instance == mount_instance) {
+      return true;
+    }
+  }
+  return false;
 }
 
 ooos::module::VfsObjectStatus GetFileIdentity(
@@ -2734,6 +2777,116 @@ ooos::module::VfsObjectStatus HandleObjectCloseList(
   return ooos::module::VfsObjectStatus::kOk;
 }
 
+ooos::module::VfsObjectStatus HandleObjectBegin(
+    uint64_t sender, const ooos::module::VfsObjectRequest& request,
+    ooos::module::VfsObjectReply* reply) {
+  if (request.transaction_id != 0)
+    return ooos::module::VfsObjectStatus::kInvalidRequest;
+  ooos::module::VfsObjectBeginRequest begin{};
+  const auto decoded = ooos::module::DecodeVfsObjectBeginRequest(
+      request.payload, request.payload_length, &begin);
+  if (decoded != ooos::module::VfsObjectStatus::kOk) return decoded;
+  if (!g_vfs.folders.IsValid(begin.folder_id))
+    return ooos::module::VfsObjectStatus::kNotFound;
+
+  ooos::MountInfo mount{};
+  const ooos::ServiceStatus routed = FindMount(begin.folder_id, &mount);
+  if (routed != ooos::ServiceStatus::kOk)
+    return routed == ooos::ServiceStatus::kNotFound
+               ? ooos::module::VfsObjectStatus::kReadOnly
+               : MapFolderStatus(routed);
+  if (mount.protocol_version != ooos::kFilesystemProtocolVersion2)
+    return ooos::module::VfsObjectStatus::kReadOnly;
+  if (HasTransactionForMount(mount.filesystem_service, mount.instance_id)) {
+    return ooos::module::VfsObjectStatus::kConflict;
+  }
+  const uint8_t permissions = ooos::module::kVfsNeedsWrite |
+                              ooos::module::kVfsNeedsExecute;
+  if (!HasEffectiveFolderPermission(sender, begin.folder_id, permissions))
+    return ooos::module::VfsObjectStatus::kPermissionDenied;
+  const int slot = FindFreeTransaction();
+  if (slot < 0 || g_next_transaction_token == 0)
+    return ooos::module::VfsObjectStatus::kTableFull;
+
+  ooos::module::FilesystemV2Request driver_request{};
+  driver_request.request_id = request.request_id;
+  driver_request.operation = ooos::module::FilesystemV2Operation::kBegin;
+  driver_request.mount_instance = mount.instance_id;
+  driver_request.payload = begin.save_id;
+  driver_request.payload_length = ooos::module::kVfsObjectSaveIdBytes;
+  ooos::module::FilesystemV2Reply driver_reply{};
+  if (!FilesystemV2Call(mount.filesystem_service, driver_request,
+                        &driver_reply)) {
+    (void)g_vfs.mounts.SetMountAvailable(mount.filesystem_service, false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  const auto status = MapFilesystemV2Status(driver_reply.status);
+  if (status != ooos::module::VfsObjectStatus::kOk) return status;
+  if (driver_reply.transaction_id == 0) {
+    (void)g_vfs.mounts.SetMountAvailable(mount.filesystem_service, false);
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+
+  uint64_t token = g_next_transaction_token;
+  if (g_next_transaction_token == UINT64_MAX)
+    g_next_transaction_token = 0;
+  else
+    ++g_next_transaction_token;
+  TransactionState& transaction = g_transactions[slot];
+  transaction = TransactionState{true, token, sender, mount.folder,
+                                 mount.filesystem_service, mount.instance_id,
+                                 driver_reply.transaction_id, {}};
+  for (uint32_t index = 0;
+       index < ooos::module::kVfsObjectSaveIdBytes; ++index) {
+    transaction.save_id[index] = begin.save_id[index];
+  }
+  uint32_t payload_length = 0;
+  const auto encoded = ooos::module::EncodeVfsObjectTransactionResult(
+      token, g_object_reply_payload, sizeof(g_object_reply_payload),
+      &payload_length);
+  if (encoded != ooos::module::VfsObjectStatus::kOk) {
+    // The token table is already installed and the driver transaction has
+    // begun, so make the route unavailable rather than orphaning a writer.
+    (void)g_vfs.mounts.SetMountAvailable(mount.filesystem_service, false);
+    transaction = TransactionState{};
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  reply->payload = g_object_reply_payload;
+  reply->payload_length = payload_length;
+  return ooos::module::VfsObjectStatus::kOk;
+}
+
+ooos::module::VfsObjectStatus HandleObjectFinishTransaction(
+    uint64_t sender, const ooos::module::VfsObjectRequest& request) {
+  if (request.transaction_id == 0 || request.payload_length != 0)
+    return ooos::module::VfsObjectStatus::kInvalidRequest;
+  const int slot = FindTransaction(request.transaction_id);
+  if (slot < 0 || g_transactions[slot].owner != sender)
+    return ooos::module::VfsObjectStatus::kStaleToken;
+  TransactionState& transaction = g_transactions[slot];
+  ooos::module::FilesystemV2Request driver_request{};
+  driver_request.request_id = request.request_id;
+  driver_request.operation =
+      request.operation == ooos::module::VfsObjectOperation::kCommit
+          ? ooos::module::FilesystemV2Operation::kCommit
+          : ooos::module::FilesystemV2Operation::kAbort;
+  driver_request.mount_instance = transaction.mount_instance;
+  driver_request.transaction_id = transaction.driver_transaction_id;
+  ooos::module::FilesystemV2Reply driver_reply{};
+  if (!FilesystemV2Call(transaction.service, driver_request, &driver_reply)) {
+    (void)g_vfs.mounts.SetMountAvailable(transaction.service, false);
+    transaction = TransactionState{};
+    return ooos::module::VfsObjectStatus::kOutcomeUnknown;
+  }
+  const auto status = MapFilesystemV2Status(driver_reply.status);
+  if (status == ooos::module::VfsObjectStatus::kIoError ||
+      status == ooos::module::VfsObjectStatus::kOutcomeUnknown) {
+    (void)g_vfs.mounts.SetMountAvailable(transaction.service, false);
+  }
+  transaction = TransactionState{};
+  return status;
+}
+
 ooos::module::VfsObjectStatus HandleObjectOperation(
     uint64_t sender, const ooos::module::VfsObjectRequest& request,
     ooos::module::VfsObjectReply* reply, void*) {
@@ -2765,6 +2918,11 @@ ooos::module::VfsObjectStatus HandleObjectOperation(
       return HandleObjectMove(sender, request, reply);
     case ooos::module::VfsObjectOperation::kRemove:
       return HandleObjectRemove(sender, request, reply);
+    case ooos::module::VfsObjectOperation::kBegin:
+      return HandleObjectBegin(sender, request, reply);
+    case ooos::module::VfsObjectOperation::kCommit:
+    case ooos::module::VfsObjectOperation::kAbort:
+      return HandleObjectFinishTransaction(sender, request);
     case ooos::module::VfsObjectOperation::kClose:
       return HandleObjectClose(sender, request);
     case ooos::module::VfsObjectOperation::kCloseList:
@@ -2881,6 +3039,24 @@ void HandleKernelEventNotification(const uint8_t* bytes, uint32_t length,
     if (g_open_tokens[index].occupied &&
         g_open_tokens[index].owner == event.process_id) {
       g_open_tokens[index] = OpenTokenState{};
+    }
+  }
+  for (uint32_t index = 0; index < kMaximumTransactions; ++index) {
+    if (g_transactions[index].occupied &&
+        g_transactions[index].owner == event.process_id) {
+      TransactionState& transaction = g_transactions[index];
+      ooos::module::FilesystemV2Request abort{};
+      abort.request_id = NextInternalRequestId();
+      abort.operation = ooos::module::FilesystemV2Operation::kAbort;
+      abort.mount_instance = transaction.mount_instance;
+      abort.transaction_id = transaction.driver_transaction_id;
+      ooos::module::FilesystemV2Reply aborted{};
+      if (abort.request_id == 0 ||
+          !FilesystemV2Call(transaction.service, abort, &aborted) ||
+          aborted.status != ooos::module::FilesystemV2Status::kOk) {
+        (void)g_vfs.mounts.SetMountAvailable(transaction.service, false);
+      }
+      g_transactions[index] = TransactionState{};
     }
   }
   for (uint32_t index = 0; index < kMaximumListCursors; ++index) {

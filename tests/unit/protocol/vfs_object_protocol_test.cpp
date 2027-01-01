@@ -90,6 +90,27 @@ int EncodeOperationResults() {
 }
 
 int DecodeMutationPayloads() {
+  uint8_t begin_payload[kVfsObjectBeginRequestBytes]{};
+  ooos::wire::Write32(begin_payload, 17);
+  for (uint32_t index = 0; index < kVfsObjectSaveIdBytes; ++index)
+    begin_payload[sizeof(uint32_t) + index] = static_cast<uint8_t>(index + 1);
+  VfsObjectBeginRequest begin{};
+  OOOS_CHECK(DecodeVfsObjectBeginRequest(begin_payload,
+                                         sizeof(begin_payload), &begin) ==
+             VfsObjectStatus::kOk);
+  OOOS_CHECK(begin.folder_id == 17 && begin.save_id[0] == 1 &&
+             begin.save_id[kVfsObjectSaveIdBytes - 1] ==
+                 kVfsObjectSaveIdBytes);
+  uint8_t transaction_result[sizeof(uint64_t)]{};
+  uint32_t transaction_result_length = 0;
+  OOOS_CHECK(EncodeVfsObjectTransactionResult(
+                 0x1122334455667788ull, transaction_result,
+                 sizeof(transaction_result), &transaction_result_length) ==
+             VfsObjectStatus::kOk);
+  OOOS_CHECK(transaction_result_length == sizeof(transaction_result) &&
+             ooos::wire::Read64(transaction_result) ==
+                 0x1122334455667788ull);
+
   const uint8_t write_payload[] = {
       9, 0, 0, 0, 0, 0, 0, 0,
       3, 0, 0, 0, 0, 0, 0, 0,

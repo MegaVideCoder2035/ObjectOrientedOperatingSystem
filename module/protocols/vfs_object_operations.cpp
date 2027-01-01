@@ -198,6 +198,30 @@ VfsObjectStatus DecodeVfsObjectTokenRequest(const uint8_t* payload,
                              : VfsObjectStatus::kOk;
 }
 
+VfsObjectStatus DecodeVfsObjectBeginRequest(
+    const uint8_t* payload, uint32_t length, VfsObjectBeginRequest* request) {
+  if (payload == nullptr || request == nullptr ||
+      length != kVfsObjectBeginRequestBytes) {
+    return VfsObjectStatus::kInvalidRequest;
+  }
+  request->folder_id = wire::Read32(payload);
+  request->save_id = payload + sizeof(uint32_t);
+  return request->folder_id == 0 ? VfsObjectStatus::kInvalidRequest
+                                 : VfsObjectStatus::kOk;
+}
+
+VfsObjectStatus EncodeVfsObjectTransactionResult(uint64_t token,
+                                                 uint8_t* output,
+                                                 uint32_t capacity,
+                                                 uint32_t* length) {
+  if (token == 0 || output == nullptr || length == nullptr)
+    return VfsObjectStatus::kInvalidRequest;
+  if (capacity < sizeof(uint64_t)) return VfsObjectStatus::kNoSpace;
+  wire::Write64(output, token);
+  *length = sizeof(uint64_t);
+  return VfsObjectStatus::kOk;
+}
+
 VfsObjectStatus DecodeVfsObjectReadRangeRequest(
     const uint8_t* payload, uint32_t length,
     VfsObjectReadRangeRequest* request) {

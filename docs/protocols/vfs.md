@@ -160,6 +160,15 @@ VFS validates its sender and mount binding before forwarding the corresponding
 driver transaction ID. Existing v4 request frames are rejected by the version
 check rather than decoded with shifted fields.
 
+`Begin` uses token zero and carries folder ID u32 followed by a 128-bit save
+ID. Its successful reply contains the VFS-issued opaque u64 token. `Commit`
+and `Abort` carry that token in the request header and have empty payloads.
+Tokens are sender-bound, mount-bound, and invalidated on process exit or
+terminal completion. Mutations must carry the token in the header when they
+belong to the transaction; zero selects ordinary mutation semantics. VFS
+forwards only its private driver transaction ID. Transactional mutation
+forwarding and `QuerySave` are still being implemented.
+
 ## VFS v5 field payloads
 
 All integers are little-endian. `Get` carries token u64, field-name length u16,
