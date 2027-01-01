@@ -1,63 +1,96 @@
 # Object Oriented Operating System
 
-This repository contains the starting point for a 64-bit x86 kernel loaded by
-GRUB. The kernel is compiled with the Clang/LLD toolchain built from the
-`third_party/llvm-project` submodule and is tested in QEMU.
+OOOS is a small, message-oriented operating system for x86-64. Its central
+idea is that processes, files, devices, and services have identities and
+exchange bounded messages. The kernel supplies protection, memory, scheduling,
+and transport; most policy runs in ordinary ring-3 service processes.
 
-## Prerequisites
+The project is written in freestanding C++20 and boots through GRUB. It builds
+with the repository's Clang/LLD toolchain and uses QEMU for integration checks.
+The code is organized around a few clear boundaries:
 
-- A checked-out LLVM submodule
-- CMake and Ninja (for building the toolchain)
-- A host C++20 compiler, such as `clang++`, to build the host EROFS and OOFS tools
-- GRUB utilities, QEMU, and an ISO creator such as `xorriso` or `genisoimage`
+- `kernel/` provides address spaces, process startup, handles, syscalls,
+  message delivery, device capabilities, and the boot path.
+- `core/` contains reusable runtime, allocator, serialization, object-policy,
+  and EROFS image code shared by the kernel and ring-3 programs.
+- `module/` builds services and drivers as separate ELF64 programs. Current
+  services include discovery, VFS, EROFS, OOFS, virtio-blk, VGA text, virtual
+  terminal, and keyboard input.
+- `userspace/` contains the native C library, startup code, and small example
+  programs.
+- `docs/protocols/` describes the message formats and service boundaries.
 
-Build the toolchain if `toolchain/install/bin/clang` is not present:
+## What runs today
+
+At boot, the kernel reads an embedded EROFS image and starts ring-3 services.
+Applications send filesystem requests to one VFS process. VFS routes them to
+the selected filesystem service; OOFS can persist files through the ring-3
+virtio-blk service. OOFS uses a redo journal and retains transaction outcomes
+so callers can reconcile saves after a restart. The kernel gives device
+drivers bounded capabilities for hardware access and approved DMA pages.
+
+The userspace runtime provides process-scoped allocation, file descriptors,
+buffered streams, directory listing, file metadata, terminal I/O, and
+`ProcessCreate` for launching ring-3 ELF programs. A small console program is
+stored on an OOFS disk, loaded through VFS, and displayed through the virtual
+terminal and VGA text service. The keyboard path connects a PS/2 driver,
+keyboard-layout service, virtual terminal, and libc line input.
+
+## Build and try it
+
+The host needs a C++20 compiler, CMake, Ninja, GRUB utilities, QEMU, and an ISO
+creator such as `xorriso` or `genisoimage`. The LLVM submodule is checked out
+under `third_party/llvm-project`.
+
+If the repository toolchain is not installed yet, build it with:
 
 ```sh
 ./scripts/build-toolchain.sh
 ```
 
-Then build and validate the kernel:
+Build the boot image, run host tests, and boot-check it in QEMU:
 
 ```sh
 make
 make test
 make check
-make run
 ```
 
-`make` creates `build/kernel/kernel.iso`. The build creates an EROFS boot image
-with `tools/mkerois.cpp` from files under `boot/` and embeds it in the kernel.
-`make test` builds and runs host unit tests for shared code. `make check`
-validates the Multiboot image and boots it briefly in QEMU, checking the COM1
-messages emitted by the kernel. `make kernel` needs a host C++20 compiler to
-build the EROFS tool. `make run` starts QEMU and displays a boot
-message in the VGA text buffer. `make demo` builds a small static console ELF,
-formats a dedicated OOFS disk image, stores the ELF as `/storage/console.elf`,
-and boots QEMU with the virtual terminal shown in a curses display. The EROFS
-libc smoke application reads that file through VFS and starts it with the
-ring-3 `ProcessCreate` syscall; the child writes through VTerm to VGA text
-mode, then sleeps for three seconds so the output stays visible. Run
-`make demo-check` for a headless boot that verifies the child exits
-successfully after the VTerm write and delay. `make keyboard-input-check`
-boots a second disk image containing a `fgets` smoke application, injects
-Shift+K, an extra character and Backspace, then `eys` and Enter through the
-QEMU monitor. It checks that the disk-loaded process receives the exact line
-`Keys\n` through VTerm and libc `stdin`. The interactive
-demo has a QEMU monitor on the terminal; enter `quit` and press Enter to stop
-it. The demo disk and logs are under `build/kernel/`. The bootstrap currently establishes identity-mapped
-2 MiB pages and enters long mode before calling `kmain`; this is deliberately a
-small foundation for adding interrupts, memory management, and drivers.
+Run the interactive disk-loaded console demo, or its headless check:
 
-Build the OOFS host formatter and bootstrap checker with `make tools`. It can
-create an empty-root image using an explicit 32-hex-digit volume UUID:
+```sh
+make demo
+make demo-check
+```
+
+The interactive demo uses a QEMU monitor in the terminal; type `quit` and
+press Enter to close it. To check keyboard input and line editing in a
+disk-loaded application, run:
+
+```sh
+make keyboard-input-check
+```
+
+The image and serial logs are written under `build/kernel/`.
+
+## OOFS image tools
+
+Build the formatter and checker with `make tools`. Format a 4 KiB-block image
+with an explicit 32-digit volume UUID, then inspect it:
 
 ```sh
 build/tools/oofs format build/example.oofs 4096 00112233445566778899aabbccddeeff
 build/tools/oofs check build/example.oofs
 ```
 
-The checker validates object, directory, and extent B+ tree graphs, physical
-extent bounds and overlap, and structurally committed journal overlays. The
-demo formatter creates an empty-root image and seeds its ELF using the host
-OOFS integration tool before boot.
+The checker validates the object, directory, extent, bitmap, and receipt-tree
+structure, along with allocation and journal invariants.
+
+## Read next
+
+- [Architecture and design principles](.agents/ARCHITECTURE.md)
+- [Development plan](.agents/PLAN.md)
+- [Native message ABI](docs/protocols/native_message_abi.md)
+- [VFS and filesystem protocols](docs/protocols/vfs.md)
+- [OOFS format and journal](docs/protocols/oofs.md)
+- [Userspace runtime](userspace/README.md)

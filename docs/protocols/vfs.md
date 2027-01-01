@@ -1,24 +1,22 @@
 # Virtual File System and Filesystem Routing
 
-Status: implemented prototype. The ring-3 VFS owns the global folder tree and
-mount table, mounts filesystem services through v1 or trusted v2 bindings,
-enumerates directories, and serves the legacy path-read protocol. Native v4
-supports create-directory/file, sender-bound open tokens, ranged reads/writes,
-field Get/Set, resize, same-volume Move, remove, close, close-list, and
-revision-aware descriptor metadata on the current OOFS v2 path. Clients page
-directory listings through the VFS and can release unfinished cursors. A QEMU two-boot check verifies a
-file written through VFS and a directory moved through VFS survive restart on
-the same virtio image. Cross-volume moves are rejected. Multi-object
-transactions, broader filesystem limits, and device-level power-loss testing
-remain.
+The ring-3 VFS owns the global folder tree and mount table. It accepts legacy
+folder/file protocols and native object protocol v5, and mounts drivers only
+through trusted kernel bindings. On the OOFS v2 path it supports paged
+directory listings, create/open/describe, ranged reads and writes, Get/Set,
+resize, same-volume Move, Remove, Close, and transactions. Open and transaction
+tokens are bound to the verified sender and mount. QEMU checks verify file
+changes and namespace moves after restart on a virtio disk. Cross-volume moves
+are rejected. Broader conflict, failure, and restart coverage is tracked in
+`.agents/PLAN.md`.
 
-OOFS target: all application filesystem requests use the same VFS process and
-one public request endpoint. Folder and file records are passive data, never
-one process or endpoint per record. The v4 envelope codec and dispatcher share
-the VFS listener with the existing folder v3 and file v1 codecs; those wire
-contracts remain unchanged. V4 implements directory and file Lookup, paged
-List, CreateDirectory, file Open, Describe, bounded ReadRange, Get, Set, and
-Close.
+All application filesystem requests use the same VFS process and public
+request endpoint. Folder and file records are passive data, never one process
+or endpoint per record. The v5 envelope shares the VFS listener with the
+existing folder v3 and file v1 codecs; those wire contracts remain unchanged.
+V5 implements directory and file Lookup, paged List, CreateDirectory,
+CreateFile, Open, Describe, bounded ReadRange/WriteRange, Get, Set, Resize,
+Move, Remove, Close, CloseList, Begin, Commit, Abort, and QuerySave.
 CloseList releases sender-bound listing cursors. Describe returns size,
 revision, VFS file identity, and mount instance for
 descriptor metadata. File Lookup returns an opaque VFS-scoped identity backed
@@ -47,8 +45,8 @@ flowchart LR
 
 The last edge is a boot exception: the EROFS service reads the embedded image
 through a private kernel capability. It does not use a block-device service.
-The current OOOS EROFS module is read-only. The OOFS design proposal is in
-`oofs.md`; it is not implemented yet.
+The OOOS EROFS module is read-only. OOFS v2 is the native writable filesystem;
+its on-disk layout, journal, and limits are specified in `oofs.md`.
 
 ## Protocol boundaries
 
@@ -56,7 +54,7 @@ The current OOOS EROFS module is read-only. The OOFS design proposal is in
 |---|---|---|
 | Clients to VFS namespace and mount control | `folder_protocol.md`, version 3 | Create/lookup folders, mount a filesystem endpoint with opaque parameters, and resolve a path to its nearest mount route. |
 | Clients to VFS file reads | `vfs_file_service.md`, version 1 | Resolve a directory path, perform filesystem-local lookup and a bounded read, and return the requested chunk. |
-| VFS to filesystem service | `filesystem_service.md`, versions 1 and 2 | Preserve v1 for EROFS and legacy routes. OOFS v2 handles trusted mounts, lookup/enumerate/range reads and basic create/write/resize mutations. |
+| VFS to filesystem service | `filesystem_service.md`, versions 1 and 2 | Preserve v1 for EROFS and legacy routes. OOFS v2 handles trusted mounts, directory enumeration, object and field operations, namespace mutations, and journal transactions. |
 | Filesystem service to block-device service | `block_device.md`, version 1 | Query geometry and issue bounded block reads, writes, and flushes. OOFS uses this route for formatted images and journaled mutations. |
 | Kernel boot loader to embedded image | `boot_image_capability.md` and `erofs.md` | Load essential modules and let the ring-3 EROFS service stage the embedded read-only image. |
 
@@ -64,8 +62,9 @@ All protocols use explicit little-endian byte encoding. Endpoint IDs in payloads
 are names used to open send handles; they are not transferable capability
 handles. On requests with a reply endpoint, the receiving service checks that
 the endpoint owner matches the message sender. The filesystem service sees the
-VFS as its sender for routed operations; end-user authorization propagation is
-not implemented.
+VFS as its sender for routed operations. VFS authorizes callers from trusted
+credential snapshots and object grants where the mounted filesystem exposes
+that metadata.
 
 ## Namespace and path rules
 
@@ -86,7 +85,7 @@ mount. Folder IDs are allocated in order and are not reused in this prototype.
 
 The folder reply has both `service` and `endpoint` fields. In the current
 prototype both contain the selected filesystem service endpoint ID.
-For the proposed native object API these fields are informational only; an
+For the native object API these fields are informational only; an
 application must still send operations to VFS, and the native driver must
 reject direct application requests.
 
@@ -123,8 +122,8 @@ The current client protocol exposes reads only. Although
 `FilesystemProtocol` v1 defines create, write, flush, and create-directory,
 there is no path-based VFS request for those operations. The EROFS service
 returns `kReadOnly` for create/write/create-directory and succeeds on flush as
-a no-op. A future OOFS service is expected to use the block-device protocol
-for durable reads and writes.
+a no-op. OOFS uses filesystem v2 and the block-device protocol for durable
+reads and writes.
 
 ## Current and transitional code
 
@@ -139,15 +138,15 @@ for durable reads and writes.
   service protocol. That service and protocol are transitional and are not the
   ring-3 VFS read path.
 - The host-only dictionary filesystem is a unit-test fixture. The durable
-  native filesystem is the proposed OOFS service, not that fixture.
+  native filesystem is the ring-3 OOFS service.
 
 Get and Set use caller-owned open tokens. Get returns a serialized Value and
 the revision read; Set carries an expected revision and one serialized Value.
-Set cannot change managed `oo.*` fields. The OOFS adapter persists the updated
-map through its journal. Multi-object transactions, VFS enforcement of the
-concrete `oo.permissions` field, unmount, and broader filesystem limits remain
-future work. Other filesystem adapters may still report field operations as
-unsupported.
+Set cannot change managed `oo.*` fields. OOFS persists map updates through its
+journal. Transactional Create, Set, WriteRange, Resize, Move, and Remove use
+the explicit v5 transaction token. Other filesystem adapters may report field
+operations as unsupported. Unmount and broader conflict/failure coverage are
+tracked in `.agents/PLAN.md`.
 
 ## VFS object protocol v5
 
@@ -170,12 +169,11 @@ outcome byte (committed or aborted).
 Tokens are sender-bound, mount-bound, and invalidated on process exit or
 terminal completion. Mutations must carry the token in the header when they
 belong to the transaction; zero selects ordinary mutation semantics. VFS
-forwards only its private driver transaction ID. Set, WriteRange, and Resize
-are currently routed transactionally. Abort invalidates open file tokens for
-the mount so clients cannot retain revisions from discarded staged data.
-Create, Remove, and Move are routed transactionally. OOFS retains QuerySave
-receipts in memory for one mounted-volume lifetime; persistence across
-unmount/remount or restart remains pending.
+forwards only its private driver transaction ID. Create, Set, WriteRange,
+Resize, Move, and Remove are routed transactionally. Abort invalidates open
+file tokens for the mount so clients cannot retain revisions from discarded
+staged data. OOFS stores QuerySave receipts in its persistent receipt tree, so
+fingerprints and outcomes remain available after remount and journal recovery.
 
 ## VFS v5 field payloads
 

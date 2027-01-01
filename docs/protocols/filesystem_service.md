@@ -1,15 +1,15 @@
-# Filesystem Service Protocol (prototype)
+# Filesystem Service Protocols (v1 and v2)
 
-Status: versions 1 and 2 define the message boundary between the ring-3 VFS and one
-ring-3 process for each filesystem type. The VFS owns global folder IDs and
-mount points. A filesystem service owns format-specific state for each mount
-instance. Filesystem v2 Get/Set are implemented for OOFS and are reachable
-through VFS v5 sender-bound file tokens. The OOFS service supports journaled
-transactions; VFS exposes Begin/Commit/Abort and routes Set, WriteRange, and
-Resize with sender/mount-bound tokens. VFS supplies staged-request fingerprints
-and QuerySave replies include the saved fingerprint and outcome. Durable
-receipt persistence, transactional namespace operations, and direct VFS
-transaction integration coverage remain incomplete.
+Status: versions 1 and 2 define the message boundary between the ring-3 VFS
+and one ring-3 process for each filesystem type. VFS owns global folder IDs
+and mount points; each filesystem service owns format-specific state per
+mount. Filesystem v2 Get/Set, namespace mutations, and journal transactions
+are implemented for OOFS and routed through VFS v5 sender-bound tokens. VFS
+supplies staged-request fingerprints, and OOFS persists save outcomes in its
+receipt tree. Host tests cover transaction and journal behavior; QEMU checks
+exercise storage persistence across restart. Broader VFS conflict/failure
+coverage and device-level durability qualification remain tracked in
+`.agents/PLAN.md`.
 
 Each operation is one request and one reply on the filesystem service's public
 endpoint. The requester creates a reply endpoint and includes its ID in the
@@ -314,16 +314,15 @@ returns a table-full status instead of reusing an ID.
 
 VFS consumes v2 Enumerate directory pages for List and records local directory
 IDs only as callers visit them. It requests bounded pages and returns opaque
-VFS folder IDs and file identities. It routes create-file, write-range, and
-resize to v2 with a sender-bound token and expected revision. OOFS persists
-these basic mutations through its redo journal. OOFS stages exact-sized extent
+VFS folder IDs and file identities. It routes create, write, resize, Move,
+Remove, field updates, and transactions to v2 with sender-bound tokens and
+expected revisions. OOFS persists these mutations through its redo journal.
+OOFS stages exact-sized extent
 descriptors and a bounded set of bitmap images through the service allocator,
 then frees the buffers after each operation. Files can span multiple bitmap
-groups while their extent records fit the current single-leaf index. The v1
-extent leaf holds 126 records and is not split; mutations that exceed the 14
-metadata-image journal bound return `TransactionTooLarge`. Bitmap-index growth
-and durable-device verification remain outstanding; see `oofs.md` for current
-storage bounds.
+groups while each file's extent records fit one index leaf. Mutations that
+exceed the 14 metadata-image journal bound return `TransactionTooLarge`.
+See `oofs.md` for current storage bounds and device durability requirements.
 
 VFS may select v1 or v2 only from a kernel-issued trusted mount binding that
 associates the service endpoint, its verified owner, and the protocol version.

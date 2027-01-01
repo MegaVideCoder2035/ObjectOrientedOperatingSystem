@@ -1,11 +1,11 @@
 # OOFS: Object Oriented File System (v2 format)
 
 **Status:** the host tool formats and checks OOFS volumes. The ring-3 OOFS
-service mounts formatted images, reads files, and uses a fixed redo journal for
+service mounts formatted images, reads and writes files, and uses a fixed redo journal for
 metadata commits and replay. Host tests cover create-directory/file and
 copy-on-write writes/resizes across remounts, including crossing a 4 KiB block
 boundary. A file-backed integration test formats an image with `tools/oofs`,
-writes 26 four-block files through the volume adapter, checks no-space
+writes 25 four-block files through the volume adapter, checks no-space
 preservation, verifies all contents from a fresh process, and validates the
 full image with `oofs check`. A separate formatted image persists a 64 KiB
 file with a cross-block write across process restart. Mutable file data can
@@ -33,20 +33,20 @@ bound.
 Host callback and file-backed tests inject flush failures before and after the
 commit marker; separate processes verify old-view preservation and committed
 replay, and the image checker accepts both results. These tests do not
-establish power-loss behavior on a persistent QEMU disk. VFS v4 routes
-create-file, write-range, and resize through filesystem v2 with sender-bound
-tokens and revision checks. Create, write, resize, remove, and same-volume
-Move route through OOFS. The QEMU two-boot check exercises and verifies the
-VFS Move result after restart. Multi-object
-transactions and durable-device fault tests remain incomplete.
-The filesystem v2 common envelope and v4 dispatcher are implemented alongside
+establish device-level power-loss behavior. VFS v5 routes create, write,
+resize, move, remove, field updates, and transactions through filesystem v2
+with sender-bound tokens and revision checks. OOFS journals multi-object
+transactions and persistent save receipts. QEMU checks exercise the real
+VFS-to-OOFS-to-virtio path and verify data after restart. Broader VFS conflict,
+failure, and restart coverage and device durability qualification remain
+active work. The filesystem v2 common envelope and VFS v5 dispatcher are implemented alongside
 their payload codecs. The design direction is approved: one ring-3 VFS process
 receives every application filesystem request, and one ring-3 OOFS driver
 process serves all OOFS volumes. OOFS records are passive dictionary data. A
 directory does not create a process, thread, endpoint, mailbox, discovery
 registration, or permanent IPC handle.
 
-This proposal supersedes any folder-as-receiver interpretation. It preserves
+This design supersedes any folder-as-receiver interpretation. It preserves
 the current VFS process split and specifies a small redo journal. The current
 VFS and protocol state are in `vfs.md`, `folder_protocol.md`,
 `vfs_file_service.md`, and `filesystem_service.md`.
@@ -125,7 +125,7 @@ Existing wire formats stay unchanged:
 | Boundary | Existing contract | Proposed evolution |
 |---|---|---|
 | Client to VFS | Folder v3 and file v1 remain compatibility paths. | Object protocol v5 uses the same listener, a distinct first-byte version, and a 64-bit explicit transaction token in every request. VFS validates token owner and mount before forwarding. Folder v3 and file v1 parsers remain unchanged. |
-| VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | The v2 envelope, mount binding, local directory mapping, enumeration, lookup, range read, create-directory/file, write, resize, field operations, and OOFS journal transactions are implemented. VFS v5 begins/commits/aborts sender/mount-bound transactions and forwards their driver IDs for Set, WriteRange, and Resize. OOFS persists VFS-computed save fingerprints and outcomes in its receipt tree in the same journal commit as transaction results. Transactional namespace operations, one revision advance per changed object, arbitrary 64-bit file sizes, and full integration remain. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
+| VFS to filesystem driver | Filesystem v1 defines mount, unmount, enumerate, lookup, read, create, write, flush, and create-directory. | Filesystem v2 implements trusted mounts, local directory mapping, enumeration, lookup, range reads, create-directory/file, write, resize, field operations, namespace mutations, and journal transactions. VFS v5 binds transactions to sender and mount, forwards private driver IDs, and computes save fingerprints. OOFS stores outcomes in its receipt tree in the same journal commit. Writable native mounts require explicit v2 confirmation. EROFS stays on v1. |
 | Driver to device | Block v1 supports geometry, read, write, flush, up to 8 logical blocks and 4096 bytes per transfer. | Require successful flush, exclusive writer control, and recovery from timed-out I/O for writable mounts. |
 | Legacy kernel service | `file_protocol.md` is transitional. | New operations never route through the kernel file service. |
 
@@ -154,19 +154,19 @@ u16, then payload. All integers are little-endian. Reject mismatched lengths,
 unknown operations, and invalid field combinations. Existing folder v3 and
 file v1 codecs retain their current limits. V5 replaces the v4 request layout;
 v4 frames are rejected by the version check. The envelope operation tags and
-common status values are specified below. Payloads implemented by the
-prototype are specified in the next section; unsupported operations remain
-reserved in the envelope.
+common status values are specified below. Operation payloads are documented in
+the next section. Reserved operation values remain unavailable until their
+payload and behavior are defined.
 
 The envelope codec assigns operation byte values in the order shown below.
 Operation-specific payloads and VFS dispatch are implemented for Lookup, List,
 CreateDirectory, CreateFile, Open, Describe, ReadRange, WriteRange, Resize,
-Move, Remove, Close, and CloseList. Native mutations route through filesystem
-v2; EROFS reads retain their v1 compatibility path. Remove deletes files and
-empty directories as one journaled update. File extent and allocation bitmap
-records are released in that same plan; a plan exceeding the journal budget is
-rejected intact. Nonempty directories are rejected. Get, Set, Patch, and
-transaction operations remain unsupported or incomplete.
+Get, Set, Move, Remove, Close, CloseList, Begin, Commit, Abort, and QuerySave.
+Native mutations route through filesystem v2; EROFS reads retain their v1
+compatibility path. Remove deletes files and empty directories as one journaled
+update. File extents and allocation records are released in that plan; an
+operation that exceeds journal admission is rejected intact. Nonempty
+directories are rejected.
 
 Host fault tests interrupt Remove before and after the journal commit marker.
 Before the marker, remount retains the complete old file and its data. After a
@@ -256,8 +256,8 @@ invalidates the token. Tokens are bound to the
 verified sender process and current mount folder, service, and instance. A
 different sender or an unknown token returns `kStaleToken`; an unmounted or
 replaced route returns `kInvalidMount`. The VFS holds 32 tokens and returns
-`kTableFull` when all slots are occupied. `Get` remains unsupported until the
-filesystem driver exposes typed field reads.
+`kTableFull` when all slots are occupied. Get and Set use the filesystem v2
+typed field operations on native mounts.
 
 The libc `fstat` projection uses the VFS file identity as `st_ino`, the mount
 instance as `st_dev`, and exposes regular-file type, link count 1, byte size,
@@ -286,18 +286,17 @@ active listing cursors and reports `kTableFull` when exhausted.
 checking the verified sender, so closing a userspace iterator does not retain
 a VFS slot until process exit.
 
-CreateDirectory first stages the global folder mapping. On a mounted folder it
-then calls filesystem v1 `kCreateDirectory`; only a successful driver reply
-publishes the staged mapping. A read-only EROFS mount returns `kReadOnly`. An
-unmounted synthetic folder is created in volatile VFS state. The current
-namespace remains fixed-capacity; dynamic native indexes and lazy mount
-population are later work.
+CreateDirectory first stages the global folder mapping. On a native mount it
+calls filesystem v2; only a successful driver reply publishes the staged
+mapping. A read-only EROFS mount returns `kReadOnly`. An unmounted synthetic
+folder is created in volatile VFS state. The namespace table is bounded, and
+native mount population is lazy.
 
 VFS uses `ReceiveWithSender` and `OpenSendHandleWithOwner`, binds sessions and
 staged work to verified sender identity, and never trusts a payload PID. It
 assigns a fresh downstream request ID and records client, original request ID,
 reply handle, expected driver, mount incarnation, and operation. Two clients
-may reuse the same client request ID. The v4 design uses one
+may reuse the same client request ID. VFS uses one
 VFS-owned reply endpoint for driver responses; the prototype reuses one reply
 endpoint and caches up to 16 driver send handles to avoid consuming a new
 process handle per filesystem operation. Drivers verify VFS ownership, and
@@ -366,7 +365,7 @@ of the backing filesystem. Each filesystem adapter must keep the metadata
 associated with that object and expose it through the filesystem protocol.
 OOFS stores common small metadata inline in the object record and updates it
 atomically with that record. The implemented v2 descriptor is specified below.
-VFS v4 loads `oo.owner` and `oo.permissions` from OOFS v2, checks both trusted
+VFS v5 loads `oo.owner` and `oo.permissions` from OOFS v2, checks both trusted
 user and process token snapshots against concrete object grants, and permits
 the owner or strongest-token superuser to update grants through a dedicated
 operation. Missing permission metadata uses the weakest-token default, while
@@ -376,9 +375,9 @@ listing additionally requires READ on the listed directory. EROFS and v1
 mounts still use the default grant because their current protocols do not
 expose object metadata. The disk libc smoke contains an owner-authorized grant
 change, a denied read, restoration of the weakest-token grant, and cleanup.
-The current `demo-check` times out before it reports process completion, so
-this runtime path is not yet verified. Host tests verify owner persistence and
-that ordinary Set cannot modify the managed permission field.
+Host tests verify owner persistence and that ordinary Set cannot modify the
+managed permission field. Broader VFS allow/deny coverage across traversal and
+mutations remains in the development plan.
 
 ### Variable-size object metadata
 
@@ -445,7 +444,7 @@ cannot change policy, identity, derived fields, or immutable values. Keep
 persistent changes behind VFS; do not publish writable kernel mirrors. There
 is no application confidentiality in this single-user policy.
 
-## Proposed mount parameters
+## Mount parameters
 
 Keep the existing 20-byte form within the filesystem protocol's 48-byte
 parameter capacity:
@@ -465,7 +464,7 @@ device authority. Partition-table discovery is outside this format.
 
 ## Volume layout and small redo journal
 
-Filesystem block size is 4096 bytes. The proposed fixed journal is 64 KiB and
+Filesystem block size is 4096 bytes. The fixed journal is 64 KiB and
 has an explicit per-transaction cap of 14 replacement metadata blocks:
 
 | Volume-relative blocks | Purpose |
@@ -705,7 +704,7 @@ allocations unreachable. Reject duplicate, reserved, out-of-volume home
 addresses and malformed committed records. Ambiguous outcome stops writable
 recovery. Fence timed-out writes before trusting disk state.
 
-There are no checksums or digests in this proposal. Structural validation
+There are no checksums or digests in this format. Structural validation
 does not detect every torn or corrupted write. Writable operation requires a
 qualified device/adapter that guarantees ordered flushes and atomic commit
 marker transitions, including clearing. Block protocol v1 does not certify
@@ -754,17 +753,16 @@ the old view. `Abort` discards it; `Commit` merges distinct home blocks and
 publishes them in one journal commit. The service implements Begin, object and
 name-miss Expect, Commit, and Abort, and fences reads and unrelated writes while
 a transaction is active. VFS v5 exposes sender/mount-bound Begin, Commit, and
-Abort, and routes Set, WriteRange, and Resize through the driver transaction
-ID. VFS computes a deterministic 128-bit non-cryptographic fingerprint over
+Abort, and routes Set, WriteRange, Resize, Create, Move, and Remove through the
+driver transaction ID. VFS computes a deterministic 128-bit non-cryptographic fingerprint over
 the ordered successful staged mutation frames and sends it with Commit and
 Abort. QuerySave returns the fingerprint and committed/aborted outcome.
 Receipt lookup uses the persistent receipt tree. The volume loads the bounded
 tree for admission and eviction, and QuerySave searches the on-disk B+ tree.
 The receipt catalog and pages are journaled alongside the transaction's object
 changes or the abort outcome, so a remount sees the same fingerprint and
-outcome after recovery. VFS uses the staged view for permission checks, rejects
-unsupported transactional namespace mutations, and invalidates mount file tokens after
-Abort. Host volume tests
+outcome after recovery. VFS uses the staged view for permission checks and
+invalidates mount file tokens after Abort. Host volume tests
 cover staged metadata and Move, abort, remount, and failures at each journal
 flush boundary; VFS transaction service integration still needs direct
 end-to-end coverage.
@@ -792,25 +790,14 @@ end-to-end coverage.
 
 ## Implementation sequence and review checks
 
-1. [partial] VFS front end: retain folder/file codecs; add the v4 envelope,
-   shared object dispatcher, and mockable backend callback. Unit coverage
-   checks two senders reusing request IDs, reply-owner mismatch, malformed
-   frames, stale-token status propagation, and existing root/mount routing.
-   Next, specify operation payloads and replace the unsupported VFS handler
-   with namespace and storage operations.
-2. Namespace: add lazy native entries, pending mutations, revision
-   invalidation, and mount epochs. Check stable IDs on rename and bounded cache
-   behavior while preserving EROFS boot/read smoke.
-3. Storage engine: implement bounded codecs, host formatter/checker, and
-   simulated device. Test malformed metadata, full media, marker transitions,
-   interrupted replay, and duplicate save IDs. Generic serialization stays in
-   `core/`; OOFS policy stays in `module/`.
-4. Integration: load OOFS after EROFS, mount two partitions through the same
-   VFS and driver, and verify no cross-volume save, client-visible local ID,
-   or endpoint per folder.
-5. Release gate: on qualified storage, acknowledged saves survive restart;
-   interrupted saves expose complete old/new view; process and endpoint counts
-   do not grow with directory count; VFS rebuilds namespace after crash.
+The current implementation includes VFS v5, filesystem v2, OOFS v2, the
+formatter and checker, and a real QEMU block-device path. Host tests exercise
+allocation, index splits, journaling, replay, transactions, and receipts. QEMU
+checks persistence across guest restart. Remaining release work is to deepen
+VFS transaction conflict/failure/restart coverage and qualify device flush and
+interrupted-write behavior against documented storage guarantees. Keep new
+storage policy in `module/`, reusable encoding in `core/`, and acceptance
+criteria in `.agents/PLAN.md`.
 
 The old two-generation allocator proposal is superseded by the journal
 admission model above. Tests in this section are acceptance criteria, not
