@@ -63,10 +63,11 @@ make demo
 make demo-check
 ```
 
-The headless check boots twice from the same disk image. The second run
-confirms that committed and aborted save receipts and committed file contents
-survive restart through VFS, verifies repeated receipt queries return the same
-fingerprint, and rejects a new transaction using an already recorded SaveID.
+The headless check boots three times from the same disk image. It verifies
+committed and aborted receipts and file contents across restart, checks stable
+fingerprints and duplicate SaveID rejection, then adds enough saves to evict
+the oldest receipt and confirms the retained and evicted results after another
+restart.
 
 The interactive demo uses a QEMU monitor in the terminal; type `quit` and
 press Enter to close it. To check keyboard input and line editing in a

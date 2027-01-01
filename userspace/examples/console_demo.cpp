@@ -3,12 +3,28 @@
 #include "errno.h"
 #include "fcntl.h"
 #include "ooos/file_descriptor.h"
+#include "ooos/oofs_volume.h"
 #include "ooos/sleep.h"
 #include "ooos/vfs_object_operations.h"
 #include "stdio.h"
 #include "unistd.h"
 
 namespace {
+
+constexpr uint32_t kInitialReceiptCount = 2;
+constexpr uint32_t kReceiptsToEvict =
+    ooos::module::kOofsV2MaximumSaveReceipts + 1 - kInitialReceiptCount;
+
+void MakeBulkSaveId(uint32_t index, uint8_t save_id[16]) {
+  constexpr uint8_t kPrefix[12] = {0x52, 0x45, 0x43, 0x45, 0x49, 0x50,
+                                   0x54, 0x2D, 0x54, 0x45, 0x53, 0x54};
+  for (size_t byte = 0; byte < sizeof(kPrefix); ++byte)
+    save_id[byte] = kPrefix[byte];
+  save_id[12] = static_cast<uint8_t>(index);
+  save_id[13] = static_cast<uint8_t>(index >> 8);
+  save_id[14] = static_cast<uint8_t>(index >> 16);
+  save_id[15] = static_cast<uint8_t>(index >> 24);
+}
 
 int TransactionSmoke() {
   uint32_t root = 0;
@@ -23,8 +39,27 @@ int TransactionSmoke() {
   uint8_t saved_fingerprint[
       ooos::module::kVfsObjectSaveFingerprintBytes]{};
   ooos::userspace::ObjectSaveOutcome saved_outcome{};
-  if (ooos::userspace::QueryObjectSave(root, commit_save_id,
-                                       saved_fingerprint, &saved_outcome)) {
+  const bool has_commit_receipt = ooos::userspace::QueryObjectSave(
+      root, commit_save_id, saved_fingerprint, &saved_outcome);
+  const int commit_query_error = errno;
+  if (!has_commit_receipt) {
+    const bool has_abort_receipt = ooos::userspace::QueryObjectSave(
+        root, abort_save_id, saved_fingerprint, &saved_outcome);
+    if (has_abort_receipt) {
+      uint8_t latest_save_id[16]{};
+      MakeBulkSaveId(kReceiptsToEvict - 1, latest_save_id);
+      if (commit_query_error != EIO ||
+          saved_outcome != ooos::userspace::ObjectSaveOutcome::kAborted ||
+          !ooos::userspace::QueryObjectSave(root, latest_save_id,
+                                            saved_fingerprint,
+                                            &saved_outcome) ||
+          saved_outcome != ooos::userspace::ObjectSaveOutcome::kCommitted) {
+        return 17;
+      }
+      return 0;
+    }
+  }
+  if (has_commit_receipt) {
     if (saved_outcome != ooos::userspace::ObjectSaveOutcome::kCommitted)
       return 11;
     uint8_t first_fingerprint[
@@ -61,6 +96,16 @@ int TransactionSmoke() {
       matches = contents[index] == expected[index];
     if (persisted >= 0 && close(persisted) != 0) matches = false;
     if (!matches) return 16;
+    for (uint32_t index = 0; index < kReceiptsToEvict; ++index) {
+      uint8_t save_id[16]{};
+      MakeBulkSaveId(index, save_id);
+      uint64_t bulk_transaction = 0;
+      if (!ooos::userspace::BeginObjectTransaction(root, save_id,
+                                                  &bulk_transaction) ||
+          !ooos::userspace::CommitObjectTransaction(bulk_transaction)) {
+        return 18 + errno;
+      }
+    }
     return 0;
   }
 

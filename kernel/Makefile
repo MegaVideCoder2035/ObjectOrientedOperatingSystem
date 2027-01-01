@@ -650,7 +650,7 @@ demo-check: $(ISO) $(DEMO_DISK)
 	cp "$(DEMO_DISK)" "$$demo_disk_path"; \
 	qemu_pid=; \
 	trap 'if [ -n "$$qemu_pid" ]; then kill "$$qemu_pid" 2>/dev/null || true; fi; rm -f "$$demo_disk_path"' EXIT HUP INT TERM; \
-	for boot in 1 2; do \
+	for boot in 1 2 3; do \
 	serial_log="$(BUILD)/console-demo-check-$$boot.log"; \
 	: > "$$serial_log"; \
 	qemu-system-x86_64 -machine q35,accel=tcg \
@@ -661,7 +661,7 @@ demo-check: $(ISO) $(DEMO_DISK)
 		-cdrom "$(ISO)" -display none \
 		-serial "file:$$serial_log" -no-reboot -no-shutdown >/dev/null 2>&1 & \
 	qemu_pid=$$!; attempt=0; \
-	while [ $$attempt -lt 900 ] && kill -0 "$$qemu_pid" 2>/dev/null; do \
+	while [ $$attempt -lt 1800 ] && kill -0 "$$qemu_pid" 2>/dev/null; do \
 		if grep -Fq "OOOS: disk ELF child exited successfully" "$$serial_log"; then break; fi; \
 		sleep 0.1; attempt=$$((attempt + 1)); \
 	done; \
@@ -670,7 +670,7 @@ demo-check: $(ISO) $(DEMO_DISK)
 	grep -F "OOOS: userspace libc startup smoke passed" "$$serial_log"; \
 	grep -F "OOOS: disk ELF child exited successfully" "$$serial_log"; \
 	done; \
-	echo "QEMU virtio-blk console demo and save-receipt restart check passed"
+	echo "QEMU virtio-blk demo and save-receipt recovery/eviction checks passed"
 
 keyboard-input-check: $(ISO) $(KEYBOARD_SMOKE_DISK)
 	@set -e; serial_log="$(BUILD)/keyboard-input-check.log"; \
