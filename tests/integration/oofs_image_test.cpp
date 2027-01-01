@@ -444,6 +444,27 @@ int main(int argc, char** argv) {
     return 0;
   }
 
+  if (mode == "verify-vfs-move") {
+    constexpr uint8_t kSourceName[] = {
+        'm', 'o', 'v', 'e', '-', 's', 'o', 'u', 'r', 'c', 'e'};
+    constexpr uint8_t kDestinationName[] = {
+        'm', 'o', 'v', 'e', '-', 'd', 'e', 's', 't', 'i', 'n', 'a', 't', 'i',
+        'o', 'n'};
+    ooos::module::OofsReadOnlyEntry entry{};
+    if (!Check(volume.Lookup(1, kSourceName, sizeof(kSourceName), &entry) ==
+                   ooos::module::OofsVolumeStatus::kNotFound,
+               "VFS Move left the source directory entry") ||
+        !Check(volume.Lookup(1, kDestinationName, sizeof(kDestinationName),
+                             &entry) ==
+                   ooos::module::OofsVolumeStatus::kOk &&
+                   entry.kind == 1,
+               "VFS Move destination directory did not persist")) {
+      return 1;
+    }
+    std::cout << "PASS oofs.vfs_move_restart\n";
+    return 0;
+  }
+
   if (mode == "verify-vfs-metadata") {
     constexpr uint8_t kProofName[] = {
         'v', 'f', 's', '-', 'p', 'r', 'o', 'o', 'f'};

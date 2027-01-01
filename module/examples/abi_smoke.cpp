@@ -153,6 +153,50 @@ bool VfsObjectComponentCall(
   return VfsObjectCall(send_handle, reply_receive, request, reply);
 }
 
+bool VfsObjectMoveCall(uint32_t send_handle, uint32_t reply_receive,
+                       uint32_t reply_endpoint, uint32_t request_id,
+                       uint32_t source_folder_id, const char* source_name,
+                       uint32_t destination_folder_id,
+                       const char* destination_name,
+                       ooos::module::VfsObjectReply* reply) {
+  uint32_t source_name_length = 0;
+  while (source_name[source_name_length] != '\0') ++source_name_length;
+  uint32_t destination_name_length = 0;
+  while (destination_name[destination_name_length] != '\0')
+    ++destination_name_length;
+  if (source_name_length == 0 ||
+      source_name_length > ooos::module::kVfsObjectMaximumComponentBytes ||
+      destination_name_length == 0 ||
+      destination_name_length > ooos::module::kVfsObjectMaximumComponentBytes)
+    return false;
+  uint8_t payload[2 * (kVfsObjectComponentPayloadHeaderBytes +
+                       ooos::module::kVfsObjectMaximumComponentBytes)]{};
+  Write32(payload, source_folder_id);
+  payload[sizeof(uint32_t)] = static_cast<uint8_t>(source_name_length);
+  uint32_t destination_folder_offset =
+      kVfsObjectComponentPayloadHeaderBytes + source_name_length;
+  for (uint32_t index = 0; index < source_name_length; ++index)
+    payload[kVfsObjectComponentPayloadHeaderBytes + index] =
+        static_cast<uint8_t>(source_name[index]);
+  Write32(payload + destination_folder_offset, destination_folder_id);
+  payload[destination_folder_offset + sizeof(uint32_t)] =
+      static_cast<uint8_t>(destination_name_length);
+  const uint32_t destination_name_offset =
+      destination_folder_offset + kVfsObjectComponentPayloadHeaderBytes;
+  for (uint32_t index = 0; index < destination_name_length; ++index)
+    payload[destination_name_offset + index] =
+        static_cast<uint8_t>(destination_name[index]);
+
+  ooos::module::VfsObjectRequest request{};
+  request.version = ooos::module::kVfsObjectProtocolVersion;
+  request.request_id = request_id;
+  request.operation = ooos::module::VfsObjectOperation::kMove;
+  request.reply_endpoint = reply_endpoint;
+  request.payload = payload;
+  request.payload_length = destination_name_offset + destination_name_length;
+  return VfsObjectCall(send_handle, reply_receive, request, reply);
+}
+
 template <uint32_t kContentStorageBytes>
 bool VerifyPersistentFile(uint32_t send_handle, uint32_t reply_receive,
                           uint32_t reply_endpoint,
@@ -1270,6 +1314,62 @@ extern "C" [[noreturn]] void ooos_module_main(const uint8_t* startup_info) {
       !VerifyPersistentMetadataField(
           vfs_send, reply_receive, reply_endpoint, 0x50535430u,
           configuration_reply.folder, kConfigurationProofName)) {
+    Fail();
+  }
+
+  constexpr char kMoveSourceName[] = "move-source";
+  constexpr char kMoveDestinationName[] = "move-destination";
+  ooos::module::VfsObjectReply move_source_reply{};
+  ooos::module::VfsObjectReply move_destination_reply{};
+  if (!VfsObjectComponentCall(
+          vfs_send, reply_receive, reply_endpoint, 0x50535440u,
+          ooos::module::VfsObjectOperation::kLookup, storage_reply.folder,
+          kMoveSourceName, &move_source_reply) ||
+      !VfsObjectComponentCall(
+          vfs_send, reply_receive, reply_endpoint, 0x50535441u,
+          ooos::module::VfsObjectOperation::kLookup, storage_reply.folder,
+          kMoveDestinationName, &move_destination_reply)) {
+    Fail();
+  }
+  if (move_source_reply.status == ooos::module::VfsObjectStatus::kNotFound &&
+      move_destination_reply.status ==
+          ooos::module::VfsObjectStatus::kNotFound) {
+    if (!VfsObjectComponentCall(
+            vfs_send, reply_receive, reply_endpoint, 0x50535442u,
+            ooos::module::VfsObjectOperation::kCreateDirectory,
+            storage_reply.folder, kMoveSourceName, &move_source_reply) ||
+        move_source_reply.status != ooos::module::VfsObjectStatus::kOk ||
+        !VfsObjectMoveCall(vfs_send, reply_receive, reply_endpoint,
+                           0x50535443u, storage_reply.folder, kMoveSourceName,
+                           storage_reply.folder, kMoveDestinationName,
+                           &move_destination_reply) ||
+        move_destination_reply.status != ooos::module::VfsObjectStatus::kOk) {
+      Fail();
+    }
+  } else if (move_source_reply.status !=
+                 ooos::module::VfsObjectStatus::kNotFound ||
+             move_destination_reply.status !=
+                 ooos::module::VfsObjectStatus::kOk ||
+             move_destination_reply.payload_length !=
+                 ooos::module::kVfsObjectLookupResultBytes ||
+             move_destination_reply.payload[0] != static_cast<uint8_t>(
+                 ooos::module::VfsObjectTargetKind::kDirectory)) {
+    Fail();
+  }
+  if (!VfsObjectComponentCall(
+          vfs_send, reply_receive, reply_endpoint, 0x50535444u,
+          ooos::module::VfsObjectOperation::kLookup, storage_reply.folder,
+          kMoveSourceName, &move_source_reply) ||
+      move_source_reply.status != ooos::module::VfsObjectStatus::kNotFound ||
+      !VfsObjectComponentCall(
+          vfs_send, reply_receive, reply_endpoint, 0x50535445u,
+          ooos::module::VfsObjectOperation::kLookup, storage_reply.folder,
+          kMoveDestinationName, &move_destination_reply) ||
+      move_destination_reply.status != ooos::module::VfsObjectStatus::kOk ||
+      move_destination_reply.payload_length !=
+          ooos::module::kVfsObjectLookupResultBytes ||
+      move_destination_reply.payload[0] != static_cast<uint8_t>(
+          ooos::module::VfsObjectTargetKind::kDirectory)) {
     Fail();
   }
   (void)Call(kClose, vfs_send);

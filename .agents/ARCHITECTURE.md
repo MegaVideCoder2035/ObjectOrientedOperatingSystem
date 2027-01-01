@@ -534,9 +534,10 @@ with parent propagation. Lazy formatting seeds group 0, and a mutation can
 create one missing group with its bitmap page in that group. Bitmap and index
 changes commit with the file mutation. `oofs format` seeds only group 0, while
 `format-eager` initializes all groups up front. A second new group in one
-mutation exceeds the current staging bound. Multi-object transactions and
-device-level power-loss validation remain incomplete; VFS-to-OOFS Move is the
-next namespace mutation gap.
+mutation exceeds the current staging bound. Same-volume Move is routed through
+VFS and verified across QEMU restart. Directory-index leaf splits,
+multi-object transactions, and device-level power-loss validation remain
+incomplete.
 The current fixed namespace and eager mount
 enumeration are prototype behavior; native mounts are planned to load the root
 and page children on demand.
@@ -566,10 +567,10 @@ service supports lookup/list/range reads, create-directory/file, write/resize,
 and journal recovery. Host tests cover persistence and interrupted commits;
 the QEMU check exercises VFS-to-OOFS-to-virtio-blk persistence across restart.
 Allocation uses a journaled B+ tree of bitmap block records. Extent and bitmap
-tree splits, on-demand group creation, same-volume move, multi-object
-transactions, and device-level power-loss validation remain future work. Its
-format and failure boundaries are in `docs/protocols/oofs.md`. Compatibility
-filesystems can project foreign file
+tree splits, on-demand group creation, directory-index leaf splits,
+multi-object transactions, and device-level power-loss validation remain
+future work. Its format and failure boundaries are in `docs/protocols/oofs.md`.
+Compatibility filesystems can project foreign file
 contents as one byte-string field. Object fields are public; permission checks are
 single-user policy and do not provide application confidentiality.
 

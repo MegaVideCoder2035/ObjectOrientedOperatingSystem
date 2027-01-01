@@ -35,8 +35,9 @@ commit marker; separate processes verify old-view preservation and committed
 replay, and the image checker accepts both results. These tests do not
 establish power-loss behavior on a persistent QEMU disk. VFS v4 routes
 create-file, write-range, and resize through filesystem v2 with sender-bound
-tokens and revision checks. Create, write, resize, and remove route through
-OOFS; Move still needs an end-to-end VFS-to-OOFS path. Multi-object
+tokens and revision checks. Create, write, resize, remove, and same-volume
+Move route through OOFS. The QEMU two-boot check exercises and verifies the
+VFS Move result after restart. Multi-object
 transactions and durable-device fault tests remain incomplete.
 The filesystem v2 common envelope and v4 dispatcher are implemented alongside
 their payload codecs. The design direction is approved: one ring-3 VFS process

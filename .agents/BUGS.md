@@ -1251,3 +1251,13 @@ behavior was not exercised in QEMU during this review.
   verifies `TransactionTooLarge` without flush or persistent mutation. The
   focused OOFS test, full host suite, module build, and QEMU kernel check all
   pass; the QEMU check also verifies external metadata restart persistence.
+
+## VFS Move persistence check (2027-01-01)
+
+- Finding 112 (fixed): the existing VFS-to-OOFS same-volume Move route had
+  host storage coverage but no live VFS restart assertion. Added a two-boot
+  smoke scenario that creates a directory, moves it through VFS, checks the
+  source is absent and destination is present, then validates the image after
+  each boot. The added operations outlasted the old 15-second QEMU check
+  timeout; the smoke completed under a 30-second bound, so both check boots
+  now use that bound. Full host and QEMU checks pass.

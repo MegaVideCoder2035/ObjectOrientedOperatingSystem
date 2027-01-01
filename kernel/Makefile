@@ -518,7 +518,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 		$(OOFS_TEST_CONFIG_START_BLOCK) $(OOFS_TEST_VOLUME_BLOCKS) \
 		00000000000000000000000000000008; \
 	rm -f "$$serial_log"; \
-	timeout 15s qemu-system-x86_64 -machine q35,accel=tcg \
+	timeout 30s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
 		-boot order=d \
 		-drive if=none,id=blk0,file="$(VIRTIO_TEST_IMAGE)",format=raw,cache=writeback \
@@ -595,6 +595,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	grep -F "OOOS: syscall rejected closed handle" "$$serial_log"; \
 	grep -F "OOOS: syscall rejected unknown syscall" "$$serial_log"; \
 	$(OOFS_IMAGE_TEST) verify-persistent "$(VIRTIO_TEST_IMAGE)"; \
+	$(OOFS_IMAGE_TEST) verify-vfs-move "$(VIRTIO_TEST_IMAGE)"; \
 	storage_check_image="$(BUILD)/oofs-storage-check.img"; \
 	config_check_image="$(BUILD)/oofs-config-check.img"; \
 	dd if="$(VIRTIO_TEST_IMAGE)" of="$$storage_check_image" \
@@ -606,7 +607,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	$(OOFS_TOOL) check "$$config_check_image"; \
 	$(OOFS_IMAGE_TEST) verify-vfs-metadata "$$config_check_image"; \
 	rm -f "$$restart_log"; \
-	timeout 15s qemu-system-x86_64 -machine q35,accel=tcg \
+	timeout 30s qemu-system-x86_64 -machine q35,accel=tcg \
 		-device intel-iommu,intremap=off -m 128M \
 		-boot order=d \
 		-drive if=none,id=blk0,file="$(VIRTIO_TEST_IMAGE)",format=raw,cache=writeback \
@@ -616,6 +617,7 @@ check: $(KERNEL) $(VIRTIO_TEST_IMAGE) $(OOFS_TOOL) $(OOFS_IMAGE_TEST)
 	grep -F "OOOS: module ABI smoke process exited" "$$restart_log"; \
 	grep -F "OOOS: userspace libc startup smoke passed" "$$restart_log"; \
 	$(OOFS_IMAGE_TEST) verify-persistent "$(VIRTIO_TEST_IMAGE)"; \
+	$(OOFS_IMAGE_TEST) verify-vfs-move "$(VIRTIO_TEST_IMAGE)"; \
 	dd if="$(VIRTIO_TEST_IMAGE)" of="$$storage_check_image" \
 		bs=$(OOFS_TEST_BLOCK_BYTES) skip=0 count=$(OOFS_TEST_VOLUME_BLOCKS) status=none; \
 	$(OOFS_TOOL) check "$$storage_check_image"; \
