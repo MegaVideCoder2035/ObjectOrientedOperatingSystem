@@ -102,9 +102,13 @@ Follow the [OOSH design](../docs/oosh.md). Host interpreter work can begin
 independently of authentication. Keep the session and permission gates above
 for deployment.
 
-1. Implement a host-testable reader and evaluator under `userspace/`. Compare
-   script and interactive runs of the same forms. Cover malformed input,
-   scope, allocation failure and round trips through the core value codec.
+1. [partial] Implement the host-testable lexer and parser under
+   `userspace/oosh/`. The current slice handles words, strings, signed
+   integers, variables, let bindings, calls, and pipelines. It has a libc
+   malloc/free allocator adapter and an arena-owned parsed program. Host tests
+   cover command and expression forms, pipelines, malformed input, and empty
+   source. Next, add nested expression parsing and evaluator behavior, then
+   compare script and interactive execution and test allocation failure.
 2. Add closures, catchable errors, hygienic macro expansion, command calls
    and typed pipelines. Test name capture, recursion limits, evaluation
    order, quoted paths and literal arguments containing shell syntax.

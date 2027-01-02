@@ -110,6 +110,15 @@ $(BUILD)/sleep.o: $(ROOT)/userspace/libc/sleep.cpp \
 	$(ROOT)/module/include/ooos/native_syscall.h | $(BUILD)
 	$(CC) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/oosh_syntax.o: $(ROOT)/userspace/oosh/syntax.cpp \
+	$(ROOT)/userspace/include/ooos/oosh_syntax.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/oosh_allocator.o: $(ROOT)/userspace/oosh/allocator.cpp \
+	$(ROOT)/userspace/include/ooos/oosh_syntax.h \
+	$(ROOT)/userspace/include/stdlib.h | $(BUILD)
+	$(CC) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/discovery_protocol.o: $(ROOT)/kernel/discovery_protocol.cpp \
 	$(ROOT)/kernel/include/ooos/discovery_protocol.h \
 	$(ROOT)/core/include/ooos/wire.h | $(BUILD)

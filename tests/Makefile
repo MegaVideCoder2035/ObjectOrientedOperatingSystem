@@ -43,6 +43,7 @@ SHARED_OBJECTS += $(BUILD)/virtual_terminal_protocol.o
 
 TEST_SOURCES := $(wildcard $(ROOT)/tests/unit/core/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/userspace/*_test.cpp) \
+	$(wildcard $(ROOT)/tests/unit/userspace/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/serialization/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/protocol/*_test.cpp) \
 	$(wildcard $(ROOT)/tests/unit/storage/*_test.cpp) \
@@ -487,6 +488,13 @@ $(BUILD)/userspace/stdlib_test.o: $(ROOT)/userspace/libc/stdlib.cpp \
 $(BUILD)/%: $(ROOT)/tests/unit/%.cpp $(SHARED_OBJECTS) $(ROOT)/tests/unit/test_harness.h | $(BUILD)
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(HOST_CXXFLAGS) $< $(SHARED_OBJECTS) -o $@
+
+$(BUILD)/userspace/oosh_syntax_test: $(ROOT)/tests/unit/userspace/oosh_syntax_test.cpp \
+		$(ROOT)/userspace/oosh/syntax.cpp $(ROOT)/userspace/include/ooos/oosh_syntax.h \
+		$(ROOT)/tests/unit/test_harness.h | $(BUILD)
+	@mkdir -p $(dir $@)
+	$(HOST_CXX) $(HOST_CXXFLAGS) -idirafter $(ROOT)/userspace/include $< \
+		$(ROOT)/userspace/oosh/syntax.cpp -o $@
 
 clean:
 	rm -rf $(BUILD)
