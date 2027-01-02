@@ -101,3 +101,4 @@ structure, along with allocation and journal invariants.
 - [VFS and filesystem protocols](docs/protocols/vfs.md)
 - [OOFS format and journal](docs/protocols/oofs.md)
 - [Userspace runtime](userspace/README.md)
+- [OOSH shell and scripting language design](docs/oosh.md)

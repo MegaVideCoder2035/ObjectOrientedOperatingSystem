@@ -130,6 +130,20 @@ transaction helpers, and process creation. Its file metadata exposes fixed-
 width file identity and mount instance fields that can map to POSIX or Windows
 compatibility structures. Applications are native ELF64 programs.
 
+## OOSH (planned)
+
+The [Object Oriented Shell](../docs/oosh.md) is a ring-3 application in
+`userspace/`. Its REPL and script runner share an interpreter. The OOSH
+standard library implements commands over typed values, VTerm, VFS object
+operations and native messages. Scripts run with the shell's credentials.
+Services enforce access even when a script skips the library wrappers.
+
+Each interpreter loads one system-wide, superuser-managed library source
+into private memory. Interactive sessions load the user's profile by default.
+Scripts opt in. Hygienic macros expand before evaluation. Pipelines pass
+typed results between commands. Only unresolved command names trigger
+executable search along the configured path.
+
 ## Build and evidence
 
 The repository uses Make, the checked-out LLVM/LLD toolchain, GRUB, and QEMU.

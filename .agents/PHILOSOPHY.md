@@ -112,6 +112,13 @@ ownership boundaries.
   identity and file object model.
 - A future message-based tiling window system can host graphical windows and
   terminal emulators. A terminal window starts a shell in that session.
+- OOSH uses one dynamically typed language for interactive commands, scripts
+  and extensions. Keep the interpreter small. Write commands, including
+  Unix SH and DOS/Windows CMD conveniences, as OOSH functions or macros.
+  Load the system library by default. Only the superuser can change it.
+  Each user can define options, functions and macros in one personal file.
+  Preserve typed values through pipelines and lexical bindings through macro
+  expansion. Keep scripts independent of personal settings unless requested.
 - Keep resource limits explicit and enforce only what the system accounts
   for. Add limits to heap, process creation, storage, and CPU as their policy
   and accounting become available.

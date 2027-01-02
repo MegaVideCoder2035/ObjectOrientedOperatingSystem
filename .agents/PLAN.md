@@ -93,8 +93,33 @@ oversized operation before publication.
    attaches trusted user identity and token snapshots at launch; services do
    not accept identity or token authority from message payloads.
 4. Add user creation, home-directory setup, session launch, child inheritance,
-   logout, and failure recovery. Launch the configured shell in a virtual
-   terminal when those pieces are integrated.
+   logout, and failure recovery. Launch the account's configured shell in a
+   virtual terminal. Exercise this path with OOSH under two different users.
+
+### 3a. OOSH implementation track (planned)
+
+Follow the [OOSH design](../docs/oosh.md). Host interpreter work can begin
+independently of authentication. Keep the session and permission gates above
+for deployment.
+
+1. Implement a host-testable reader and evaluator under `userspace/`. Compare
+   script and interactive runs of the same forms. Cover malformed input,
+   scope, allocation failure and round trips through the core value codec.
+2. Add closures, catchable errors, hygienic macro expansion, command calls
+   and typed pipelines. Test name capture, recursion limits, evaluation
+   order, quoted paths and literal arguments containing shell syntax.
+3. Build the ring-3 ELF and bridge VTerm, VFS v5, discovery, message exchange
+   and process launch. Test stale revisions, denied access, bad replies,
+   unknown commit outcomes and cleanup on errors.
+4. Package the global OOSH library and implement personal configuration.
+   Test interactive defaults, script opt-in and recovery without a profile.
+   Verify ordinary users cannot replace the library or affect other sessions.
+5. Implement SH and CMD wrappers in OOSH. Test command precedence, ordered
+   executable search, argv boundaries and failed launches. Specify child exit
+   notification, stream inheritance and terminal handoff before job control.
+6. Exercise familiar SH and CMD commands in QEMU. Run a script from disk,
+   repeat its operations through keyboard input and check the saved objects
+   after restart. Integrate authenticated launch when sessions are available.
 
 ### 4. Add resource limits
 
@@ -115,7 +140,8 @@ Do not advertise limits the system does not measure.
 - Grow the C library and compatibility layers. POSIX and Windows compatibility
   have equal priority; both should map to the same documented native identity,
   file ID, and mount-instance model.
-- Add a message-based tiling window system, terminal emulator, and shell.
+- Add a message-based tiling window system and terminal emulator that can
+  host the same OOSH REPL as the text terminal.
 - Keep NX a long-term memory-protection goal. Prioritize basic correctness,
   bounded authority, and testable service boundaries first.
 - Keep reusable polynomial checksums, SHA-256, and Mersenne Twister visible as
