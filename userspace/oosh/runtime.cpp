@@ -12,7 +12,9 @@ bool Equal(const uint8_t* a, uint32_t an, const uint8_t* b, uint32_t bn) {
 }
 RuntimeStatus Bind(Runtime* runtime, const uint8_t* name, uint32_t length,
                    const Value& value, NativeFunction function) {
-  if (runtime == nullptr || name == nullptr || length == 0 ||
+  if (runtime == nullptr || runtime->allocator == nullptr ||
+      runtime->allocator->allocate == nullptr || runtime->allocator->release == nullptr ||
+      name == nullptr || length == 0 ||
       (value.kind != ValueKind::kNull && function != nullptr)) return RuntimeStatus::kTypeError;
   for (uint32_t i = 0; i < runtime->binding_count; ++i) {
     Binding& binding = runtime->bindings[i];
@@ -40,6 +42,7 @@ RuntimeStatus Bind(Runtime* runtime, const uint8_t* name, uint32_t length,
   return RuntimeStatus::kOk;
 }
 RuntimeStatus EvalNode(Runtime* runtime, const Node* node, Value* output) {
+  if (node == nullptr || output == nullptr) return RuntimeStatus::kTypeError;
   if (++runtime->evaluation_steps > kMaximumSteps) return RuntimeStatus::kLimitExceeded;
   *output = {};
   switch (node->kind) {
@@ -49,15 +52,20 @@ RuntimeStatus EvalNode(Runtime* runtime, const Node* node, Value* output) {
       for (uint32_t i = 0; i < runtime->binding_count; ++i) if (Equal(runtime->bindings[i].name, runtime->bindings[i].length, node->text, node->length)) { *output = runtime->bindings[i].value; return RuntimeStatus::kOk; }
       return RuntimeStatus::kUndefinedName;
     case Node::Kind::kLet: {
+      if (node->children.count != 1 || node->children.items == nullptr)
+        return RuntimeStatus::kTypeError;
       Value value{}; RuntimeStatus status = EvalNode(runtime, node->children.items[0], &value);
       return status == RuntimeStatus::kOk ? Bind(runtime, node->text, node->length, value, nullptr) : status;
     }
     case Node::Kind::kCall: {
+      if (node->children.count != 0 && node->children.items == nullptr)
+        return RuntimeStatus::kTypeError;
       Binding* target = nullptr;
       for (uint32_t i = 0; i < runtime->binding_count; ++i) if (Equal(runtime->bindings[i].name, runtime->bindings[i].length, node->text, node->length)) { target = &runtime->bindings[i]; break; }
       if (target == nullptr) return RuntimeStatus::kUndefinedName;
       if (target->function == nullptr) return RuntimeStatus::kNotCallable;
-      const uint32_t count = node->children.count + (node->command_form ? 0 : 0);
+      const uint32_t count = node->children.count;
+      if (count > UINT32_MAX / sizeof(Value)) return RuntimeStatus::kLimitExceeded;
       Value* args = nullptr;
       if (count != 0) {
         args = static_cast<Value*>(runtime->allocator->allocate(runtime->allocator->context, count * sizeof(Value), alignof(Value)));
@@ -72,6 +80,8 @@ RuntimeStatus EvalNode(Runtime* runtime, const Node* node, Value* output) {
       return status;
     }
     case Node::Kind::kPipeline: {
+      if (node->children.count == 0 || node->children.items == nullptr)
+        return RuntimeStatus::kTypeError;
       Value current{};
       for (uint32_t i = 0; i < node->children.count; ++i) {
         const Node* stage = node->children.items[i];
@@ -80,6 +90,11 @@ RuntimeStatus EvalNode(Runtime* runtime, const Node* node, Value* output) {
         for (uint32_t j = 0; j < runtime->binding_count; ++j) if (Equal(runtime->bindings[j].name, runtime->bindings[j].length, stage->text, stage->length)) { target = &runtime->bindings[j]; break; }
         if (target == nullptr) return RuntimeStatus::kUndefinedName;
         if (target->function == nullptr) return RuntimeStatus::kNotCallable;
+        if (stage->children.count != 0 && stage->children.items == nullptr)
+          return RuntimeStatus::kTypeError;
+        if (stage->children.count == UINT32_MAX ||
+            stage->children.count + (i == 0 ? 0 : 1) > UINT32_MAX / sizeof(Value))
+          return RuntimeStatus::kLimitExceeded;
         uint32_t count = stage->children.count + (i == 0 ? 0 : 1);
         auto* args = static_cast<Value*>(runtime->allocator->allocate(runtime->allocator->context, count * sizeof(Value), alignof(Value)));
         if (count != 0 && args == nullptr) return RuntimeStatus::kOutOfMemory;
