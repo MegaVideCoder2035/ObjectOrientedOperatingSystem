@@ -490,11 +490,12 @@ $(BUILD)/%: $(ROOT)/tests/unit/%.cpp $(SHARED_OBJECTS) $(ROOT)/tests/unit/test_h
 	$(HOST_CXX) $(HOST_CXXFLAGS) $< $(SHARED_OBJECTS) -o $@
 
 $(BUILD)/userspace/oosh_syntax_test: $(ROOT)/tests/unit/userspace/oosh_syntax_test.cpp \
-		$(ROOT)/userspace/oosh/syntax.cpp $(ROOT)/userspace/include/ooos/oosh_syntax.h \
+		$(ROOT)/userspace/oosh/syntax.cpp $(ROOT)/userspace/oosh/runtime.cpp \
+		$(ROOT)/userspace/include/ooos/oosh_syntax.h $(ROOT)/userspace/include/ooos/oosh_runtime.h \
 		$(ROOT)/tests/unit/test_harness.h | $(BUILD)
 	@mkdir -p $(dir $@)
 	$(HOST_CXX) $(HOST_CXXFLAGS) -idirafter $(ROOT)/userspace/include $< \
-		$(ROOT)/userspace/oosh/syntax.cpp -o $@
+		$(ROOT)/userspace/oosh/syntax.cpp $(ROOT)/userspace/oosh/runtime.cpp -o $@
 
 clean:
 	rm -rf $(BUILD)

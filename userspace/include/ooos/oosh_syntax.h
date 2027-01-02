@@ -42,6 +42,7 @@ struct Node {
   uint32_t length;
   int64_t integer;
   NodeList children;
+  bool command_form;
 };
 
 struct Program { NodeList forms; void* allocation; uint64_t allocation_size; };

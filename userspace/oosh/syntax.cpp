@@ -118,7 +118,7 @@ class Parser {
               Token first{};
               if (Take(&first) != SyntaxStatus::kOk) return SyntaxStatus::kUnexpectedToken;
               Node* argument = nullptr;
-              status = ParseAtom(first, &argument);
+              status = ParsePipelineFrom(first, &argument);
               if (status != SyntaxStatus::kOk || !AddChild(call, argument)) return status == SyntaxStatus::kOk ? SyntaxStatus::kOutOfMemory : status;
               if (Take(&next) != SyntaxStatus::kOk) return SyntaxStatus::kUnexpectedToken;
               if (next.kind == TokenKind::kRightParen) break;
@@ -149,6 +149,7 @@ class Parser {
         look.kind != TokenKind::kEnd) {
       stage = NewNode(Node::Kind::kCall, first);
       if (stage == nullptr) return SyntaxStatus::kOutOfMemory;
+      stage->command_form = true;
       while (Peek(&look) == SyntaxStatus::kOk && look.kind != TokenKind::kPipe &&
              look.kind != TokenKind::kEnd) {
         Take(&look);
@@ -166,7 +167,7 @@ class Parser {
     while (Peek(&token) == SyntaxStatus::kOk && token.kind == TokenKind::kPipe) {
       Take(&token);
       if (Take(&token) != SyntaxStatus::kOk) return SyntaxStatus::kExpectedExpression;
-      status = ParseAtom(token, &stage);
+        status = ParseAtom(token, &stage);
       if (status != SyntaxStatus::kOk || !Append(&stages, stage)) return status == SyntaxStatus::kOk ? SyntaxStatus::kOutOfMemory : status;
     }
     if (stages.count == 1) { *result = stages.items[0]; return SyntaxStatus::kOk; }
@@ -177,6 +178,7 @@ class Parser {
     *result = pipeline;
     return SyntaxStatus::kOk;
   }
+
 
   const uint8_t* source_; uint32_t size_, offset_ = 0, line_ = 1, column_ = 1;
   uint8_t* arena_; uint64_t capacity_, used_ = 0; uint32_t tokens_ = 0;
